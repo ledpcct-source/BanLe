@@ -1,6 +1,9 @@
 package com.kitsoft.quanlysan
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.config.LanServerConfig
 import com.kitsoft.quanlysan.config.ServerType
@@ -15,6 +18,7 @@ import com.kitsoft.quanlysan.ui.components.ModeSwitchErrorDialog
 import com.kitsoft.quanlysan.ui.components.RecoverableErrorDialog
 import com.kitsoft.quanlysan.ui.components.SystemLogViewerDialog
 import com.kitsoft.quanlysan.ui.design.ProvideWindowSizeInfo
+import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
 import com.kitsoft.quanlysan.ui.screens.DashboardScreen
 import com.kitsoft.quanlysan.ui.screens.LoginScreen
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
@@ -48,14 +52,20 @@ fun App() {
 
     AppTheme {
         ProvideWindowSizeInfo {
-            if (!SessionManager.isLoggedIn) {
-                LoginScreen(
-                    onLoginSuccess = {
-                        SessionManager.isLoggedIn = true
-                    }
-                )
-            } else {
-                DashboardScreen()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .dismissKeyboardOnUnhandledTap()
+            ) {
+                if (!SessionManager.isLoggedIn) {
+                    LoginScreen(
+                        onLoginSuccess = {
+                            SessionManager.isLoggedIn = true
+                        }
+                    )
+                } else {
+                    DashboardScreen()
+                }
             }
 
             ConnectionLoadingDialog(

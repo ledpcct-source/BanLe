@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +55,7 @@ import com.kitsoft.quanlysan.ui.components.BackupDialogTab
 import com.kitsoft.quanlysan.ui.components.BackupSyncDialog
 import com.kitsoft.quanlysan.ui.components.CheDoVanHanhSettingsSection
 import com.kitsoft.quanlysan.ui.components.ConnectionLoadingDialog
+import com.kitsoft.quanlysan.ui.components.DialogChonMayInBluetooth
 import com.kitsoft.quanlysan.ui.components.LanHostQrDialog
 import com.kitsoft.quanlysan.ui.components.LicenseManagementSection
 import com.kitsoft.quanlysan.ui.components.MayQuayConnectFields
@@ -379,13 +381,20 @@ fun SettingScreen(
                     var pairedPrinters by remember { mutableStateOf<List<BluetoothPrinter>>(emptyList()) }
                     var selectedPrinterAddr by remember { mutableStateOf(PosPrinterService.getLastConnectedPrinterAddress().orEmpty()) }
                     var isTestingPrinter by remember { mutableStateOf(false) }
+                    var showBtPickerInSettings by remember { mutableStateOf(false) }
 
-                    fun refreshPrintersAsync() {
+                    fun refreshPrintersAsync(requestPerm: Boolean = false) {
+                        if (requestPerm && !LanHostPlatform.canHostServer) {
+                            PosPrinterService.requestBluetoothPermission()
+                        }
                         coroutineScope.launch {
+                            if (requestPerm && !LanHostPlatform.canHostServer) {
+                                kotlinx.coroutines.delay(500L)
+                            }
                             val list = withContext(Dispatchers.IO) { PosPrinterService.getPairedPrinters() }
                             pairedPrinters = list
                             val last = PosPrinterService.getLastConnectedPrinterAddress()
-                            if (!last.isNullOrBlank() && list.any { it.address == last }) {
+                            if (!last.isNullOrBlank()) {
                                 selectedPrinterAddr = last
                             } else if (selectedPrinterAddr.isBlank() && list.isNotEmpty()) {
                                 selectedPrinterAddr = list.first().address
@@ -498,13 +507,25 @@ fun SettingScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        OutlinedButton(
-                                            onClick = { refreshPrintersAsync() },
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Text("Tải lại", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                        if (!LanHostPlatform.canHostServer) {
+                                            Button(
+                                                onClick = { showBtPickerInSettings = true },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Text("Quét Bluetooth", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                            }
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = { refreshPrintersAsync(requestPerm = true) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Text("Tải lại", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                            }
                                         }
                                         OutlinedButton(
                                             onClick = { PosPrinterService.openBluetoothSettings() },
@@ -512,14 +533,33 @@ fun SettingScreen(
                                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                                             modifier = Modifier.height(32.dp)
                                         ) {
-                                            Text("Ghép đôi", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
+                                            Text("Cài đặt BT", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                                         }
                                     }
                                 }
 
+                                if (showBtPickerInSettings) {
+                                    DialogChonMayInBluetooth(
+                                        paperFormat = selectedPaperFmt,
+                                        pendingReceipt = null,
+                                        onDismiss = {
+                                            showBtPickerInSettings = false
+                                            refreshPrintersAsync()
+                                        },
+                                        onPrinterSelected = { p ->
+                                            selectedPrinterAddr = p.address
+                                            refreshPrintersAsync()
+                                            onShowFlash("ĐÃ ĐẶT MÁY IN MẶC ĐỊNH", p.name)
+                                        }
+                                    )
+                                }
+
                                 if (pairedPrinters.isEmpty()) {
                                     Text(
-                                        text = "Chưa chọn máy in ghép đôi (sẽ tự mở hộp thoại In hệ thống khi in).",
+                                        text = if (!LanHostPlatform.canHostServer)
+                                            "Chưa chọn máy in Bluetooth mặc định. Bấm \"Quét Bluetooth\" (hoặc sẽ tự hỏi khi bấm In lần đầu)."
+                                        else
+                                            "Chưa chọn máy in ghép đôi (sẽ tự mở hộp thoại In hệ thống khi in).",
                                         fontSize = 11.5.sp,
                                         color = PosColors.TextMuted
                                     )
@@ -834,47 +874,47 @@ fun SettingScreen(
                     }
                 }
 
-                if (!OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
-                    PosCard(
-                        onClick = { selectedTab = SettingGroupTab.GIAO_DIEN },
-                        borderWidth = 0.dp,
-                        elevation = 3.dp,
-                        modifier = Modifier.fillMaxWidth()
+                PosCard(
+                    onClick = { selectedTab = SettingGroupTab.GIAO_DIEN },
+                    borderWidth = 0.dp,
+                    elevation = 3.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Tune,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Text(
-                                text = "Tùy chỉnh Menu bên trái (Ẩn/Hiện & Đặt nhãn)",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
                             Icon(
-                                imageVector = Icons.Default.ChevronRight,
+                                imageVector = Icons.Default.Tune,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+                        Text(
+                            text = "Tùy chỉnh BottomBar & Menu riêng theo chế độ",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
 
@@ -998,11 +1038,9 @@ fun SettingScreen(
             // NHÓM 3: GIAO DIỆN, MENU BÊN TRÁI, MÀU SẮC, CỠ CHỮ & HIỂN THỊ
             // =================================================================
             SettingGroupTab.GIAO_DIEN -> {
-                if (!OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
-                    LeftSidebarMenuCustomizationCard(
-                        onShowFlash = onShowFlash
-                    )
-                }
+                LeftSidebarMenuCustomizationCard(
+                    onShowFlash = onShowFlash
+                )
 
                 SectionCard(
                     title = "Bảng màu chủ đạo & Chế độ tối",
@@ -2262,6 +2300,20 @@ private fun LeftSidebarMenuCustomizationCard(
 ) {
     val isShopMode = AppConfig.isShopMode
     val canManageSystem = SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)
+    var configMode by remember(OperatingMode.cheDo) { mutableStateOf(OperatingMode.cheDo) }
+    var targetArea by remember { mutableStateOf(0) } // 0: BottomBar Điện thoại | 1: Menu điều hướng & Nhãn
+
+    fun isTabSupportedInMode(tab: DashboardTab, mode: CheDoVanHanh): Boolean {
+        if (isShopMode && tab == DashboardTab.DAT_TRUOC) return false
+        return when (tab) {
+            DashboardTab.DAT_TRUOC -> if (mode == OperatingMode.cheDo) OperatingMode.datTruoc else TinhNang.DAT_TRUOC.macDinh(mode)
+            DashboardTab.KHO_VAT_LIEU -> if (mode == OperatingMode.cheDo) OperatingMode.hienKho else (
+                TinhNang.DINH_LUONG.macDinh(mode) || TinhNang.DEM_TON.macDinh(mode) || TinhNang.KHO_NANG_CAO.macDinh(mode)
+            )
+            else -> true
+        }
+    }
+
     val editableTabs = remember(isShopMode) {
         DashboardTab.entries.filter { t ->
             !(isShopMode && t == DashboardTab.DAT_TRUOC)
@@ -2280,8 +2332,8 @@ private fun LeftSidebarMenuCustomizationCard(
         ThemePreferences.saveAllCustomMenuLabels(draftLabels.toMap())
         if (showToast) {
             onShowFlash(
-                "ĐÃ CẬP NHẬT MENU BÊN TRÁI",
-                "Đã lưu nhãn hiển thị và cấu hình menu điều hướng!"
+                "ĐÃ LƯU CẤU HÌNH ĐIỀU HƯỚNG",
+                "Đã lưu nhãn hiển thị và cấu hình BottomBar / Menu!"
             )
         }
     }
@@ -2297,14 +2349,57 @@ private fun LeftSidebarMenuCustomizationCard(
         }
     }
 
-    fun isTabCurrentlyShown(tab: DashboardTab): Boolean {
-        if (tab == DashboardTab.CAI_DAT) return true
-        return isTabEnabledByMode(tab, canManageSystem) && ThemePreferences.isMenuTabVisible(tab.name)
+    fun modeTabDefaultLabel(tab: DashboardTab, compact: Boolean): String {
+        return defaultTabDisplayLabel(
+            tab = tab,
+            compact = compact,
+            isBanHangDon = configMode == CheDoVanHanh.BAN_HANG_DON,
+            isChiBanHang = configMode == CheDoVanHanh.CHI_BAN_HANG,
+            isShopMode = isShopMode
+        )
     }
 
-    val shownCount = editableTabs.count { isTabCurrentlyShown(it) }
-    val hasAnyCustomization = ThemePreferences.hiddenMenuTabs.isNotEmpty() ||
-        ThemePreferences.customMenuLabels.isNotEmpty() ||
+    fun isMenuShown(tab: DashboardTab): Boolean {
+        if (tab == DashboardTab.CAI_DAT || tab == DashboardTab.SAN_BAI) return true
+        return isTabSupportedInMode(tab, configMode) && ThemePreferences.isMenuTabVisible(tab.name, configMode)
+    }
+
+    fun isBottomBarShown(tab: DashboardTab): Boolean {
+        if (tab == DashboardTab.SAN_BAI) return true
+        return isTabSupportedInMode(tab, configMode) &&
+            ThemePreferences.isMenuTabVisible(tab.name, configMode) &&
+            ThemePreferences.isBottomBarTabVisible(tab.name, configMode)
+    }
+
+    val bottomCandidateOrder = remember {
+        listOf(
+            DashboardTab.SAN_BAI,
+            DashboardTab.THUC_DON,
+            DashboardTab.KHUYEN_MAI,
+            DashboardTab.KHO_VAT_LIEU,
+            DashboardTab.CHI_PHI,
+            DashboardTab.NHAN_SU,
+            DashboardTab.BAO_CAO,
+            DashboardTab.DAT_TRUOC,
+            DashboardTab.CAI_DAT
+        )
+    }
+    val activeBottomBarTabs = remember(
+        configMode,
+        isShopMode,
+        OperatingMode.flags,
+        ThemePreferences.hiddenMenuTabsByMode,
+        ThemePreferences.hiddenBottomBarTabsByMode
+    ) {
+        bottomCandidateOrder.filter { t ->
+            !(isShopMode && t == DashboardTab.DAT_TRUOC) && isBottomBarShown(t)
+        }.take(4)
+    }
+
+    val shownCount = if (targetArea == 0) activeBottomBarTabs.size else editableTabs.count { isMenuShown(it) }
+    val modeHasCustomVisibility = configMode.code in ThemePreferences.hiddenMenuTabsByMode ||
+        configMode.code in ThemePreferences.hiddenBottomBarTabsByMode
+    val hasAnyLabelCustomization = ThemePreferences.customMenuLabels.isNotEmpty() ||
         draftLabels.values.any { it.isNotBlank() }
 
     val hasUnsavedLabelChanges = remember(ThemePreferences.customMenuLabels, draftLabels.toMap()) {
@@ -2315,168 +2410,357 @@ private fun LeftSidebarMenuCustomizationCard(
     }
 
     SectionCard(
-        title = "Menu bên trái (Ẩn/Hiện & Đặt nhãn)",
-        icon = "📋",
-        trailing = "Hiện $shownCount/${editableTabs.size} mục"
+        title = "BottomBar & Menu theo chế độ",
+        icon = "🧭",
+        trailing = if (targetArea == 0) "Đáy: ${activeBottomBarTabs.size}/4 + Thêm" else "Menu: $shownCount mục"
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            editableTabs.forEach { tab ->
-                val isLockedAlwaysOn = tab == DashboardTab.CAI_DAT
-                val isShown = isTabCurrentlyShown(tab)
-                val defaultLabel = defaultTabDisplayLabel(tab = tab, compact = false)
-                val currentDraft = draftLabels[tab.name].orEmpty()
+        // 1. Chọn chế độ vận hành cần cấu hình riêng
+        Row(
+            modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CheDoVanHanh.entries.forEach { mode ->
+                val isCurrentActive = mode == OperatingMode.cheDo
+                FilterPill(
+                    label = buildString {
+                        append("${mode.icon} ${mode.shortTitle}")
+                        if (isCurrentActive) append(" • Đang dùng")
+                    },
+                    selected = configMode == mode,
+                    onClick = { configMode = mode }
+                )
+            }
+        }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(
-                        alpha = if (isShown) 0.28f else 0.14f
-                    ),
-                    border = BorderStroke(
-                        0.5.dp,
-                        if (isShown) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // 2. Chọn vùng điều hướng riêng: Thanh đáy Điện thoại (BottomBar) vs Menu điều hướng & Nhãn
+        Surface(
+            shape = RoundedCornerShape(11.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val areas = listOf(
+                    0 to "📱 BottomBar Điện thoại",
+                    1 to "📋 Menu & Đặt nhãn"
+                )
+                areas.forEach { (idx, title) ->
+                    val sel = targetArea == idx
+                    Surface(
+                        onClick = { targetArea = idx },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isShown) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = defaultLabel,
-                                tint = if (isShown) MaterialTheme.colorScheme.primary else PosColors.TextMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = currentDraft,
-                            onValueChange = { draftLabels[tab.name] = it },
-                            label = {
-                                Text(
-                                    text = "Mặc định: $defaultLabel",
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    text = defaultLabel,
-                                    fontSize = 13.sp,
-                                    color = PosColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            trailingIcon = if (currentDraft.isNotBlank()) {
-                                {
-                                    IconButton(
-                                        onClick = {
-                                            draftLabels[tab.name] = ""
-                                            ThemePreferences.setCustomMenuLabel(tab.name, "")
-                                        },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.RestartAlt,
-                                            contentDescription = "Về tên mặc định",
-                                            tint = PosColors.TextMuted,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
-                            } else null,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { saveAllLabels(showToast = true) }),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                        Text(
+                            text = title,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (sel) Color.White else PosColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
                         )
-
-                        if (isLockedAlwaysOn) {
-                            StatusPill(
-                                text = "Luôn hiện",
-                                color = PosColors.Slate,
-                                fontSize = 10.5f
-                            )
-                        } else {
-                            Switch(
-                                checked = isShown,
-                                onCheckedChange = { turnOn ->
-                                    ThemePreferences.setMenuTabVisible(tab.name, turnOn)
-                                    if (turnOn && ServerConfigSync.canChangeModeOnThisDevice) {
-                                        if (tab == DashboardTab.DAT_TRUOC && !OperatingMode.datTruoc) {
-                                            OperatingMode.setFlag(TinhNang.DAT_TRUOC, true)
-                                        } else if (tab == DashboardTab.KHO_VAT_LIEU && !OperatingMode.hienKho) {
-                                            OperatingMode.setFlag(TinhNang.DEM_TON, true)
-                                        }
-                                    }
-                                    val shownTitle = currentDraft.trim().ifBlank { defaultLabel }
-                                    onShowFlash(
-                                        if (turnOn) "ĐÃ HIỆN MENU" else "ĐÃ ẨN MENU",
-                                        if (turnOn) "Đã bật hiển thị '$shownTitle' ở thanh menu bên trái"
-                                        else "Đã tạm ẩn '$shownTitle' khỏi thanh menu bên trái"
-                                    )
-                                }
-                            )
-                        }
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (hasAnyCustomization) {
-                OutlinedButton(
-                    onClick = {
-                        ThemePreferences.resetMenuCustomizations()
-                        DashboardTab.entries.forEach { t -> draftLabels[t.name] = "" }
-                        onShowFlash(
-                            "ĐÃ KHÔI PHỤC MẶC ĐỊNH",
-                            "Đã hiện lại các menu và đặt về tên mặc định!"
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(44.dp)
-                ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Về mặc định", fontWeight = FontWeight.Bold)
+        if (targetArea == 0) {
+            // ================= TAB 0: BOTTOMBAR ĐIỆN THOẠI THEO CHẾ ĐỘ =================
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                bottomCandidateOrder.filter { !(isShopMode && it == DashboardTab.DAT_TRUOC) }.forEach { tab ->
+                    val isLockedPrimary = tab == DashboardTab.SAN_BAI
+                    val supportedByMode = isTabSupportedInMode(tab, configMode)
+                    val checked = isBottomBarShown(tab)
+                    val isInTop4 = tab in activeBottomBarTabs
+                    val displayName = draftLabels[tab.name]?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: modeTabDefaultLabel(tab, compact = true)
+
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                            alpha = if (checked) 0.30f else 0.14f
+                        ),
+                        border = BorderStroke(
+                            0.7.dp,
+                            if (isInTop4) MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (isInTop4) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = displayName,
+                                    tint = if (isInTop4) MaterialTheme.colorScheme.primary else PosColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (checked) MaterialTheme.colorScheme.onSurface else PosColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        isInTop4 -> "Hiện trên thanh đáy (Vị trí ${activeBottomBarTabs.indexOf(tab) + 1})"
+                                        checked && !isInTop4 -> "Đã đủ 4 nút chính • Tự nằm trong nút Thêm"
+                                        !supportedByMode -> "Đang tắt theo tính năng ${configMode.shortTitle}"
+                                        else -> "Ẩn khỏi thanh đáy (vẫn mở được trong nút Thêm)"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (isInTop4) PosColors.EmeraldDark else PosColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (isLockedPrimary) {
+                                StatusPill(
+                                    text = "Chính",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 10.5f
+                                )
+                            } else {
+                                Switch(
+                                    checked = checked,
+                                    enabled = canManageSystem && (supportedByMode || configMode == OperatingMode.cheDo),
+                                    onCheckedChange = { turnOn ->
+                                        if (turnOn && configMode == OperatingMode.cheDo && ServerConfigSync.canChangeModeOnThisDevice) {
+                                            if (tab == DashboardTab.DAT_TRUOC && !OperatingMode.datTruoc) {
+                                                OperatingMode.setFlag(TinhNang.DAT_TRUOC, true)
+                                            } else if (tab == DashboardTab.KHO_VAT_LIEU && !OperatingMode.hienKho) {
+                                                OperatingMode.setFlag(TinhNang.DEM_TON, true)
+                                            }
+                                        }
+                                        ThemePreferences.setBottomBarTabVisible(tab.name, turnOn, configMode)
+                                        onShowFlash(
+                                            if (turnOn) "ĐÃ GHIM LÊN BOTTOMBAR" else "ĐÃ ẨN KHỎI BOTTOMBAR",
+                                            "${configMode.shortTitle}: '$displayName'"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            Button(
-                onClick = { saveAllLabels(showToast = true) },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (hasUnsavedLabelChanges) PosColors.Emerald else MaterialTheme.colorScheme.primary
-                ),
-                modifier = Modifier.weight(1f).height(44.dp)
+            if (modeHasCustomVisibility) {
+                OutlinedButton(
+                    onClick = {
+                        ThemePreferences.resetModeNavigationCustomizations(configMode)
+                        onShowFlash(
+                            "ĐÃ KHÔI PHỤC MẶC ĐỊNH",
+                            "Đã đặt lại BottomBar & Menu mặc định cho ${configMode.shortTitle}!"
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Về mặc định ${configMode.shortTitle}",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        } else {
+            // ================= TAB 1: MENU ĐIỀU HƯỚNG & ĐẶT NHÃN THEO CHẾ ĐỘ =================
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                editableTabs.forEach { tab ->
+                    val isLockedAlwaysOn = tab == DashboardTab.CAI_DAT || tab == DashboardTab.SAN_BAI
+                    val supportedByMode = isTabSupportedInMode(tab, configMode)
+                    val isShown = isMenuShown(tab)
+                    val defaultLabel = modeTabDefaultLabel(tab, compact = false)
+                    val currentDraft = draftLabels[tab.name].orEmpty()
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                            alpha = if (isShown) 0.28f else 0.14f
+                        ),
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (isShown) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isShown) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = defaultLabel,
+                                    tint = if (isShown) MaterialTheme.colorScheme.primary else PosColors.TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = currentDraft,
+                                onValueChange = { draftLabels[tab.name] = it },
+                                label = {
+                                    Text(
+                                        text = "Mặc định: $defaultLabel",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = defaultLabel,
+                                        fontSize = 13.sp,
+                                        color = PosColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (currentDraft.isNotBlank()) {
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                draftLabels[tab.name] = ""
+                                                ThemePreferences.setCustomMenuLabel(tab.name, "")
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.RestartAlt,
+                                                contentDescription = "Về tên mặc định",
+                                                tint = PosColors.TextMuted,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                } else null,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { saveAllLabels(showToast = true) }),
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            if (isLockedAlwaysOn) {
+                                StatusPill(
+                                    text = "Luôn hiện",
+                                    color = PosColors.Slate,
+                                    fontSize = 10.5f
+                                )
+                            } else {
+                                Switch(
+                                    checked = isShown,
+                                    enabled = canManageSystem && (supportedByMode || configMode == OperatingMode.cheDo),
+                                    onCheckedChange = { turnOn ->
+                                        if (turnOn && configMode == OperatingMode.cheDo && ServerConfigSync.canChangeModeOnThisDevice) {
+                                            if (tab == DashboardTab.DAT_TRUOC && !OperatingMode.datTruoc) {
+                                                OperatingMode.setFlag(TinhNang.DAT_TRUOC, true)
+                                            } else if (tab == DashboardTab.KHO_VAT_LIEU && !OperatingMode.hienKho) {
+                                                OperatingMode.setFlag(TinhNang.DEM_TON, true)
+                                            }
+                                        }
+                                        ThemePreferences.setMenuTabVisible(tab.name, turnOn, configMode)
+                                        val shownTitle = currentDraft.trim().ifBlank { defaultLabel }
+                                        onShowFlash(
+                                            if (turnOn) "ĐÃ HIỆN TRONG MENU" else "ĐÃ ẨN KHỎI MENU",
+                                            "${configMode.shortTitle}: '$shownTitle'"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (hasUnsavedLabelChanges) "Lưu nhãn Menu vừa đổi" else "Lưu nhãn Menu",
-                    fontWeight = FontWeight.Bold
-                )
+                if (modeHasCustomVisibility || hasAnyLabelCustomization) {
+                    OutlinedButton(
+                        onClick = {
+                            ThemePreferences.resetModeNavigationCustomizations(configMode)
+                            if (hasAnyLabelCustomization) {
+                                ThemePreferences.saveAllCustomMenuLabels(emptyMap())
+                                DashboardTab.entries.forEach { t -> draftLabels[t.name] = "" }
+                            }
+                            onShowFlash(
+                                "ĐÃ KHÔI PHỤC MẶC ĐỊNH",
+                                "Đã đặt lại Menu & nhãn mặc định cho ${configMode.shortTitle}!"
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Về mặc định", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                Button(
+                    onClick = { saveAllLabels(showToast = true) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasUnsavedLabelChanges) PosColors.Emerald else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (hasUnsavedLabelChanges) "Lưu nhãn vừa đổi" else "Lưu nhãn Menu",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

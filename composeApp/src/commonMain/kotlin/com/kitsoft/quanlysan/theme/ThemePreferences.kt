@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.config.CheDoVanHanh
+import com.kitsoft.quanlysan.config.OperatingMode
 import com.kitsoft.quanlysan.utils.KitStorage
 
 enum class ThemePreset(val displayName: String, val primaryColorHex: Long) {
@@ -80,6 +82,8 @@ object ThemePreferences {
     private const val KEY_ENTITY_NAME_SIZE = "KEY_ENTITY_NAME_SIZE"
     private const val KEY_NAVY_MIGRATED = "KEY_THEME_NAVY_MIGRATED_V1"
     private const val KEY_HIDDEN_MENU_TABS = "KEY_HIDDEN_MENU_TABS_V1"
+    private const val KEY_HIDDEN_MENU_TABS_BY_MODE = "KEY_HIDDEN_MENU_TABS_BY_MODE_V2"
+    private const val KEY_HIDDEN_BOTTOM_TABS_BY_MODE = "KEY_HIDDEN_BOTTOM_TABS_BY_MODE_V2"
     private const val KEY_CUSTOM_MENU_LABELS = "KEY_CUSTOM_MENU_LABELS_V1"
     private const val KEY_SIMPLE_TABLE_CARD_MODE = "KEY_SIMPLE_TABLE_CARD_MODE_V1"
     private const val KEY_ENABLE_VOICE_ORDER_INPUT = "KEY_ENABLE_VOICE_ORDER_INPUT_V1"
@@ -98,9 +102,21 @@ object ThemePreferences {
     var tenDonViThuong by mutableStateOf("sân")
     var showFlashOverlay by mutableStateOf(true)
 
-    /** Tập mã tab (DashboardTab.name) đang được người dùng tắt ẩn khỏi menu điều hướng */
-    var hiddenMenuTabs by mutableStateOf<Set<String>>(emptySet())
+    /** Tập mã tab ẩn khỏi Menu điều hướng lưu riêng theo từng Chế độ vận hành (CheDoVanHanh.code -> Set<TabCode>) */
+    var hiddenMenuTabsByMode by mutableStateOf<Map<String, Set<String>>>(emptyMap())
         private set
+
+    /** Tập mã tab ẩn khỏi Thanh đáy Điện thoại (BottomBar) lưu riêng theo từng Chế độ vận hành (CheDoVanHanh.code -> Set<TabCode>) */
+    var hiddenBottomBarTabsByMode by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+        private set
+
+    /** Tập mã tab (DashboardTab.name) đang ẩn khỏi Menu ở chế độ hiện tại */
+    val hiddenMenuTabs: Set<String>
+        get() = getHiddenMenuTabs(OperatingMode.cheDo)
+
+    /** Tập mã tab (DashboardTab.name) đang ẩn khỏi BottomBar Điện thoại ở chế độ hiện tại */
+    val hiddenBottomBarTabs: Set<String>
+        get() = getHiddenBottomBarTabs(OperatingMode.cheDo)
 
     /** Nhãn menu tùy chỉnh do người dùng tự đặt (DashboardTab.name -> Nhãn hiển thị) */
     var customMenuLabels by mutableStateOf<Map<String, String>>(emptyMap())
@@ -166,19 +182,72 @@ object ThemePreferences {
         KitStorage.putString(KEY_ENTITY_NAME_SIZE, nameSize.name)
     }
 
-    /** Kiểm tra 1 menu tab có được bật hiển thị hay không (riêng Cài đặt luôn hiển thị để không bị khóa cấu hình) */
-    fun isMenuTabVisible(tabCode: String): Boolean {
-        val code = tabCode.trim().uppercase()
-        if (code == "CAI_DAT") return true
-        return code !in hiddenMenuTabs
+    fun defaultHiddenBottomBarTabs(mode: CheDoVanHanh): Set<String> = when (mode) {
+        CheDoVanHanh.BAN_HANG_DON -> setOf("CHI_PHI", "NHAN_SU", "KHO_VAT_LIEU", "DAT_TRUOC", "CAI_DAT")
+        CheDoVanHanh.CHI_BAN_HANG -> setOf("CHI_PHI", "NHAN_SU", "KHO_VAT_LIEU", "DAT_TRUOC", "CAI_DAT")
+        CheDoVanHanh.DON_GIAN -> setOf("CHI_PHI", "DAT_TRUOC", "CAI_DAT")
+        CheDoVanHanh.CHUYEN_NGHIEP -> setOf("CAI_DAT")
     }
 
-    fun setMenuTabVisible(tabCode: String, visible: Boolean) {
+    fun defaultHiddenMenuTabs(mode: CheDoVanHanh): Set<String> = when (mode) {
+        CheDoVanHanh.BAN_HANG_DON -> setOf("KHO_VAT_LIEU", "DAT_TRUOC")
+        CheDoVanHanh.CHI_BAN_HANG -> setOf("KHO_VAT_LIEU", "DAT_TRUOC")
+        CheDoVanHanh.DON_GIAN -> setOf("DAT_TRUOC")
+        CheDoVanHanh.CHUYEN_NGHIEP -> emptySet()
+    }
+
+    fun getHiddenMenuTabs(mode: CheDoVanHanh = OperatingMode.cheDo): Set<String> {
+        return hiddenMenuTabsByMode[mode.code] ?: defaultHiddenMenuTabs(mode)
+    }
+
+    fun getHiddenBottomBarTabs(mode: CheDoVanHanh = OperatingMode.cheDo): Set<String> {
+        return hiddenBottomBarTabsByMode[mode.code] ?: defaultHiddenBottomBarTabs(mode)
+    }
+
+    /** Kiểm tra 1 menu tab có được bật hiển thị hay không (riêng SAN_BAI & CAI_DAT luôn hiển thị trong Menu để không bị khóa cấu hình) */
+    fun isMenuTabVisible(tabCode: String, mode: CheDoVanHanh = OperatingMode.cheDo): Boolean {
         val code = tabCode.trim().uppercase()
-        if (code.isEmpty() || code == "CAI_DAT") return
-        val updated = if (visible) hiddenMenuTabs - code else hiddenMenuTabs + code
-        hiddenMenuTabs = updated
-        KitStorage.putString(KEY_HIDDEN_MENU_TABS, updated.sorted().joinToString(","))
+        if (code == "CAI_DAT" || code == "SAN_BAI") return true
+        return code !in getHiddenMenuTabs(mode)
+    }
+
+    fun setMenuTabVisible(tabCode: String, visible: Boolean, mode: CheDoVanHanh = OperatingMode.cheDo) {
+        val code = tabCode.trim().uppercase()
+        if (code.isEmpty() || code == "CAI_DAT" || code == "SAN_BAI") return
+        val currentSet = getHiddenMenuTabs(mode)
+        val nextSet = if (visible) currentSet - code else currentSet + code
+        val updatedMap = hiddenMenuTabsByMode.toMutableMap().apply {
+            put(mode.code, nextSet)
+        }
+        hiddenMenuTabsByMode = updatedMap
+        persistHiddenTabsByMode(KEY_HIDDEN_MENU_TABS_BY_MODE, updatedMap)
+        // Nếu tắt hẳn khỏi Menu thì cũng tự ẩn trên BottomBar của chế độ đó để đồng bộ
+        if (!visible && isBottomBarTabVisible(code, mode)) {
+            setBottomBarTabVisible(code, false, mode)
+        }
+    }
+
+    /** Kiểm tra 1 tab có được ghim hiển thị trên Thanh đáy Điện thoại (BottomBar) theo chế độ hay không */
+    fun isBottomBarTabVisible(tabCode: String, mode: CheDoVanHanh = OperatingMode.cheDo): Boolean {
+        val code = tabCode.trim().uppercase()
+        if (code == "SAN_BAI") return true
+        return code !in getHiddenBottomBarTabs(mode)
+    }
+
+    fun setBottomBarTabVisible(tabCode: String, visible: Boolean, mode: CheDoVanHanh = OperatingMode.cheDo) {
+        val code = tabCode.trim().uppercase()
+        if (code.isEmpty() || code == "SAN_BAI") return
+        val currentSet = getHiddenBottomBarTabs(mode)
+        val nextSet = if (visible) currentSet - code else currentSet + code
+        val updatedMap = hiddenBottomBarTabsByMode.toMutableMap().apply {
+            put(mode.code, nextSet)
+        }
+        hiddenBottomBarTabsByMode = updatedMap
+        persistHiddenTabsByMode(KEY_HIDDEN_BOTTOM_TABS_BY_MODE, updatedMap)
+        // Nếu bật hiển thị trên BottomBar thì đảm bảo phân hệ đó cũng được bật trong Menu của chế độ đó
+        if (visible && code != "CAI_DAT" && !isMenuTabVisible(code, mode)) {
+            setMenuTabVisible(code, true, mode)
+        }
     }
 
     fun getCustomMenuLabel(tabCode: String): String? {
@@ -214,11 +283,56 @@ object ThemePreferences {
         persistCustomMenuLabels(cleaned)
     }
 
+    fun resetModeNavigationCustomizations(mode: CheDoVanHanh) {
+        val nextMenu = hiddenMenuTabsByMode.toMutableMap().apply { remove(mode.code) }
+        val nextBottom = hiddenBottomBarTabsByMode.toMutableMap().apply { remove(mode.code) }
+        hiddenMenuTabsByMode = nextMenu
+        hiddenBottomBarTabsByMode = nextBottom
+        persistHiddenTabsByMode(KEY_HIDDEN_MENU_TABS_BY_MODE, nextMenu)
+        persistHiddenTabsByMode(KEY_HIDDEN_BOTTOM_TABS_BY_MODE, nextBottom)
+    }
+
     fun resetMenuCustomizations() {
-        hiddenMenuTabs = emptySet()
+        hiddenMenuTabsByMode = emptyMap()
+        hiddenBottomBarTabsByMode = emptyMap()
         customMenuLabels = emptyMap()
         KitStorage.putString(KEY_HIDDEN_MENU_TABS, "")
+        KitStorage.putString(KEY_HIDDEN_MENU_TABS_BY_MODE, "")
+        KitStorage.putString(KEY_HIDDEN_BOTTOM_TABS_BY_MODE, "")
         KitStorage.putString(KEY_CUSTOM_MENU_LABELS, "")
+    }
+
+    private fun persistHiddenTabsByMode(storageKey: String, map: Map<String, Set<String>>) {
+        val encoded = map.entries
+            .sortedBy { it.key }
+            .joinToString("\n") { (modeCode, tabs) ->
+                "$modeCode:${tabs.sorted().joinToString(",")}"
+            }
+        KitStorage.putString(storageKey, encoded)
+    }
+
+    private fun decodeHiddenTabsByMode(raw: String, alwaysVisible: Set<String>): Map<String, Set<String>> {
+        if (raw.isBlank()) return emptyMap()
+        return buildMap {
+            raw.lines().forEach { line ->
+                val idx = line.indexOf(':')
+                if (idx > 0) {
+                    val modeCode = line.substring(0, idx).trim().uppercase()
+                    if (CheDoVanHanh.entries.any { it.code == modeCode }) {
+                        val tabsPart = line.substring(idx + 1).trim()
+                        val tabSet = if (tabsPart.isEmpty()) {
+                            emptySet()
+                        } else {
+                            tabsPart.split(",")
+                                .map { it.trim().uppercase() }
+                                .filter { it.isNotEmpty() && it !in alwaysVisible }
+                                .toSet()
+                        }
+                        put(modeCode, tabSet)
+                    }
+                }
+            }
+        }
     }
 
     private fun persistCustomMenuLabels(map: Map<String, String>) {
@@ -303,16 +417,25 @@ object ThemePreferences {
             tenDonViThuong = savedUnitLower
         }
 
-        val savedHiddenMenus = KitStorage.getString(KEY_HIDDEN_MENU_TABS, "")
-        hiddenMenuTabs = if (savedHiddenMenus.isBlank()) {
-            emptySet()
-        } else {
-            savedHiddenMenus
+        val savedMenuByMode = KitStorage.getString(KEY_HIDDEN_MENU_TABS_BY_MODE, "")
+        val decodedMenuByMode = decodeHiddenTabsByMode(savedMenuByMode, setOf("SAN_BAI", "CAI_DAT")).toMutableMap()
+        val legacyHiddenMenus = KitStorage.getString(KEY_HIDDEN_MENU_TABS, "")
+        if (decodedMenuByMode.isEmpty() && legacyHiddenMenus.isNotBlank()) {
+            val legacySet = legacyHiddenMenus
                 .split(",")
                 .map { it.trim().uppercase() }
-                .filter { it.isNotEmpty() && it != "CAI_DAT" }
+                .filter { it.isNotEmpty() && it != "CAI_DAT" && it != "SAN_BAI" }
                 .toSet()
+            if (legacySet.isNotEmpty()) {
+                CheDoVanHanh.entries.forEach { m ->
+                    decodedMenuByMode[m.code] = (defaultHiddenMenuTabs(m) + legacySet)
+                }
+            }
         }
+        hiddenMenuTabsByMode = decodedMenuByMode.toMap()
+
+        val savedBottomByMode = KitStorage.getString(KEY_HIDDEN_BOTTOM_TABS_BY_MODE, "")
+        hiddenBottomBarTabsByMode = decodeHiddenTabsByMode(savedBottomByMode, setOf("SAN_BAI"))
 
         val savedCustomLabels = KitStorage.getString(KEY_CUSTOM_MENU_LABELS, "")
         customMenuLabels = decodeCustomMenuLabels(savedCustomLabels)

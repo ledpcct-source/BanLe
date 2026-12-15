@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +74,8 @@ fun MenuQuickSelectScreen(
 ) {
     val scope = rememberCoroutineScope()
     val windowInfo = LocalWindowSizeInfo.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val menuList by repository.menuList.collectAsState()
     val sanList by repository.sanList.collectAsState()
 
@@ -254,7 +258,11 @@ fun MenuQuickSelectScreen(
     val isModified = selectedQuantities != initialQuantities || customPrices != initialPrices
     val hasExistingOrders = initialQuantities.isNotEmpty()
 
-    fun updateQuantity(idFood: Long, delta: Int) {
+    fun updateQuantity(idFood: Long, delta: Int, autoPromptZeroPrice: Boolean = false) {
+        if (autoPromptZeroPrice) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
         val liveMenuById = repository.menuList.value.associateBy { it.idFood }.ifEmpty { menuById }
         val current = selectedQuantitiesFlow.value[idFood] ?: 0
         val initQty = initialQuantities[idFood] ?: 0
@@ -319,6 +327,12 @@ fun MenuQuickSelectScreen(
         }
         if (removedZero) {
             customPricesFlow.update { cur -> if (idFood in cur) cur - idFood else cur }
+        } else if (autoPromptZeroPrice && delta > 0) {
+            val mon = liveMenuById[idFood]
+            val effectiveGia = customPricesFlow.value[idFood] ?: mon?.donGia ?: 0L
+            if (mon != null && effectiveGia <= 0L) {
+                editingPriceMon = mon
+            }
         }
     }
 
@@ -468,6 +482,8 @@ fun MenuQuickSelectScreen(
     val latestVoiceHandler by rememberUpdatedState(newValue = { spoken: String -> handleVoiceUtterance(spoken) })
 
     val onToggleVoice: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (useVoiceInput) {
             if (voiceState.isListening) {
                 VoiceOrderPlatform.stopContinuousListening()
@@ -868,7 +884,7 @@ fun MenuQuickSelectScreen(
                         savedFoodIds = if (daChotTinhTien) serverItemByFood.keys else emptySet(),
                         columnCount = columnCount,
                         searchKey = searchKey,
-                        onUpdateQuantity = { id, d -> updateQuantity(id, d) },
+                        onUpdateQuantity = { id, d -> updateQuantity(id, d, autoPromptZeroPrice = d > 0) },
                         onEditPrice = { mon -> editingPriceMon = mon },
                         onCancelSaved = { idFood ->
                             serverItemByFood[idFood]?.let {

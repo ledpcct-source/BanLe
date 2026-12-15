@@ -57,6 +57,8 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -525,6 +527,45 @@ fun SmartphonePullToRefreshContainer(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Tự động ẩn bàn phím ảo và giải phóng con trỏ khi chạm vào vùng không nhập liệu / không phải nút tương tác:
+ * - Quan sát ở `PointerEventPass.Final`: mọi `TextField`, `Button`, `IconButton`, `Clickable` con đã tiêu thụ sự kiện trước
+ *   ở lượt `Main`, nên tuyệt đối không giật bàn phím khi chuyển giữa các ô nhập liệu và không cản trở thao tác cuộn.
+ */
+fun Modifier.dismissKeyboardOnUnhandledTap(enabled: Boolean = true): Modifier = if (!enabled) this else composed {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop.coerceAtLeast(8f)
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            if (down.isConsumed) return@awaitEachGesture
+            val startPos = down.position
+            var movedBeyondSlop = false
+            var upUnconsumed = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Final)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (change.isConsumed) {
+                    return@awaitEachGesture
+                }
+                if ((change.position - startPos).getDistance() > slop) {
+                    movedBeyondSlop = true
+                    return@awaitEachGesture
+                }
+                if (!change.pressed) {
+                    upUnconsumed = !movedBeyondSlop && !change.isConsumed
+                    break
+                }
+            }
+            if (upUnconsumed) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
             }
         }
     }

@@ -27,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -114,6 +116,8 @@ fun PosChatbotPanel(
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val voiceState by VoiceOrderPlatform.stateFlow.collectAsState()
     val ttsState by ChatbotTtsPlatform.stateFlow.collectAsState()
     var autoSpeakEnabled by remember { mutableStateOf(PosLocalAiService.chatbotAutoSpeak) }
@@ -183,6 +187,8 @@ fun PosChatbotPanel(
     }
 
     fun toggleChatbotVoice() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (!VoiceOrderPlatform.isSupported) {
             onShowFlash("CHƯA HỖ TRỢ MICRO", "Thiết bị hiện tại chưa hỗ trợ thu âm trực tiếp.")
             return

@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,6 +89,8 @@ fun ChiBanHangScreen(
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val sans by repository.sanList.collectAsState()
     val menuList by repository.menuList.collectAsState()
@@ -1153,6 +1157,8 @@ fun ChiBanHangScreen(
     val latestVoiceHandler by rememberUpdatedState(newValue = { spoken: String -> handleVoiceUtterance(spoken) })
 
     fun toggleContinuousVoiceListening() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (!useVoiceInput) return
         if (voiceState.isListening) {
             VoiceOrderPlatform.stopContinuousListening()
@@ -1711,7 +1717,19 @@ fun ChiBanHangScreen(
                     isVoiceListening = voiceState.isListening,
                     onToggleVoice = { toggleContinuousVoiceListening() },
                     onScanBarcode = onScanBarcodeAction,
-                    onAddOne = { mon -> updateCartItem(mon.idFood, +1) },
+                    onAddOne = { mon ->
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        val qtyBefore = repository.chiBanHangCart.value[mon.idFood] ?: 0
+                        updateCartItem(mon.idFood, +1)
+                        val qtyAfter = repository.chiBanHangCart.value[mon.idFood] ?: 0
+                        if (qtyAfter > qtyBefore) {
+                            val effectiveGia = repository.chiBanHangPrices.value[mon.idFood] ?: mon.donGia
+                            if (effectiveGia <= 0L) {
+                                editingPriceMon = mon.copy(donGia = 0L)
+                            }
+                        }
+                    },
                     onCreateDish = {
                         prefillAddDishName = ""
                         pendingAutoAddQtyAfterCreate = 0

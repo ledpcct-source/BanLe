@@ -30,7 +30,9 @@ import com.kitsoft.quanlysan.printer.PrintMode
 import com.kitsoft.quanlysan.printer.ReceiptData
 import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
+import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -90,8 +92,31 @@ fun DialogInPhieuPos58(
         }
     }
 
-    LaunchedEffect(Unit) {
-        reloadPrinters()
+    LaunchedEffect(showPos58Section) {
+        if (!com.kitsoft.quanlysan.data.lan.LanHostPlatform.canHostServer && showPos58Section) {
+            PosPrinterService.requestBluetoothPermission()
+            while (showPos58Section) {
+                if (!isPrinting && !isExportingPdf) {
+                    val perm = PosPrinterService.hasBluetoothPermission()
+                    val btOn = PosPrinterService.isBluetoothEnabled()
+                    val list = withContext(Dispatchers.Default) { PosPrinterService.getPairedPrinters() }
+                    val lastMac = PosPrinterService.getLastConnectedPrinterAddress()
+                    hasPermission = perm
+                    isBtEnabled = btOn
+                    pairedPrinters = list
+                    if (selectedMac.isNullOrBlank() || list.none { it.address == selectedMac }) {
+                        selectedMac = if (!lastMac.isNullOrBlank() && list.any { it.address == lastMac }) {
+                            lastMac
+                        } else {
+                            list.firstOrNull()?.address
+                        }
+                    }
+                }
+                delay(1000L)
+            }
+        } else {
+            reloadPrinters()
+        }
     }
 
     fun handlePrint(receiptToPrint: ReceiptData, mode: PrintMode = selectedPrintMode) {
@@ -182,7 +207,8 @@ fun DialogInPhieuPos58(
                 .imePadding()
                 .widthIn(max = 520.dp)
                 .fillMaxWidth(0.95f)
-                .heightIn(max = maxDialogHeight),
+                .heightIn(max = maxDialogHeight)
+                .dismissKeyboardOnUnhandledTap(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
@@ -319,7 +345,10 @@ fun DialogInPhieuPos58(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
-                                        onClick = { reloadPrinters() },
+                                        onClick = {
+                                            PosPrinterService.requestBluetoothPermission()
+                                            reloadPrinters()
+                                        },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = "Quét lại", modifier = Modifier.size(16.dp))
@@ -412,18 +441,30 @@ fun DialogInPhieuPos58(
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Text(
-                                                    text = "⚠️ Chưa có máy in POS 58 đã ghép đôi",
+                                                    text = "🔍 Đang tìm máy in nhiệt Bluetooth ở gần...",
                                                     fontSize = (12.5 * fontScale).sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = Color(0xFFB45309)
                                                 )
-                                                Button(
-                                                    onClick = { PosPrinterService.openBluetoothSettings() },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                                ) {
-                                                    Text("Mở Cài đặt Bluetooth / Máy in", fontSize = (12 * fontScale).sp, fontWeight = FontWeight.Bold)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = {
+                                                            PosPrinterService.requestBluetoothPermission()
+                                                            reloadPrinters()
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text("Quét máy in", fontSize = (12 * fontScale).sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { PosPrinterService.openBluetoothSettings() },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text("Cài đặt BT", fontSize = (12 * fontScale).sp, maxLines = 1, softWrap = false)
+                                                    }
                                                 }
                                             }
                                         }
@@ -440,7 +481,10 @@ fun DialogInPhieuPos58(
                                                     ),
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .clickable { selectedMac = printer.address }
+                                                        .clickable {
+                                                            selectedMac = printer.address
+                                                            PosPrinterService.saveLastConnectedPrinterAddress(printer.address)
+                                                        }
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -449,7 +493,10 @@ fun DialogInPhieuPos58(
                                                     ) {
                                                         RadioButton(
                                                             selected = isSelected,
-                                                            onClick = { selectedMac = printer.address },
+                                                            onClick = {
+                                                                selectedMac = printer.address
+                                                                PosPrinterService.saveLastConnectedPrinterAddress(printer.address)
+                                                            },
                                                             colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary),
                                                             modifier = Modifier.size(22.dp)
                                                         )

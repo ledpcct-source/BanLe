@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -163,6 +165,8 @@ fun DashboardScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val windowInfo = LocalWindowSizeInfo.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var currentTab by remember { mutableStateOf(DashboardTab.SAN_BAI) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -207,11 +211,12 @@ fun DashboardScreen(
     val canManageThuNv = SessionManager.hasPermission(StaffPermission.QUAN_LY_THU_NHAN_VIEN)
     val canViewGeneralReport = SessionManager.hasPermission(StaffPermission.XEM_BAO_CAO_CHUNG)
 
-    val visibleNavTabs = remember(isShopMode, canManageSystem, OperatingMode.flags, ThemePreferences.hiddenMenuTabs) {
+    val activeMode = OperatingMode.cheDo
+    val visibleNavTabs = remember(isShopMode, canManageSystem, activeMode, OperatingMode.flags, ThemePreferences.hiddenMenuTabsByMode) {
         DashboardTab.entries.filter { t ->
             val okShop = !(isShopMode && t == DashboardTab.DAT_TRUOC)
             val okSys = !(t == DashboardTab.CAI_DAT && !canManageSystem)
-            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name)
+            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name, activeMode)
         }
     }
 
@@ -276,6 +281,8 @@ fun DashboardScreen(
     }
 
     fun selectTab(tab: DashboardTab) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (tab == DashboardTab.CAI_DAT && !canManageSystem) {
             triggerFlash("KHÔNG ĐỦ QUYỀN", "Chỉ Quản lý mới được thay đổi cài đặt hệ thống!", "🔒")
             return
@@ -895,7 +902,16 @@ private fun DashboardMainBody(
     val canManageSystemLocal = SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)
     val canManageCatalogLocal = SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
     val menuList by repository.menuList.collectAsState()
-    val primaryPhoneTabs = remember(canViewGeneralReport, canManageSystemLocal, isShopMode, OperatingMode.flags, ThemePreferences.hiddenMenuTabs) {
+    val activeMode = OperatingMode.cheDo
+    val primaryPhoneTabs = remember(
+        canViewGeneralReport,
+        canManageSystemLocal,
+        isShopMode,
+        activeMode,
+        OperatingMode.flags,
+        ThemePreferences.hiddenMenuTabsByMode,
+        ThemePreferences.hiddenBottomBarTabsByMode
+    ) {
         val candidateOrder = listOf(
             DashboardTab.SAN_BAI,
             DashboardTab.THUC_DON,
@@ -904,12 +920,17 @@ private fun DashboardMainBody(
             DashboardTab.CHI_PHI,
             DashboardTab.NHAN_SU,
             DashboardTab.BAO_CAO,
-            DashboardTab.DAT_TRUOC
+            DashboardTab.DAT_TRUOC,
+            DashboardTab.CAI_DAT
         )
         candidateOrder.filter { t ->
             val okShop = !(isShopMode && t == DashboardTab.DAT_TRUOC)
             val okRep = !(t == DashboardTab.BAO_CAO && !canViewGeneralReport)
-            okShop && okRep && isTabEnabledByMode(t, canManageSystemLocal) && ThemePreferences.isMenuTabVisible(t.name)
+            val okSys = !(t == DashboardTab.CAI_DAT && !canManageSystemLocal)
+            okShop && okRep && okSys &&
+                isTabEnabledByMode(t, canManageSystemLocal) &&
+                ThemePreferences.isMenuTabVisible(t.name, activeMode) &&
+                ThemePreferences.isBottomBarTabVisible(t.name, activeMode)
         }.take(4)
     }
     val isMoreTabActive = currentTab !in primaryPhoneTabs
@@ -1441,12 +1462,12 @@ private fun DashboardMainBody(
                 }
 
                 if (profile == DeviceProfile.PHONE) {
-                    val swipeTabs = remember(isShopMode, canManageSystemLocal, canViewGeneralReport, OperatingMode.flags, ThemePreferences.hiddenMenuTabs) {
+                    val swipeTabs = remember(isShopMode, canManageSystemLocal, canViewGeneralReport, activeMode, OperatingMode.flags, ThemePreferences.hiddenMenuTabsByMode) {
                         DashboardTab.entries.filter { t ->
                             val okShop = !(isShopMode && t == DashboardTab.DAT_TRUOC)
                             val okSys = !(t == DashboardTab.CAI_DAT && !canManageSystemLocal)
                             val okRep = !(t == DashboardTab.BAO_CAO && !canViewGeneralReport)
-                            okShop && okSys && okRep && isTabEnabledByMode(t, canManageSystemLocal) && ThemePreferences.isMenuTabVisible(t.name)
+                            okShop && okSys && okRep && isTabEnabledByMode(t, canManageSystemLocal) && ThemePreferences.isMenuTabVisible(t.name, activeMode)
                         }
                     }
                     val targetIdx = swipeTabs.indexOf(currentTab).coerceAtLeast(0)
@@ -1515,11 +1536,12 @@ private fun DesktopLeftSidebar(
     onOpenBackup: () -> Unit,
     onLogout: () -> Unit
 ) {
-    val visibleTabs = remember(isShopMode, canManageSystem, OperatingMode.flags, ThemePreferences.hiddenMenuTabs) {
+    val activeMode = OperatingMode.cheDo
+    val visibleTabs = remember(isShopMode, canManageSystem, activeMode, OperatingMode.flags, ThemePreferences.hiddenMenuTabsByMode) {
         DashboardTab.entries.filter { t ->
             val okShop = !(isShopMode && t == DashboardTab.DAT_TRUOC)
             val okSys = !(t == DashboardTab.CAI_DAT && !canManageSystem)
-            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name)
+            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name, activeMode)
         }
     }
     Column(
@@ -1810,11 +1832,12 @@ private fun TabletNavigationRail(
     onOpenBackup: () -> Unit,
     onLogout: () -> Unit
 ) {
-    val visibleTabs = remember(isShopMode, canManageSystem, OperatingMode.flags, ThemePreferences.hiddenMenuTabs) {
+    val activeMode = OperatingMode.cheDo
+    val visibleTabs = remember(isShopMode, canManageSystem, activeMode, OperatingMode.flags, ThemePreferences.hiddenMenuTabsByMode) {
         DashboardTab.entries.filter { t ->
             val okShop = !(isShopMode && t == DashboardTab.DAT_TRUOC)
             val okSys = !(t == DashboardTab.CAI_DAT && !canManageSystem)
-            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name)
+            okShop && okSys && isTabEnabledByMode(t, canManageSystem) && ThemePreferences.isMenuTabVisible(t.name, activeMode)
         }
     }
     NavigationRail(
@@ -1995,7 +2018,7 @@ private fun PhoneMoreMenuSheet(
                 }
             }
 
-            // Các phân hệ bổ sung trên Điện thoại (tự tôn trọng cấu hình Ẩn/Hiện & Nhãn tùy chỉnh)
+            // Các phân hệ bổ sung trên Điện thoại (tự tôn trọng cấu hình Ẩn/Hiện Menu theo chế độ & Nhãn tùy chỉnh)
             if (ThemePreferences.isMenuTabVisible(DashboardTab.KHUYEN_MAI.name)) {
                 MoreSheetActionRow(
                     emoji = "🎁",
@@ -2004,6 +2027,15 @@ private fun PhoneMoreMenuSheet(
                     badge = if (activePromoCount > 0) "$activePromoCount đang bật" else null,
                     selected = currentTab == DashboardTab.KHUYEN_MAI,
                     onClick = { onSelectTab(DashboardTab.KHUYEN_MAI) }
+                )
+            }
+
+            if (OperatingMode.hienKho && ThemePreferences.isMenuTabVisible(DashboardTab.KHO_VAT_LIEU.name)) {
+                MoreSheetActionRow(
+                    emoji = "📦",
+                    title = resolveTabDisplayLabel(DashboardTab.KHO_VAT_LIEU),
+                    selected = currentTab == DashboardTab.KHO_VAT_LIEU,
+                    onClick = { onSelectTab(DashboardTab.KHO_VAT_LIEU) }
                 )
             }
 

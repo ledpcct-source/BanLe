@@ -42,6 +42,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ứng dụng cần kết nối mạng Wi-Fi nội bộ để đồng bộ đơn bán hàng với Máy tính thu ngân tại cửa hàng.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Ứng dụng cần quyền Bluetooth để tìm, kết nối và in hóa đơn qua máy in nhiệt POS tại cửa hàng.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Ứng dụng cần quyền Bluetooth để giao tiếp với máy in hóa đơn nhiệt không dây.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ứng dụng cần quyền Micro để nghe và chọn món nhanh bằng giọng nói Tiếng Việt khi lên đơn bán hàng.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -24,7 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -35,6 +37,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +69,7 @@ import com.kitsoft.quanlysan.printer.ReceiptData
 import com.kitsoft.quanlysan.printer.ReceiptItem
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
+import com.kitsoft.quanlysan.ui.components.DialogChonMayInBluetooth
 import com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation
 import com.kitsoft.quanlysan.ui.components.RecentPriceHistory
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
@@ -75,6 +80,7 @@ import com.kitsoft.quanlysan.ui.design.FilterPill
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import com.kitsoft.quanlysan.ui.design.PosCard
 import com.kitsoft.quanlysan.ui.design.StatusPill
+import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
 import com.kitsoft.quanlysan.ui.design.smartphoneHorizontalScroll
 import com.kitsoft.quanlysan.ui.design.smartphoneVerticalScroll
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
@@ -515,6 +521,21 @@ fun BanHangDonScreen(
     var focusedPriceRowUid by remember { mutableStateOf<Long?>(null) }
     var nameBlurJob by remember { mutableStateOf<Job?>(null) }
     var priceBlurJob by remember { mutableStateOf<Job?>(null) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val priceFocusRequesters = remember { mutableMapOf<Long, FocusRequester>() }
+    var pendingFocusPriceRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+
+    fun requestPriceFocusForRow(rowUid: Long) {
+        pendingFocusPriceRequest = rowUid to ((pendingFocusPriceRequest?.second ?: 0) + 1)
+    }
+
+    LaunchedEffect(pendingFocusPriceRequest) {
+        val req = pendingFocusPriceRequest ?: return@LaunchedEffect
+        delay(75L)
+        runCatching { priceFocusRequesters[req.first]?.requestFocus() }
+        keyboardController?.show()
+    }
 
     var isSavingInvoice by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
@@ -523,6 +544,9 @@ fun BanHangDonScreen(
     var showTongHopDialog by remember { mutableStateOf(false) }
     var showLogoEditorDialog by remember { mutableStateOf(false) }
     var showProUpgradeDialog by remember { mutableStateOf(false) }
+    var pendingBtPickerReceipt by remember { mutableStateOf<ReceiptData?>(null) }
+    var pendingBtPickerFormat by remember { mutableStateOf(InvoicePaperFormat.POS_58) }
+    var pendingBtPickerError by remember { mutableStateOf<String?>(null) }
     var paymentMethod by remember { mutableStateOf("TIEN_MAT") }
     var todayInvoiceCountBadge by remember { mutableStateOf(0) }
 
@@ -1249,6 +1273,8 @@ fun BanHangDonScreen(
     val latestVoiceCallback by rememberUpdatedState(newValue = { u: String -> handleVoiceUtterance(u) })
 
     fun toggleVoiceInput() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         if (voiceState.isListening) {
             VoiceOrderPlatform.stopContinuousListening()
         } else {
@@ -1280,6 +1306,9 @@ fun BanHangDonScreen(
         }
         if (missingPriceRowUids.isNotEmpty() || missingNameRowUids.isNotEmpty()) {
             highlightPriceConstraint = true
+            if (missingPriceRowUids.isNotEmpty()) {
+                requestPriceFocusForRow(missingPriceRowUids.first())
+            }
             val msg = buildString {
                 if (missingPriceRowUids.isNotEmpty()) {
                     append("Có ${missingPriceRowUids.size} dòng món chưa có đơn giá (đã cảnh báo đỏ)")
@@ -1297,6 +1326,44 @@ fun BanHangDonScreen(
     }
 
     fun dispatchPrintNonBlocking(receipt: ReceiptData, format: InvoicePaperFormat) {
+        val isMobileThermal = format.isThermalRoll && !com.kitsoft.quanlysan.data.lan.LanHostPlatform.canHostServer
+        if (isMobileThermal) {
+            val taggedReceipt = receipt.copy(
+                paperFormatCode = format.code,
+                isTabularInvoiceLayout = false
+            )
+            val savedPrinterAddr = PosPrinterService.getLastConnectedPrinterAddress()
+            val canAutoPrintDefault = !savedPrinterAddr.isNullOrBlank() &&
+                PosPrinterService.hasBluetoothPermission() &&
+                PosPrinterService.isBluetoothEnabled()
+
+            if (!canAutoPrintDefault) {
+                // Lần đầu chưa có máy in mặc định hoặc chưa bật/cấp quyền Bluetooth -> mở hộp thoại hỏi quyền & chọn máy in
+                pendingBtPickerFormat = format
+                pendingBtPickerError = null
+                pendingBtPickerReceipt = taggedReceipt
+                return
+            }
+
+            // Đã có máy in mặc định từ lần trước -> tự động kết nối & in thẳng không hỏi lại
+            scope.launch {
+                val btRes = PosPrinterService.printReceipt(
+                    deviceAddress = savedPrinterAddr!!,
+                    receipt = taggedReceipt,
+                    printMode = ShopPreferences.thermalPrintMode
+                )
+                btRes.onSuccess {
+                    onShowFlash("🖨️ ${format.badgeLabel.uppercase()}", "Đã tự động in qua máy in Bluetooth mặc định!")
+                }.onFailure { err ->
+                    // Nếu máy in mặc định đang tắt nguồn hoặc đổi máy in khác -> mở hộp thoại chọn lại để không mất phiếu in
+                    pendingBtPickerFormat = format
+                    pendingBtPickerError = err.message
+                    pendingBtPickerReceipt = taggedReceipt
+                }
+            }
+            return
+        }
+
         scope.launch {
             val res = PosPrinterService.printByPaperFormat(
                 receipt = receipt,
@@ -1356,7 +1423,7 @@ fun BanHangDonScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    horizontal = if (windowInfo.isFoldableCover) 6.dp else if (isCompact) 8.dp else 14.dp,
+                    horizontal = if (windowInfo.isFoldableCover) 4.dp else if (isCompact) 6.dp else 14.dp,
                     vertical = if (windowInfo.isFoldableCover) 6.dp else 10.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1465,8 +1532,8 @@ fun BanHangDonScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(
-                            horizontal = if (isCompact) 12.dp else 36.dp,
-                            vertical = if (isCompact) 16.dp else 28.dp
+                            horizontal = if (windowInfo.isFoldableCover) 6.dp else if (isCompact) 8.dp else 30.dp,
+                            vertical = if (isCompact) 14.dp else 26.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
@@ -1828,7 +1895,8 @@ fun BanHangDonScreen(
                                 Surface(
                                     onClick = {
                                         nameBlurJob?.cancel()
-                                        updateRow(activeNameRow.uid) { curr ->
+                                        val targetRowUid = activeNameRow.uid
+                                        updateRow(targetRowUid) { curr ->
                                             curr.copy(
                                                 idFood = mon.idFood,
                                                 tenHang = mon.tenFood,
@@ -1838,6 +1906,13 @@ fun BanHangDonScreen(
                                             )
                                         }
                                         focusedNameRowUid = null
+                                        val hasExistingPrice = activeNameRow.donGiaLong > 0L
+                                        if (mon.donGia <= 0L && !hasExistingPrice) {
+                                            requestPriceFocusForRow(targetRowUid)
+                                        } else {
+                                            focusManager.clearFocus(force = true)
+                                            keyboardController?.hide()
+                                        }
                                     },
                                     shape = RoundedCornerShape(6.dp),
                                     color = Color(0xFFEFF6FF),
@@ -2051,16 +2126,22 @@ fun BanHangDonScreen(
                         }
                     }
 
-                    val needHorizontalTableScroll = windowInfo.widthDp < 640.dp
+                    val needHorizontalTableScroll = windowInfo.widthDp < 330.dp
                     val tableContainerModifier = if (needHorizontalTableScroll) {
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     } else {
                         Modifier.fillMaxWidth()
                     }
+                    val sttColWidth = if (isCompact) 24.dp else 36.dp
+                    val tenColWeight = if (isCompact) 1.42f else 1.85f
+                    val dvtColWeight = if (isCompact) 0.46f else 0.50f
+                    val slColWeight = if (isCompact) 0.42f else 0.52f
+                    val giaColWeight = if (isCompact) 0.88f else 0.85f
+                    val tienColWeight = if (isCompact) 1.02f else 0.98f
 
                     Box(modifier = tableContainerModifier) {
                         val tableInnerModifier = if (needHorizontalTableScroll) {
-                            Modifier.width(680.dp)
+                            Modifier.width(340.dp)
                         } else {
                             Modifier.fillMaxWidth()
                         }
@@ -2068,7 +2149,7 @@ fun BanHangDonScreen(
                         Column(
                             modifier = tableInnerModifier.border(1.dp, PaperGridBorder)
                         ) {
-                            // Hàng tiêu đề cột
+                            // Hàng tiêu đề cột (tỷ lệ co giãn cân đối theo chiều ngang màn hình)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2076,17 +2157,28 @@ fun BanHangDonScreen(
                                     .background(PaperHeaderFill),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                InvoiceHeaderCell("STT", width = 38.dp, showRightBorder = true)
-                                InvoiceHeaderCell("Tên hàng hóa / Dịch vụ", weight = 1f, showRightBorder = true)
-                                InvoiceHeaderCell("ĐVT", width = 56.dp, showRightBorder = true)
-                                InvoiceHeaderCell("Số lượng", width = 62.dp, showRightBorder = true)
-                                InvoiceHeaderCell("Đơn giá", width = 94.dp, showRightBorder = true)
-                                InvoiceHeaderCell("Thành tiền", width = 110.dp, showRightBorder = false)
+                                InvoiceHeaderCell(if (isCompact) "TT" else "STT", width = sttColWidth, compact = isCompact, showRightBorder = true)
+                                InvoiceHeaderCell(if (isCompact) "Tên hàng" else "Tên hàng hóa / Dịch vụ", weight = tenColWeight, compact = isCompact, showRightBorder = true)
+                                InvoiceHeaderCell("ĐVT", weight = dvtColWeight, compact = isCompact, showRightBorder = true)
+                                InvoiceHeaderCell(if (isCompact) "SL" else "Số lượng", weight = slColWeight, compact = isCompact, showRightBorder = true)
+                                InvoiceHeaderCell("Đơn giá", weight = giaColWeight, compact = isCompact, showRightBorder = true)
+                                InvoiceHeaderCell(if (isCompact) "T.Tiền" else "Thành tiền", weight = tienColWeight, compact = isCompact, showRightBorder = false)
                             }
 
                             // Các dòng nhập liệu 1..15 (tự động mở rộng khi nhập quá 15 dòng)
                             rows.forEachIndexed { idx, row ->
                                 key(row.uid) {
+                                    val rowPriceFocusRequester = remember(row.uid) {
+                                        FocusRequester().also { priceFocusRequesters[row.uid] = it }
+                                    }
+                                    DisposableEffect(row.uid) {
+                                        priceFocusRequesters[row.uid] = rowPriceFocusRequester
+                                        onDispose {
+                                            if (priceFocusRequesters[row.uid] === rowPriceFocusRequester) {
+                                                priceFocusRequesters.remove(row.uid)
+                                            }
+                                        }
+                                    }
                                     val isRowPriceError = highlightPriceConstraint && (row.uid in missingPriceRowUids)
                                     val isRowNameError = highlightPriceConstraint && (row.uid in missingNameRowUids)
                                     val isRowDuplicate = row.uid in duplicateRowUids
@@ -2107,14 +2199,14 @@ fun BanHangDonScreen(
                                         // 1. STT
                                         Box(
                                             modifier = Modifier
-                                                .width(38.dp)
+                                                .width(sttColWidth)
                                                 .fillMaxHeight()
-                                                .padding(vertical = 6.dp),
+                                                .padding(vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "${idx + 1}",
-                                                fontSize = 12.5.sp,
+                                                fontSize = if (isCompact) 11.5.sp else 12.5.sp,
                                                 color = when {
                                                     isRowPriceError || isRowNameError -> PosColors.Rose
                                                     isRowDuplicate -> Color(0xFFC2410C)
@@ -2131,13 +2223,13 @@ fun BanHangDonScreen(
                                         // 2. Tên hàng hóa / Dịch vụ
                                         Box(
                                             modifier = Modifier
-                                                .weight(1f)
+                                                .weight(tenColWeight)
                                                 .fillMaxHeight()
                                                 .then(
                                                     if (isRowNameError) Modifier.border(1.2.dp, PosColors.Rose)
                                                     else Modifier
                                                 )
-                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                .padding(horizontal = if (isCompact) 5.dp else 8.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.CenterStart
                                         ) {
                                             BasicTextField(
@@ -2165,9 +2257,20 @@ fun BanHangDonScreen(
                                                 },
                                                 singleLine = false,
                                                 maxLines = 4,
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                                keyboardActions = KeyboardActions(
+                                                    onNext = {
+                                                        if (row.tenHang.isNotBlank() && row.donGiaLong <= 0L) {
+                                                            requestPriceFocusForRow(row.uid)
+                                                        } else {
+                                                            focusManager.clearFocus()
+                                                            keyboardController?.hide()
+                                                        }
+                                                    }
+                                                ),
                                                 textStyle = TextStyle(
-                                                    fontSize = 13.sp,
-                                                    lineHeight = 17.sp,
+                                                    fontSize = if (isCompact) 12.sp else 13.sp,
+                                                    lineHeight = if (isCompact) 15.5.sp else 17.sp,
                                                     color = PaperInk,
                                                     fontWeight = FontWeight.Medium
                                                 ),
@@ -2175,8 +2278,8 @@ fun BanHangDonScreen(
                                                 decorationBox = { innerTextField ->
                                                     if (isRowNameError && row.tenHang.isEmpty()) {
                                                         Text(
-                                                            text = "Chưa nhập tên món!",
-                                                            fontSize = 12.sp,
+                                                            text = "Thiếu tên!",
+                                                            fontSize = if (isCompact) 11.sp else 12.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = PosColors.Rose
                                                         )
@@ -2207,9 +2310,9 @@ fun BanHangDonScreen(
                                         // 3. ĐVT
                                         Box(
                                             modifier = Modifier
-                                                .width(56.dp)
+                                                .weight(dvtColWeight)
                                                 .fillMaxHeight()
-                                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                                                .padding(horizontal = if (isCompact) 2.dp else 4.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             BasicTextField(
@@ -2218,8 +2321,19 @@ fun BanHangDonScreen(
                                                     updateRow(row.uid) { it.copy(dvt = newUnit) }
                                                 },
                                                 singleLine = true,
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                                keyboardActions = KeyboardActions(
+                                                    onNext = {
+                                                        if (row.donGiaLong <= 0L) {
+                                                            requestPriceFocusForRow(row.uid)
+                                                        } else {
+                                                            focusManager.clearFocus()
+                                                            keyboardController?.hide()
+                                                        }
+                                                    }
+                                                ),
                                                 textStyle = TextStyle(
-                                                    fontSize = 12.5.sp,
+                                                    fontSize = if (isCompact) 11.5.sp else 12.5.sp,
                                                     color = PaperInk,
                                                     textAlign = TextAlign.Center
                                                 ),
@@ -2232,9 +2346,9 @@ fun BanHangDonScreen(
                                         // 4. Số lượng
                                         Box(
                                             modifier = Modifier
-                                                .width(62.dp)
+                                                .weight(slColWeight)
                                                 .fillMaxHeight()
-                                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                                                .padding(horizontal = if (isCompact) 2.dp else 4.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             BasicTextField(
@@ -2244,9 +2358,22 @@ fun BanHangDonScreen(
                                                     updateRow(row.uid) { it.copy(soLuongStr = filtered) }
                                                 },
                                                 singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Decimal,
+                                                    imeAction = ImeAction.Next
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onNext = {
+                                                        if (row.donGiaLong <= 0L) {
+                                                            requestPriceFocusForRow(row.uid)
+                                                        } else {
+                                                            focusManager.clearFocus()
+                                                            keyboardController?.hide()
+                                                        }
+                                                    }
+                                                ),
                                                 textStyle = TextStyle(
-                                                    fontSize = 13.sp,
+                                                    fontSize = if (isCompact) 12.sp else 13.sp,
                                                     color = PaperInk,
                                                     textAlign = TextAlign.Center,
                                                     fontWeight = FontWeight.SemiBold
@@ -2260,13 +2387,13 @@ fun BanHangDonScreen(
                                         // 5. Đơn giá
                                         Box(
                                             modifier = Modifier
-                                                .width(94.dp)
+                                                .weight(giaColWeight)
                                                 .fillMaxHeight()
                                                 .then(
                                                     if (isRowPriceError) Modifier.border(1.2.dp, PosColors.Rose)
                                                     else Modifier
                                                 )
-                                                .padding(horizontal = 5.dp, vertical = 5.dp),
+                                                .padding(horizontal = if (isCompact) 3.dp else 6.dp, vertical = 5.dp),
                                             contentAlignment = Alignment.CenterEnd
                                         ) {
                                             BasicTextField(
@@ -2285,9 +2412,18 @@ fun BanHangDonScreen(
                                                 },
                                                 singleLine = true,
                                                 visualTransformation = MoneyThousandVisualTransformation,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Number,
+                                                    imeAction = ImeAction.Done
+                                                ),
+                                                keyboardActions = KeyboardActions(
+                                                    onDone = {
+                                                        focusManager.clearFocus()
+                                                        keyboardController?.hide()
+                                                    }
+                                                ),
                                                 textStyle = TextStyle(
-                                                    fontSize = 13.sp,
+                                                    fontSize = if (isCompact) 11.5.sp else 13.sp,
                                                     color = if (isRowPriceError) PosColors.Rose else PaperInk,
                                                     textAlign = TextAlign.End
                                                 ),
@@ -2295,8 +2431,8 @@ fun BanHangDonScreen(
                                                 decorationBox = { innerTextField ->
                                                     if (isRowPriceError && row.donGiaDigits.isEmpty()) {
                                                         Text(
-                                                            text = "Chưa có giá!",
-                                                            fontSize = 11.5.sp,
+                                                            text = if (isCompact) "Nhập giá" else "Chưa có giá!",
+                                                            fontSize = if (isCompact) 10.5.sp else 11.5.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             color = PosColors.Rose,
                                                             textAlign = TextAlign.End,
@@ -2309,6 +2445,7 @@ fun BanHangDonScreen(
                                                 },
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .focusRequester(rowPriceFocusRequester)
                                                     .onFocusChanged { st ->
                                                         if (st.isFocused) {
                                                             priceBlurJob?.cancel()
@@ -2331,16 +2468,21 @@ fun BanHangDonScreen(
                                         // 6. Thành tiền (tự động tính + nút xóa dòng gọn khi có dữ liệu)
                                         Row(
                                             modifier = Modifier
-                                                .width(110.dp)
+                                                .weight(tienColWeight)
                                                 .fillMaxHeight()
-                                                .padding(start = 6.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                                                .padding(
+                                                    start = if (isCompact) 3.dp else 6.dp,
+                                                    end = if (isCompact) 2.dp else 4.dp,
+                                                    top = 5.dp,
+                                                    bottom = 5.dp
+                                                ),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.End
                                         ) {
                                             val showAmount = row.hasAnyContent && (row.thanhTien > 0L || (row.tenHang.isNotBlank() && row.donGiaDigits.isNotBlank()))
                                             Text(
                                                 text = if (showAmount) formatMoneyDots(row.thanhTien) else "",
-                                                fontSize = 13.sp,
+                                                fontSize = if (isCompact) 11.5.sp else 13.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = PaperInk,
                                                 textAlign = TextAlign.End,
@@ -2350,10 +2492,10 @@ fun BanHangDonScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if (row.hasAnyContent) {
-                                                Spacer(Modifier.width(3.dp))
+                                                Spacer(Modifier.width(if (isCompact) 1.dp else 3.dp))
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(16.dp)
+                                                        .size(if (isCompact) 14.dp else 16.dp)
                                                         .clip(CircleShape)
                                                         .clickable { clearRow(row.uid) },
                                                     contentAlignment = Alignment.Center
@@ -2362,7 +2504,7 @@ fun BanHangDonScreen(
                                                         imageVector = Icons.Default.Close,
                                                         contentDescription = "Xóa dòng",
                                                         tint = PaperPlaceholder,
-                                                        modifier = Modifier.size(12.dp)
+                                                        modifier = Modifier.size(if (isCompact) 10.5.dp else 12.dp)
                                                     )
                                                 }
                                             }
@@ -2674,6 +2816,21 @@ fun BanHangDonScreen(
             onShowFlash = onShowFlash
         )
     }
+
+    if (pendingBtPickerReceipt != null) {
+        DialogChonMayInBluetooth(
+            paperFormat = pendingBtPickerFormat,
+            pendingReceipt = pendingBtPickerReceipt,
+            initialErrorMessage = pendingBtPickerError,
+            onDismiss = {
+                pendingBtPickerReceipt = null
+                pendingBtPickerError = null
+            },
+            onPrintCompleted = { msg ->
+                onShowFlash("🖨️ ${pendingBtPickerFormat.badgeLabel.uppercase()}", msg)
+            }
+        )
+    }
 }
 
 // =============================================================================
@@ -2867,6 +3024,7 @@ private fun RowScope.InvoiceHeaderCell(
     title: String,
     width: Dp? = null,
     weight: Float? = null,
+    compact: Boolean = false,
     showRightBorder: Boolean
 ) {
     val baseMod = when {
@@ -2877,12 +3035,12 @@ private fun RowScope.InvoiceHeaderCell(
     Box(
         modifier = baseMod
             .fillMaxHeight()
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = if (compact) 2.dp else 4.dp, vertical = if (compact) 7.dp else 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = title,
-            fontSize = 12.5.sp,
+            fontSize = if (compact) 11.5.sp else 12.5.sp,
             fontWeight = FontWeight.ExtraBold,
             color = PaperInk,
             textAlign = TextAlign.Center,
@@ -3010,7 +3168,8 @@ private fun DialogTinhTienBanHangDon(
                 .imePadding()
                 .widthIn(max = 460.dp)
                 .fillMaxWidth(0.94f)
-                .heightIn(max = maxDialogHeight),
+                .heightIn(max = maxDialogHeight)
+                .dismissKeyboardOnUnhandledTap(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
@@ -3328,7 +3487,8 @@ private fun DialogTongHopBanHangDon(
                 .imePadding()
                 .widthIn(max = 820.dp)
                 .fillMaxWidth(0.95f)
-                .heightIn(max = maxDialogHeight),
+                .heightIn(max = maxDialogHeight)
+                .dismissKeyboardOnUnhandledTap(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
@@ -3570,6 +3730,8 @@ private fun DialogTongHopBanHangDon(
                         if (productSummaries.isEmpty()) {
                             EmptySummaryPlaceholder("Chưa có dữ liệu hàng hóa bán ra trong khoảng thời gian này.")
                         } else {
+                            val isSummaryCompact = windowInfo.isCompactScreen
+                            val sumSttWidth = if (isSummaryCompact) 26.dp else 34.dp
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3580,27 +3742,27 @@ private fun DialogTongHopBanHangDon(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = if (isSummaryCompact) 8.dp else 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("STT", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.width(34.dp))
-                                    Text("Tên hàng hóa / Dịch vụ", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                                    Text("Tổng SL", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(78.dp))
-                                    Text("Thành tiền", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(108.dp))
+                                    Text(if (isSummaryCompact) "TT" else "STT", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.width(sumSttWidth))
+                                    Text(if (isSummaryCompact) "Tên hàng" else "Tên hàng hóa / Dịch vụ", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.25f))
+                                    Text("Tổng SL", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.weight(0.58f))
+                                    Text("Thành tiền", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.weight(0.85f))
                                 }
                                 productSummaries.forEachIndexed { i, p ->
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            .padding(horizontal = if (isSummaryCompact) 8.dp else 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("${i + 1}", fontSize = 12.sp, color = PosColors.TextMuted, modifier = Modifier.width(34.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(p.tenHang, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${i + 1}", fontSize = 12.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false, modifier = Modifier.width(sumSttWidth))
+                                        Column(modifier = Modifier.weight(1.25f).padding(end = 4.dp)) {
+                                            Text(p.tenHang, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             Text(
-                                                text = "${p.soLanBan} lượt bán" + if (p.dvt.isNotBlank()) " • ĐVT: ${p.dvt}" else "",
+                                                text = "${p.soLanBan} lượt bán" + if (p.dvt.isNotBlank()) " • ${p.dvt}" else "",
                                                 fontSize = 11.sp,
                                                 color = PosColors.TextMuted,
                                                 maxLines = 1,
@@ -3609,22 +3771,24 @@ private fun DialogTongHopBanHangDon(
                                         }
                                         Text(
                                             text = "${formatInvoiceQty(p.tongSoLuong)} ${p.dvt}".trim(),
-                                            fontSize = 12.5.sp,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             textAlign = TextAlign.End,
                                             maxLines = 1,
                                             softWrap = false,
-                                            modifier = Modifier.width(78.dp)
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(0.58f)
                                         )
                                         Text(
                                             text = formatMoney(p.tongThanhTien),
-                                            fontSize = 13.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = PosColors.EmeraldDark,
                                             textAlign = TextAlign.End,
                                             maxLines = 1,
                                             softWrap = false,
-                                            modifier = Modifier.width(108.dp)
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(0.85f)
                                         )
                                     }
                                 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,15 +16,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kitsoft.quanlysan.model.formatQuantity
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
+import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
+import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 /**
@@ -44,12 +54,37 @@ fun DialogSuaGiaMon(
     onConfirm: (newDonGia: Long) -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
-    var giaStr by remember(tenFood, currentDonGia) {
-        mutableStateOf(if (currentDonGia > 0L) currentDonGia.toString() else "")
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val priceFocusRequester = remember { FocusRequester() }
+    var giaField by remember(tenFood, currentDonGia) {
+        val init = if (currentDonGia > 0L) currentDonGia.toString() else ""
+        mutableStateOf(TextFieldValue(text = init, selection = TextRange(init.length)))
     }
+    val giaStr = giaField.text
     val parsedGia = giaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
     val thanhTienMoi = (parsedGia * soLuong).roundToLong()
     val unitLabel = dviTinh.ifBlank { "Phần" }
+
+    fun setGiaDigits(digits: String) {
+        val clean = digits.filter { it.isDigit() }.take(10)
+        giaField = TextFieldValue(text = clean, selection = TextRange(clean.length))
+    }
+
+    fun submitPrice() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        if (parsedGia > 0L) {
+            RecentPriceHistory.recordPrice(parsedGia)
+        }
+        onConfirm(parsedGia)
+    }
+
+    LaunchedEffect(tenFood) {
+        delay(85L)
+        runCatching { priceFocusRequester.requestFocus() }
+        keyboardController?.show()
+    }
 
     val recentSet = RecentPriceHistory.recentPrices.toSet()
     val quickValues = remember(RecentPriceHistory.recentPrices) {
@@ -58,11 +93,16 @@ fun DialogSuaGiaMon(
     val smartCompletions = remember(giaStr) { buildSmartPriceCompletions(giaStr) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            onDismiss()
+        },
         modifier = Modifier
             .systemBarsPadding()
             .imePadding()
-            .heightIn(max = (windowInfo.heightDp * 0.92f).coerceAtLeast(320.dp)),
+            .heightIn(max = (windowInfo.heightDp * 0.92f).coerceAtLeast(320.dp))
+            .dismissKeyboardOnUnhandledTap(),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -86,9 +126,15 @@ fun DialogSuaGiaMon(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
-                    value = giaStr,
-                    onValueChange = { raw ->
-                        giaStr = raw.filter { it.isDigit() }.take(10)
+                    value = giaField,
+                    onValueChange = { nextVal ->
+                        val digits = nextVal.text.filter { it.isDigit() }.take(10)
+                        val clampedCursor = nextVal.selection.end.coerceIn(0, digits.length)
+                        giaField = if (digits != giaField.text && digits.length != nextVal.text.length) {
+                            TextFieldValue(text = digits, selection = TextRange(digits.length))
+                        } else {
+                            nextVal.copy(text = digits, selection = TextRange(clampedCursor))
+                        }
                     },
                     visualTransformation = MoneyThousandVisualTransformation,
                     label = { Text("Đơn giá bán mới (đ / $unitLabel)", fontSize = 12.5.sp) },
@@ -102,16 +148,22 @@ fun DialogSuaGiaMon(
                     },
                     trailingIcon = if (giaStr.isNotEmpty()) {
                         {
-                            IconButton(onClick = { giaStr = "" }) {
+                            IconButton(onClick = { setGiaDigits("") }) {
                                 Icon(Icons.Default.Clear, contentDescription = "Xóa", modifier = Modifier.size(18.dp))
                             }
                         }
                     } else null,
                     suffix = { Text("đ", fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submitPrice() }),
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(priceFocusRequester)
                 )
 
                 // Đề xuất nhanh khi gõ số ngắn (VD: gõ "13" -> đề xuất 13.000, 130.000)
@@ -132,7 +184,7 @@ fun DialogSuaGiaMon(
                                 shape = RoundedCornerShape(8.dp),
                                 color = PosColors.EmeraldBg,
                                 border = BorderStroke(1.2.dp, PosColors.Emerald),
-                                modifier = Modifier.clickable { giaStr = suggested.toString() }
+                                modifier = Modifier.clickable { setGiaDigits(suggested.toString()) }
                             ) {
                                 Text(
                                     text = formatMoneyDots(suggested),
@@ -157,7 +209,7 @@ fun DialogSuaGiaMon(
                             shape = RoundedCornerShape(7.dp),
                             color = PosColors.BlueBg,
                             border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.35f)),
-                            modifier = Modifier.clickable { giaStr = defaultDonGia.toString() }
+                            modifier = Modifier.clickable { setGiaDigits(defaultDonGia.toString()) }
                         ) {
                             Text(
                                 text = "Mặc định (${formatPriceChipLabel(defaultDonGia)})",
@@ -183,7 +235,7 @@ fun DialogSuaGiaMon(
                                 isRecent -> BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.55f))
                                 else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                             },
-                            modifier = Modifier.clickable { giaStr = v.toString() }
+                            modifier = Modifier.clickable { setGiaDigits(v.toString()) }
                         ) {
                             Text(
                                 text = formatPriceChipLabel(v),
@@ -229,20 +281,21 @@ fun DialogSuaGiaMon(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    if (parsedGia > 0L) {
-                        RecentPriceHistory.recordPrice(parsedGia)
-                    }
-                    onConfirm(parsedGia)
-                },
+                onClick = { submitPrice() },
                 colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald)
             ) {
-                Text("Áp dụng giá", fontWeight = FontWeight.Bold)
+                Text("Áp dụng giá", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Hủy")
+            OutlinedButton(
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    onDismiss()
+                }
+            ) {
+                Text("Hủy", maxLines = 1, softWrap = false)
             }
         }
     )
