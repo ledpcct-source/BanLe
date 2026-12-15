@@ -127,11 +127,11 @@ jobs:
           echo "Runner specs: ${CPU_CORES} CPU cores, ${TOTAL_MEM_GB}GB RAM"
 
           if [ "$TOTAL_MEM_GB" -le 8 ]; then
-            GRADLE_XMX="1536M"
-            KOTLIN_XMX="4096M"
+            GRADLE_XMX="5120M"
+            KOTLIN_XMX="5120M"
             NATIVE_THREADS="2"
           else
-            GRADLE_XMX="2048M"
+            GRADLE_XMX="8192M"
             KOTLIN_XMX="8192M"
             NATIVE_THREADS="$CPU_CORES"
           fi
