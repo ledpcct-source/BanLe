@@ -43,7 +43,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build BanLe iOS (${{ github.event_name == 'push' && 'verify_build' || inputs.mode || 'verify_build' }})
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
