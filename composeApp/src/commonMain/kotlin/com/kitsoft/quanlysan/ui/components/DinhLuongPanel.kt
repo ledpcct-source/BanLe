@@ -36,7 +36,7 @@ private val ColorLai = Color(0xFF1D4ED8)
 private val ColorCopy = Color(0xFFDB2777)
 
 /**
- * Panel Định Lượng Món (tham khảo QuanLyHocSinh_Vaadin, nâng cấp giao diện theo QuanlyhocsinhMobile):
+ * Panel Định Lượng Món chuẩn BanLe POS:
  *  - Banner Tên Món to đậm (Quy tắc 1) + Giá bán / Giá vốn / Lãi gộp
  *  - Bảng định lượng tự co giãn: Trên Máy tính là bảng cột sắc nét; trên Điện thoại là thẻ 2 dòng để Tên Nguyên Liệu luôn to rõ
  */

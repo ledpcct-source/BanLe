@@ -6,7 +6,7 @@ import kotlin.math.floor
 import kotlin.math.round
 
 /**
- * Nguyên vật liệu / Hàng hóa trong kho (tham khảo D_VATTU bên QuanLyHocSinh_Vaadin)
+ * Nguyên vật liệu / Hàng hóa trong kho (mô hình vật tư POS)
  * - donGia: Đơn giá vốn theo ĐVT nhỏ nhất dùng trong công thức (gram, ml, cái, quả...)
  * - slTon: Số lượng tồn kho hiện tại
  * - slToiThieu: Ngưỡng cảnh báo sắp hết hàng

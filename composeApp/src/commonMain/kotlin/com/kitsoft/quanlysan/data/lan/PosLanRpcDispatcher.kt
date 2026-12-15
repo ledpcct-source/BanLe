@@ -25,7 +25,7 @@ import kotlinx.serialization.json.*
 object PosLanRpcDispatcher {
 
     private val dedupMutex = Mutex()
-    private val recentResponses = LinkedHashMap<String, PosRpcResponse>(256, 0.75f, true)
+    private val recentResponses = LinkedHashMap<String, PosRpcResponse>(256)
     private const val MAX_DEDUP_ENTRIES = 500
 
     private fun JsonObject.str(key: String, default: String = ""): String =
@@ -79,7 +79,9 @@ object PosLanRpcDispatcher {
     suspend fun dispatch(req: PosRpcRequest): PosRpcResponse {
         val rid = req.rid.trim()
         if (rid.isNotEmpty()) {
-            val cached = dedupMutex.withLock { recentResponses[rid] }
+            val cached = dedupMutex.withLock {
+                recentResponses.remove(rid)?.also { recentResponses[rid] = it }
+            }
             if (cached != null) return cached
         }
 

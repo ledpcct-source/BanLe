@@ -1506,13 +1506,17 @@ object PosLocalAiService {
                 if (dvt.isNotBlank()) {
                     val dvtKey = normalizePlainVi(dvt)
                     unitScoreByKey[dvtKey] = (unitScoreByKey[dvtKey] ?: 0.0) + score
-                    unitDisplayByKey.putIfAbsent(dvtKey, dvt.replaceFirstChar { it.uppercase() })
+                    if (!unitDisplayByKey.containsKey(dvtKey)) {
+                        unitDisplayByKey[dvtKey] = dvt.replaceFirstChar { it.uppercase() }
+                    }
                 }
                 val loai = item.loai.trim()
                 if (loai.isNotBlank()) {
                     val loaiKey = normalizePlainVi(loai)
                     loaiScoreByKey[loaiKey] = (loaiScoreByKey[loaiKey] ?: 0.0) + score
-                    loaiDisplayByKey.putIfAbsent(loaiKey, loai)
+                    if (!loaiDisplayByKey.containsKey(loaiKey)) {
+                        loaiDisplayByKey[loaiKey] = loai
+                    }
                 }
                 matchedEvidence.add(item.tenFood to score)
             }

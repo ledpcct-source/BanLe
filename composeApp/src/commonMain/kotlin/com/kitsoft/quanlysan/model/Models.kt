@@ -1005,7 +1005,7 @@ fun currentDayOfWeekKmCode(): String {
 }
 
 /**
- * Chi tiết món trong Chương trình Khuyến mãi (tương đồng CTRINH_KMAI_CTIET bên QuanLyHocSinh_Vaadin).
+ * Chi tiết món trong Chương trình Khuyến mãi (CTKM theo từng món).
  * Cho phép mỗi món trong cùng 1 CTKM có % giảm riêng (VD: Rượu/Bia 5%, Món ăn 10%).
  */
 @Serializable
@@ -1034,7 +1034,7 @@ data class D_KHUYEN_MAI_CTIET(
 }
 
 /**
- * Chương trình Khuyến mãi / Giảm giá bán hàng (tương đồng CTRINH_KMAI bên QuanLyHocSinh_Vaadin + Quản lý lượt KM)
+ * Chương trình Khuyến mãi / Giảm giá bán hàng (kèm Quản lý lượt KM)
  */
 @Serializable
 data class D_KHUYEN_MAI(

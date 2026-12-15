@@ -62,7 +62,7 @@ enum class DisplayMode(val label: String, val icon: String, val description: Str
  * Kích thước hiển thị tên đối tượng (Tên bàn, Tên món, Tên vật liệu, Tên khách) - Quy tắc 1
  */
 enum class EntityNameSize(val label: String, val deltaSp: Float, val description: String) {
-    VUA("Vừa", 0f, "17sp trên điện thoại • 18sp trên máy tính (chuẩn QuanlyhocsinhMobile)"),
+    VUA("Vừa", 0f, "17sp trên điện thoại • 18sp trên máy tính (tiêu chuẩn)"),
     LON("Lớn", 2f, "19sp trên điện thoại • 20sp trên máy tính"),
     RAT_LON("Rất lớn", 4f, "21sp trên điện thoại • 22sp trên máy tính"),
     QUAY_POS("Quầy POS", 7f, "24sp trên điện thoại • 25sp trên máy tính - nhìn rõ từ xa")
@@ -258,7 +258,7 @@ object ThemePreferences {
                 currentPreset = ThemePreset.valueOf(savedPreset)
             } catch (_: Exception) {}
         }
-        // Chuyển toàn bộ sang theme Navy POS mặc định (đồng bộ QuanlyhocsinhMobile) - chỉ chạy 1 lần
+        // Chuyển toàn bộ sang theme Navy POS mặc định - chỉ chạy 1 lần
         if (!KitStorage.getBoolean(KEY_NAVY_MIGRATED, false)) {
             currentPreset = ThemePreset.NAVY
             KitStorage.putString(KEY_THEME_PRESET, ThemePreset.NAVY.name)

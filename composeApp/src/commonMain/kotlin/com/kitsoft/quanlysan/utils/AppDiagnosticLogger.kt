@@ -43,10 +43,10 @@ object AppDiagnosticLogger {
     private val _lastCriticalErrorFlow = MutableStateFlow<SystemLogEntry?>(null)
     val lastCriticalErrorFlow: StateFlow<SystemLogEntry?> = _lastCriticalErrorFlow.asStateFlow()
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var dbSink: (suspend (SystemLogEntry) -> Unit)? = null
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var isPersistingToDb: Boolean = false
 
     init {
@@ -145,7 +145,7 @@ object AppDiagnosticLogger {
         }
 
         // 2. Lưu vào bộ nhớ đệm cho Dev xem trực tiếp trên UI
-        synchronized(memoryLock) {
+        kmpSynchronized(memoryLock) {
             if (memoryBuffer.size >= MAX_MEMORY_LOGS) {
                 memoryBuffer.removeFirst()
             }

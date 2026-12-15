@@ -1,0 +1,347 @@
+name: iOS Build & Upload TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ chạy (testflight = đóng gói .ipa và upload TestFlight; verify_build = kiểm tra biên dịch không ký)"
+        required: true
+        default: "testflight"
+        type: choice
+        options:
+          - testflight
+          - verify_build
+      marketing_version:
+        description: "Phiên bản hiển thị (để trống sẽ lấy từ iosApp/Configuration/Config.xcconfig)"
+        required: false
+        default: ""
+        type: string
+      build_number:
+        description: "Build number (để trống sẽ tự dùng github.run_number tăng dần)"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - main
+      - master
+    # Chỉ tự động build lại iOS khi mã nguồn dùng chung (commonMain), iosMain, iosApp hoặc cấu hình Gradle thay đổi
+    # Sửa Android, Desktop, file .bat hoặc tài liệu .md sẽ KHÔNG kích hoạt build lại iOS không cần thiết
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '*.bat'
+      - 'firebase-rtdb-rules.json'
+      - 'icon_app.png'
+      - 'composeApp/src/androidMain/**'
+      - 'composeApp/src/desktopMain/**'
+
+concurrency:
+  group: banle-ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build BanLe iOS (${{ github.event_name == 'push' && 'testflight' || inputs.mode || 'testflight' }})
+    runs-on: xcode-27
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài đặt JDK 21 cho Gradle & Kotlin/Native
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Lớp Cache 1: Toolchain Kotlin/Native (~/.konan ~1.2GB) để không tải lại ở các lần chạy sau
+      - name: Cache Kotlin/Native toolchain (~/.konan)
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: banle-konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            banle-konan-${{ runner.os }}-
+
+      # Lớp Cache 2: Gradle Dependencies & Gradle Task Output Build Cache
+      - name: Thiết lập Gradle Cache & Build Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      # Lớp Cache 3: Cache trực tiếp Xcode Framework tĩnh (ComposeApp.framework) theo mã băm chính xác (exact hash, không dùng restore-keys)
+      # Nếu mã Kotlin (commonMain + iosMain) và cấu hình Gradle không đổi 1 byte nào -> bỏ qua biên dịch lại Gradle/Kotlin-Native (tiết kiệm ~15 phút!)
+      - name: Cache Prebuilt ComposeApp iOS Framework (Exact Source Hash)
+        id: fw_cache
+        uses: actions/cache@v4
+        with:
+          path: composeApp/build/xcode-frameworks/Release/iphoneos
+          key: banle-xcode-fw-v1-${{ runner.os }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
+
+      # Lớp Cache 4: Cache biên dịch Swift & Asset Catalog của Xcode (DerivedData ModuleCache/Intermediates)
+      - name: Cache Xcode DerivedData Intermediates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+          key: banle-xcode27-modcache-${{ runner.os }}-${{ hashFiles('iosApp/**') }}
+          restore-keys: |
+            banle-xcode27-modcache-${{ runner.os }}-
+
+      - name: Cấp quyền thực thi & tối ưu Gradle cho macOS runner
+        run: |
+          chmod +x ./gradlew
+          sed -i '' '/^org\.gradle\.java\.home=/d' gradle.properties || true
+          sed -i '' 's/-Xmx2048M/-Xmx6144M -XX:+UseG1GC/' gradle.properties || true
+          {
+            echo ""
+            echo "org.gradle.caching=true"
+            echo "org.gradle.parallel=true"
+            echo "org.gradle.configureondemand=true"
+            echo "kotlin.incremental.native=true"
+          } >> gradle.properties
+
+      - name: Chọn và kiểm tra phiên bản Xcode 27 (iOS 27+ SDK)
+        run: |
+          ls -la /Applications | grep -i xcode || true
+          XCODE_APP=$(python3 -c "import glob, re; apps = glob.glob('/Applications/Xcode_2[7-9]*.app') + glob.glob('/Applications/Xcode_3*.app') + glob.glob('/Applications/Xcode_26*.app'); print(max(apps, key=lambda p: [int(x) for x in re.findall('[0-9]+', p)], default=''))")
+          if [ -n "$XCODE_APP" ]; then
+            echo "Selecting Xcode: $XCODE_APP"
+            sudo xcode-select -s "$XCODE_APP"
+          elif [ -d "/Applications/Xcode.app" ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          xcrun --show-sdk-path --sdk iphoneos
+
+      - name: Xác định chế độ chạy, phiên bản & Build Number
+        id: config
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            RUN_MODE="testflight"
+          else
+            RUN_MODE="${{ inputs.mode }}"
+            RUN_MODE="${RUN_MODE:-testflight}"
+          fi
+
+          DEFAULT_VER=$(grep '^MARKETING_VERSION=' iosApp/Configuration/Config.xcconfig | cut -d'=' -f2 | tr -d '[:space:]')
+          VER="${{ inputs.marketing_version }}"
+          if [ -z "$VER" ]; then
+            VER="${DEFAULT_VER:-1.0.13}"
+          fi
+
+          BUILD="${{ inputs.build_number }}"
+          if [ -z "$BUILD" ]; then
+            BUILD="${{ github.run_number }}"
+          fi
+
+          echo "mode=$RUN_MODE" >> "$GITHUB_OUTPUT"
+          echo "marketing_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "composeApp/build/xcode-frameworks/Release/iphoneos/ComposeApp.framework/ComposeApp" ]; then
+            echo "SKIP_GRADLE_XCODE=YES" >> "$GITHUB_ENV"
+            echo "⚡ Exact Kotlin Framework cache HIT -> Bỏ qua bước biên dịch lại Kotlin/Native!"
+          else
+            echo "SKIP_GRADLE_XCODE=NO" >> "$GITHUB_ENV"
+            echo "🔨 Kotlin source thay đổi hoặc lần build đầu -> Biên dịch mới ComposeApp.framework"
+          fi
+          echo "Mode: $RUN_MODE | Version: $VER | Build: $BUILD"
+
+      - name: Kiểm tra biên dịch iOS (không ký - verify_build)
+        if: ${{ steps.config.outputs.mode == 'verify_build' }}
+        env:
+          OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED: ${{ env.SKIP_GRADLE_XCODE }}
+        run: |
+          xcodebuild build \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            MARKETING_VERSION="${{ steps.config.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.config.outputs.build_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Kiểm tra GitHub Secrets trước khi đóng gói TestFlight
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          MISSING=0
+          for VAR in APPLE_TEAM_ID APPLE_BUNDLE_ID APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISIONING_PROFILE_BASE64 APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            if [ -z "${!VAR}" ]; then
+              echo "::error::Thiếu GitHub Secret bắt buộc: $VAR"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -eq 1 ]; then
+            exit 1
+          fi
+
+      - name: Cài đặt Apple Certificate (.p12) & Provisioning Profile (.mobileprovision)
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          FALLBACK_PROFILE_NAME: ${{ secrets.APPLE_PROVISIONING_PROFILE_NAME }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD || 'github-actions-temp-pwd' }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+          python3 -c "import os, sys, base64; open(sys.argv[1], 'wb').write(base64.b64decode(os.environ['BUILD_CERTIFICATE_BASE64'].strip()))" "$CERT_PATH"
+          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+          RAW_PROFILE="$RUNNER_TEMP/profile.mobileprovision"
+          python3 -c "import os, sys, base64; open(sys.argv[1], 'wb').write(base64.b64decode(os.environ['BUILD_PROVISION_PROFILE_BASE64'].strip()))" "$RAW_PROFILE"
+          if [ ! -s "$RAW_PROFILE" ]; then
+            echo "::error::Provisioning profile giải mã bị rỗng!"
+            exit 1
+          fi
+
+          security cms -D -i "$RAW_PROFILE" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/profile.plist")
+          EXTRACTED_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$RUNNER_TEMP/profile.plist" || echo "$FALLBACK_PROFILE_NAME")
+          echo "Provisioning Profile UUID: $UUID | Name: '$EXTRACTED_NAME'"
+          cp "$RAW_PROFILE" "$PROFILES_DIR/$UUID.mobileprovision"
+          ls -la "$PROFILES_DIR"
+
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "RESOLVED_PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
+          echo "RESOLVED_PROFILE_NAME=$EXTRACTED_NAME" >> "$GITHUB_ENV"
+
+      - name: Build Xcode Archive (.xcarchive) với Manual Signing
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED: ${{ env.SKIP_GRADLE_XCODE }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+          MARKETING_VERSION: ${{ steps.config.outputs.marketing_version }}
+          CURRENT_PROJECT_VERSION: ${{ steps.config.outputs.build_number }}
+        run: |
+          ARCHIVE_PATH="$RUNNER_TEMP/BanLe.xcarchive"
+          xcodebuild archive \
+            -project iosApp/iosApp.xcodeproj \
+            -scheme iosApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGN_STYLE="Manual" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$RESOLVED_PROFILE_NAME" \
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
+          echo "ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
+
+      - name: Export .ipa & Kiểm tra chữ ký
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+        run: |
+          EXPORT_DIR="$RUNNER_TEMP/ipa_export"
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          mkdir -p "$EXPORT_DIR"
+
+          cat <<EOF > "$EXPORT_PLIST"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>export</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${APPLE_BUNDLE_ID}</key>
+              <string>${RESOLVED_PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$EXPORT_PLIST"
+
+          IPA_FILE=$(find "$EXPORT_DIR" -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_FILE" ]; then
+            echo "::error::Không tìm thấy file .ipa sau khi exportArchive"
+            exit 1
+          fi
+          echo "IPA_FILE=$IPA_FILE" >> "$GITHUB_ENV"
+
+          echo "=== Verifying IPA signature ==="
+          unzip -q "$IPA_FILE" -d "$RUNNER_TEMP/verify_ipa"
+          APP_BUNDLE=$(find "$RUNNER_TEMP/verify_ipa/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          codesign -vvv --deep --strict "$APP_BUNDLE"
+          rm -rf "$RUNNER_TEMP/verify_ipa"
+
+      - name: Upload trực tiếp lên Apple TestFlight
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          mkdir -p "$HOME/.appstoreconnect/private_keys" "$HOME/.private_keys"
+          KEY_FILE_A="$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8"
+          KEY_FILE_B="$HOME/.private_keys/AuthKey_${KEY_ID}.p8"
+
+          python3 -c "import os, sys, base64; v = os.environ['PRIVATE_KEY'].strip(); v = v if 'BEGIN PRIVATE KEY' in v else base64.b64decode(v).decode('utf-8').strip(); open(sys.argv[1], 'w').write(v + '\n')" "$KEY_FILE_A"
+          cp "$KEY_FILE_A" "$KEY_FILE_B"
+          chmod 600 "$KEY_FILE_A" "$KEY_FILE_B"
+
+          echo "Uploading IPA to TestFlight (tự động validate phía Apple, tránh upload 2 lần)..."
+          xcrun altool --upload-app -f "$IPA_FILE" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID" --show-progress
+
+      - name: Lưu file .ipa và dSYMs làm Artifact
+        if: ${{ steps.config.outputs.mode == 'testflight' && success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BanLe-iOS-${{ steps.config.outputs.marketing_version }}-b${{ steps.config.outputs.build_number }}
+          path: |
+            ${{ env.IPA_FILE }}
+            ${{ env.ARCHIVE_PATH }}/dSYMs
+          retention-days: 14
+
+      - name: Dọn dẹp Keychain & khóa tạm
+        if: ${{ always() }}
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$HOME/.private_keys" "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/profile.mobileprovision" || true

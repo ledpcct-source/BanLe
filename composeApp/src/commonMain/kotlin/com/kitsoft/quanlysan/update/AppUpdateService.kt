@@ -53,7 +53,7 @@ object AppUpdateService {
     private const val KEY_OTHER_MANIFEST_URL = "UPD_OTHER_MANIFEST_URL"
 
     const val DEFAULT_ANDROID_PACKAGE = "com.kitsoft.quanlysan"
-    const val DEFAULT_IOS_BUNDLE = "com.kitsoft.quanlysan"
+    const val DEFAULT_IOS_BUNDLE = "com.pic2ai.shop.banle"
     const val MICROSOFT_APPS_HOME = "https://apps.microsoft.com/home?hl=vi-vn&gl=VN"
     const val MICROSOFT_PARTNER_URL = "https://partner.microsoft.com/dashboard"
 

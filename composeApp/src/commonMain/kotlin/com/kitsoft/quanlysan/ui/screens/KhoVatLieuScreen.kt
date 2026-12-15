@@ -34,7 +34,7 @@ import com.kitsoft.quanlysan.utils.containsVietnamese
 import kotlinx.coroutines.launch
 
 /**
- * Màn hình Quản lý Kho Vật Liệu (nâng cấp theo QuanlyhocsinhMobile):
+ * Màn hình Quản lý Kho Vật Liệu BanLe POS:
  *  - QUY TẮC 1: Tên vật liệu (vt.tenVtu) hiển thị to, đậm, có Avatar màu sắc dễ nhận diện
  *  - Bố cục thích ứng: 4 thẻ KPI ngang trên Máy tính / Lưới 2x2 trên Điện thoại; nút thao tác nhanh trên dòng PC
  */

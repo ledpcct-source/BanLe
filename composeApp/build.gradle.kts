@@ -99,6 +99,30 @@ kotlin {
         }
     }
     
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+
+    targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
+        compilations.configureEach {
+            compileTaskProvider.configure {
+                compilerOptions {
+                    freeCompilerArgs.addAll(
+                        "-opt-in=kotlinx.cinterop.ExperimentalForeignApi",
+                        "-opt-in=kotlinx.cinterop.BetaInteropApi"
+                    )
+                }
+            }
+        }
+        binaries.configureEach {
+            freeCompilerArgs += listOf(
+                "-opt-in=kotlinx.cinterop.ExperimentalForeignApi",
+                "-opt-in=kotlinx.cinterop.BetaInteropApi"
+            )
+        }
+    }
+
     listOf(
         iosX64(),
         iosArm64(),
@@ -107,6 +131,7 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
+            binaryOption("bundleId", "com.pic2ai.shop.banle")
         }
     }
     
@@ -254,6 +279,7 @@ compose.desktop {
                 perUserInstall = true
                 dirChooser = true
                 shortcut = true
+                iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
             }
         }
     }

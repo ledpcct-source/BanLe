@@ -72,18 +72,18 @@ object LicenseManager {
     )
 
     // Callback kết nối với SQLite (_sys_meta_guard & bằng chứng thời gian hóa đơn) mà không gây vòng lặp khởi tạo
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var dbAnchorReader: (() -> String?)? = null
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var dbAnchorWriter: ((String) -> Unit)? = null
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var dbTokenReader: (() -> String?)? = null
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var dbTokenWriter: ((String) -> Unit)? = null
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var maxDbEvidenceEpochMs: Long = 0L
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var todayPaidInvoicesCount: Int = 0
 
     private var lastMonotonicMarkMs: Long = LicensePlatform.monotonicElapsedMs()
@@ -619,7 +619,7 @@ object LicenseManager {
         val cleanName = deviceNameRaw?.trim()?.ifBlank { "Máy nhân viên ($ip)" } ?: "Máy nhân viên ($ip)"
         val nowMs = Clock.System.now().toEpochMilliseconds()
 
-        synchronized(this) {
+        return com.kitsoft.quanlysan.utils.kmpSynchronized(this) {
             val currentList = _registeredClients.value.toMutableList()
             val existingIdx = currentList.indexOfFirst { it.clientId == cleanId }
             if (existingIdx >= 0) {
@@ -630,11 +630,11 @@ object LicenseManager {
                     lastIp = ip
                 )
                 persistRegisteredClients(currentList)
-                return null
+                return@kmpSynchronized null
             }
             if (currentList.size >= maxCap) {
                 val planLabel = st.effectivePlan.shortTitle
-                return "Máy chủ đã đủ ${currentList.size}/$maxCap máy con theo gói $planLabel! " +
+                return@kmpSynchronized "Máy chủ đã đủ ${currentList.size}/$maxCap máy con theo gói $planLabel! " +
                     "Chủ quán có thể vào Cài đặt -> Bản quyền trên Máy chủ để gỡ máy cũ hoặc nâng cấp thêm máy con."
             }
             currentList.add(
@@ -647,7 +647,7 @@ object LicenseManager {
                 )
             )
             persistRegisteredClients(currentList)
-            return null
+            null
         }
     }
 
@@ -655,7 +655,7 @@ object LicenseManager {
         val cleanId = clientIdRaw?.trim()?.takeIf { it.isNotBlank() } ?: "IP-$ip"
         val cleanName = deviceNameRaw?.trim()?.ifBlank { "Máy nhân viên ($ip)" } ?: "Máy nhân viên ($ip)"
         val nowMs = Clock.System.now().toEpochMilliseconds()
-        synchronized(this) {
+        com.kitsoft.quanlysan.utils.kmpSynchronized(this) {
             val currentList = _registeredClients.value.toMutableList()
             val idx = currentList.indexOfFirst { it.clientId == cleanId }
             if (idx >= 0) {
@@ -668,14 +668,14 @@ object LicenseManager {
     }
 
     fun removeRegisteredClient(clientId: String) {
-        synchronized(this) {
+        com.kitsoft.quanlysan.utils.kmpSynchronized(this) {
             val next = _registeredClients.value.filterNot { it.clientId == clientId }
             persistRegisteredClients(next)
         }
     }
 
     fun clearAllRegisteredClients() {
-        synchronized(this) {
+        com.kitsoft.quanlysan.utils.kmpSynchronized(this) {
             persistRegisteredClients(emptyList())
         }
     }

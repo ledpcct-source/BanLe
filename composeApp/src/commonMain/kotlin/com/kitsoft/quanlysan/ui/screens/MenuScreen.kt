@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.round
 
 /**
- * Màn hình Quản lý Món & Định lượng (phong cách QuanlyhocsinhMobile):
+ * Màn hình Quản lý Món & Định lượng BanLe POS:
  *  - Máy tính / Tablet ngang: Chia 2 cột cân đối (Bên trái: Danh sách món to rõ | Bên phải: Định lượng món)
  *  - Điện thoại: Danh sách món 1 cột rộng rãi, chạm vào món để mở màn hình Định lượng toàn màn hình
  */

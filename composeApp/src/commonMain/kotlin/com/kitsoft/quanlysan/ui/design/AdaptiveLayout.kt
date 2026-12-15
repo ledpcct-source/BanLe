@@ -18,7 +18,7 @@ import com.kitsoft.quanlysan.theme.DisplayMode
 import com.kitsoft.quanlysan.theme.ThemePreferences
 
 /**
- * Phân loại kích thước màn hình chuẩn Material 3 (đồng bộ AdaptiveLayout.kt của QuanlyhocsinhMobile):
+ * Phân loại kích thước màn hình chuẩn Material 3 cho BanLe POS:
  * - COMPACT (< 600.dp): Điện thoại
  * - MEDIUM (600..839.dp): Máy tính bảng dọc / điện thoại gập mở
  * - EXPANDED (>= 840.dp): Máy tính bảng ngang / Máy tính

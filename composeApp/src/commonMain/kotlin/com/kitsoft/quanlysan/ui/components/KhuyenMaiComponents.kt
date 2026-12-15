@@ -52,7 +52,7 @@ private val THU_OPTIONS = listOf(
 )
 
 /**
- * Tab Quản lý Chương trình Khuyến mãi dạng Master-Detail (tham khảo QuanLyHocSinh_Vaadin):
+ * Tab Quản lý Chương trình Khuyến mãi dạng Master-Detail:
  *  - Cột trái: Danh sách Chương trình Khuyến mãi (lịch Thứ áp dụng, thời hạn, số lượt đã dùng / còn lại).
  *  - Cột phải: Danh sách Món áp dụng của CTKM đang chọn, cho phép gán % giảm riêng từng món / nhóm món
  *    (VD: Rượu bia 5%, Món ăn 10% ngay trong cùng 1 chương trình khuyến mãi).
@@ -1838,7 +1838,7 @@ private fun DialogThemSuaKhuyenMai(
 }
 
 /**
- * Dialog Dò & Gán Món Vào Khuyến Mãi (tương đồng DialogChonMonKhuyenMaiSan bên QuanLyHocSinh_Vaadin).
+ * Dialog Dò & Gán Món Vào Khuyến Mãi.
  * Hỗ trợ lọc nhóm (VD: Rượu bia -> áp 5% -> Chọn tiếp nhóm Món ăn -> áp 10%).
  */
 @Composable

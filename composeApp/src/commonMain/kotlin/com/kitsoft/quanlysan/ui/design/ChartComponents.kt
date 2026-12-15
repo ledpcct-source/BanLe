@@ -38,7 +38,7 @@ data class BarGroupItem(
 )
 
 /**
- * Thẻ biểu đồ vòng (Donut Chart) phân bổ tỷ trọng doanh thu (đồng bộ phong cách QuanlyhocsinhMobile)
+ * Thẻ biểu đồ vòng (Donut Chart) phân bổ tỷ trọng doanh thu BanLe POS
  */
 @Composable
 fun DonutBreakdownCard(

@@ -650,7 +650,7 @@ fun MenuQuickSelectScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 1. HEADER GRADIENT NAVY ĐỒNG BỘ QUANLYHOCSINHMOBILE
+        // 1. HEADER GRADIENT NAVY CHUẨN BANLE POS
         AppHeader(
             title = if (selectedSan != null) "Gọi món • ${selectedSan!!.tenBan}" else "Chọn món nhanh",
             subtitle = selectedSan?.let {

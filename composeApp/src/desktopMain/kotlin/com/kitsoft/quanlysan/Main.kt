@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -174,8 +176,18 @@ fun main(args: Array<String>) {
         )
         val duplicateNotice by SingleInstanceGuard.duplicateLaunchNoticeFlow.collectAsState()
 
+        val appWindowIcon = androidx.compose.runtime.remember {
+            runCatching {
+                Thread.currentThread().contextClassLoader
+                    ?.getResourceAsStream("icon.png")
+                    ?.use { javax.imageio.ImageIO.read(it)?.toComposeImageBitmap() }
+                    ?.let { BitmapPainter(it) }
+            }.getOrNull()
+        }
+
         CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides safeWindowExceptionFactory) {
             Window(
+                icon = appWindowIcon,
                 onCloseRequest = {
                     try {
                         try {

@@ -1405,7 +1405,7 @@ fun ThanhToanScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // HEADER GRADIENT NAVY CHUẨN QUANLYHOCSINHMOBILE
+        // HEADER GRADIENT NAVY CHUẨN BANLE POS
         AppHeader(
             title = "Thanh toán",
             subtitle = if (daTamThu > 0L) "Còn thu: ${formatMoney(conPhaiThu)} (Đã tạm thu: ${formatMoney(daTamThu)})"

@@ -16,7 +16,7 @@ import kotlin.math.round
 
 /**
  * Dịch vụ Kho Vật Liệu & Định Lượng Món (SQLite cục bộ)
- * Tham khảo nghiệp vụ QuanLyHocSinh_Vaadin:
+ * Nghiệp vụ chuẩn POS:
  *  - TabKhoVatTuSanView / TabKhoVatLieuCanTin: danh mục vật tư, tồn kho, cảnh báo sắp hết
  *  - DialogNhapKhoVatTu: nhập kho có đơn giá, số chứng từ, ghi chú
  *  - PhanDinhLuongDialogBan: định lượng món theo 1 định lượng chính (DLUONG_C3),

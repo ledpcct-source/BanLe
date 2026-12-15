@@ -123,11 +123,11 @@ object LocalSqliteService {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppDiagnosticLogger.coroutineExceptionHandler("LocalSqliteInit"))
     private var connection: SQLiteConnection? = null
     private var isInitialized = false
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var sinkRegistered = false
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var cachedTodayPaidSummary: Triple<Long, Long, Int> = Triple(0L, 0L, 0)
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var cachedTodayPaidDate: String = ""
 
     fun registerDiagnosticSinkOnce() {

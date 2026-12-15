@@ -13,8 +13,7 @@ import kotlinx.serialization.Serializable
 /**
  * ===================================================================================
  *  MÔ HÌNH SHOP BÁN LẺ MỞ RỘNG: NHÀ CUNG CẤP (NCC) & CÔNG NỢ, PHIẾU NHẬP NHIỀU DÒNG,
- *  BẢO HÀNH & HẠN SỬ DỤNG (Tham khảo TabNhaCungCap / ThemNhaCungCapDialog /
- *  QuanLyCongNoDiChoView của QuanLyHocSinh_Vaadin, đơn giản hóa cho SQLite POS)
+ *  BẢO HÀNH & HẠN SỬ DỤNG (Tối ưu cho SQLite POS Offline & LAN)
  * ===================================================================================
  */
 
