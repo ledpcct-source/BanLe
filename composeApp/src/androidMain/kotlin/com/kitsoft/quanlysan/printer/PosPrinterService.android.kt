@@ -5,7 +5,12 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.core.content.FileProvider
+import java.io.File
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
@@ -481,6 +486,56 @@ actual object PosPrinterService {
         } else {
             // Mở trình in hệ thống Android (hỗ trợ máy in LAN/Wi-Fi/USB OTG hoặc lưu PDF khổ bill nhiệt) mà không làm kẹt đơn
             printOrExportPdf(taggedReceipt)
+        }
+    }
+
+    actual suspend fun shareReceiptAsImage(receipt: ReceiptData): Result<String> = withContext(Dispatchers.Default) {
+        runCatching {
+            val act = MainActivity.currentActivity?.get()
+            val ctx = act ?: KitStorage.appContext
+                ?: throw IllegalStateException("Chưa khởi tạo ngữ cảnh Android để chia sẻ hóa đơn.")
+
+            val shareDir = File(ctx.cacheDir, "shared_bills").apply { mkdirs() }
+            // Dọn các ảnh tạm cũ quá 12 giờ để tiết kiệm bộ nhớ máy
+            val cutoff = System.currentTimeMillis() - 12L * 3600_000L
+            runCatching {
+                shareDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.lastModified() < cutoff) f.delete()
+                }
+            }
+
+            val rawTag = receipt.soHoaDonText.ifBlank { receipt.tenSan }.ifBlank { "Bill" }
+            val safeTag = rawTag.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "Bill" }
+            val outFile = File(shareDir, "BanLe_HoaDon_${safeTag}_${System.currentTimeMillis()}.png")
+
+            val bmp = ReceiptCanvasRenderer.renderSocialShareBitmap(receipt)
+            try {
+                FileOutputStream(outFile).use { out ->
+                    check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        "Không thể ghi tệp ảnh hóa đơn PNG."
+                    }
+                }
+            } finally {
+                runCatching { bmp.recycle() }
+            }
+
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("Hóa đơn ${receipt.tenQuan}", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Chia sẻ ảnh Hóa đơn").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (act == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                (act ?: ctx).startActivity(chooser)
+            }
+            "Đã mở bảng chia sẻ ảnh hóa đơn!"
         }
     }
 }

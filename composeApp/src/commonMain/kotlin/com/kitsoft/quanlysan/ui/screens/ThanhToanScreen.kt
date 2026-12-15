@@ -1434,6 +1434,35 @@ fun ThanhToanScreen(
                         }
                     }
                 }
+                if (canTinhTien && (regularItems.isNotEmpty() || tienGio > 0L)) {
+                    Surface(
+                        onClick = {
+                            val snap = buildThanhToanReceipt(daThuTien = false)
+                            coroutineScope.launch {
+                                com.kitsoft.quanlysan.printer.PosPrinterService.shareReceiptAsImage(snap).onSuccess { msg ->
+                                    checkoutSuccessNote = msg
+                                }.onFailure { err ->
+                                    checkoutError = err.message ?: "Không thể chia sẻ ảnh hóa đơn!"
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Chia sẻ ảnh bill", tint = PosColors.Blue, modifier = Modifier.size(15.dp))
+                            if (!windowInfo.isPhone) {
+                                Spacer(Modifier.width(5.dp))
+                                Text("Gửi bill", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.Blue, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
                 if (canTinhTien && usePrinter) {
                     Surface(
                         onClick = { handleChotTinhTienVaIn() },
@@ -1962,7 +1991,7 @@ fun ThanhToanScreen(
         )
     }
 
-    if (showPrintDialog && usePrinter) {
+    if (showPrintDialog) {
         val receiptToPrint = remember(san, regularItems, tienGio, tienDichVuGoc, giamGia, tongThanhToan, daTamThu, conPhaiThu, hinhThucThanhToan) {
             buildThanhToanReceipt(daThuTien = false)
         }

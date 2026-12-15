@@ -653,4 +653,281 @@ object ReceiptCanvasRenderer {
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
         canvas.drawText(bangChu, x0 + pw, y, textPaint)
     }
+
+    /**
+     * Kết xuất ảnh Hóa đơn độ phân giải cao (1080px ngang, thẻ trắng bo góc sắc nét, có Logo & dấu màu trạng thái)
+     * chuyên dùng để gửi cho khách qua Zalo, Messenger, Facebook, Telegram...
+     */
+    fun renderSocialShareBitmap(receipt: ReceiptData): Bitmap {
+        val canvasW = 1080
+        val outerPad = 36f
+        val cardX = outerPad
+        val cardW = canvasW - outerPad * 2f
+        val innerPad = 44f
+        val contentX = cardX + innerPad
+        val contentW = cardW - innerPad * 2f
+        val colQtyW = 112f
+        val colAmtW = 256f
+        val colNameW = contentW - colQtyW - colAmtW - 24f
+
+        val logoBmp = decodeLogoSafely(receipt.logoPath, maxPx = 220)
+
+        fun wrapLines(text: String, paint: Paint, maxW: Float): List<String> {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val result = mutableListOf<String>()
+            for (para in trimmed.split('\n')) {
+                val words = para.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.isEmpty()) continue
+                var cur = words.first()
+                for (i in 1 until words.size) {
+                    val cand = "$cur ${words[i]}"
+                    if (paint.measureText(cand) <= maxW) {
+                        cur = cand
+                    } else {
+                        result.add(cur)
+                        cur = words[i]
+                    }
+                }
+                result.add(cur)
+            }
+            return result
+        }
+
+        fun layoutOrDraw(canvas: Canvas?, totalHeight: Float): Float {
+            val ink = Color.rgb(17, 24, 39)
+            val muted = Color.rgb(75, 85, 99)
+            val divider = Color.rgb(226, 232, 240)
+            val strongDiv = Color.rgb(148, 163, 184)
+            val emerald = Color.rgb(5, 150, 105)
+            val emeraldBg = Color.rgb(236, 253, 245)
+            val amber = Color.rgb(217, 119, 6)
+            val amberBg = Color.rgb(255, 251, 235)
+            val redAccent = Color.rgb(220, 38, 38)
+
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            if (canvas != null) {
+                canvas.drawColor(Color.rgb(241, 245, 249))
+                val cardRect = RectF(cardX, outerPad, cardX + cardW, (totalHeight - outerPad).coerceAtLeast(outerPad + 200f))
+                p.style = Paint.Style.FILL
+                p.color = Color.WHITE
+                canvas.drawRoundRect(cardRect, 34f, 34f, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 2.4f
+                p.color = Color.rgb(203, 213, 225)
+                canvas.drawRoundRect(cardRect, 34f, 34f, p)
+                p.style = Paint.Style.FILL
+            }
+
+            fun drawWrapped(
+                text: String,
+                x: Float,
+                topY: Float,
+                width: Float,
+                sizePx: Float,
+                color: Int,
+                bold: Boolean = false,
+                italic: Boolean = false,
+                align: Paint.Align = Paint.Align.LEFT
+            ): Float {
+                if (text.isBlank()) return 0f
+                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = sizePx
+                    this.color = color
+                    textAlign = align
+                    val style = when {
+                        bold && italic -> Typeface.BOLD_ITALIC
+                        bold -> Typeface.BOLD
+                        italic -> Typeface.ITALIC
+                        else -> Typeface.NORMAL
+                    }
+                    typeface = Typeface.create(Typeface.DEFAULT, style)
+                }
+                val lines = wrapLines(text, tp, width)
+                if (lines.isEmpty()) return 0f
+                val fm = tp.fontMetrics
+                val lineH = (fm.descent - fm.ascent) + 6f
+                var cy = topY - fm.ascent
+                val anchorX = when (align) {
+                    Paint.Align.CENTER -> x + width / 2f
+                    Paint.Align.RIGHT -> x + width
+                    else -> x
+                }
+                for (ln in lines) {
+                    canvas?.drawText(ln, anchorX, cy, tp)
+                    cy += lineH
+                }
+                return lines.size * lineH
+            }
+
+            fun drawHLine(yPos: Float, color: Int, stroke: Float) {
+                if (canvas == null) return
+                val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color
+                    strokeWidth = stroke
+                }
+                canvas.drawLine(contentX, yPos, contentX + contentW, yPos, lp)
+            }
+
+            var y = outerPad + innerPad
+
+            if (logoBmp != null && logoBmp.width > 0 && logoBmp.height > 0) {
+                val maxBox = 144f
+                val sc = minOf(maxBox / logoBmp.width.toFloat(), maxBox / logoBmp.height.toFloat())
+                val dw = logoBmp.width * sc
+                val dh = logoBmp.height * sc
+                if (canvas != null) {
+                    val lx = contentX + (contentW - dw) / 2f
+                    canvas.drawBitmap(logoBmp, null, RectF(lx, y, lx + dw, y + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+                }
+                y += dh + 20f
+            }
+
+            y += drawWrapped(receipt.tenQuan.ifBlank { "CỬA HÀNG POS" }.uppercase(), contentX, y, contentW, 42f, ink, bold = true, align = Paint.Align.CENTER) + 8f
+            if (receipt.diaChi.isNotBlank()) {
+                y += drawWrapped(receipt.diaChi, contentX, y, contentW, 27f, muted, align = Paint.Align.CENTER) + 6f
+            }
+            if (receipt.sdtHotline.isNotBlank()) {
+                y += drawWrapped("Hotline: ${receipt.sdtHotline}", contentX, y, contentW, 27f, muted, align = Paint.Align.CENTER) + 8f
+            }
+
+            y += 14f
+            drawHLine(y, strongDiv, 2.4f)
+            y += 24f
+
+            y += drawWrapped(receipt.tieuDe.ifBlank { "PHIẾU THANH TOÁN" }.uppercase(), contentX, y, contentW, 38f, ink, bold = true, align = Paint.Align.CENTER) + 16f
+
+            val badgeText = if (receipt.daThuTien) "✓ ĐÃ THU TIỀN" else "TẠM TÍNH • CHƯA THU"
+            val bColor = if (receipt.daThuTien) emerald else amber
+            val bFill = if (receipt.daThuTien) emeraldBg else amberBg
+            val badgeW = 420f
+            val badgeH = 56f
+            if (canvas != null) {
+                val bx = contentX + (contentW - badgeW) / 2f
+                val br = RectF(bx, y, bx + badgeW, y + badgeH)
+                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = bFill }
+                canvas.drawRoundRect(br, 16f, 16f, bp)
+                bp.style = Paint.Style.STROKE
+                bp.strokeWidth = 2.8f
+                bp.color = bColor
+                canvas.drawRoundRect(br, 16f, 16f, bp)
+                drawWrapped(badgeText, bx, y + 11f, badgeW, 26f, bColor, bold = true, align = Paint.Align.CENTER)
+            }
+            y += badgeH + 16f
+
+            if (receipt.ngayIn.isNotBlank()) {
+                y += drawWrapped(receipt.ngayIn, contentX, y, contentW, 26f, muted, align = Paint.Align.CENTER) + 8f
+            }
+            y += 12f
+
+            fun drawMeta(label: String, value: String, boldVal: Boolean = false, valColor: Int = ink) {
+                if (value.isBlank()) return
+                val lw = 270f
+                val vw = contentW - lw - 16f
+                val h1 = drawWrapped(label, contentX, y, lw, 28f, muted, align = Paint.Align.LEFT)
+                val h2 = drawWrapped(value, contentX + lw + 16f, y, vw, if (boldVal) 29f else 28f, valColor, bold = boldVal, align = Paint.Align.RIGHT)
+                y += maxOf(h1, h2) + 12f
+            }
+
+            if (receipt.soHoaDonText.isNotBlank()) drawMeta("Số hóa đơn:", receipt.soHoaDonText, boldVal = true)
+            if (receipt.tenSan.isNotBlank() && receipt.tenSan != "HĐ ${receipt.soHoaDonText}") drawMeta("Vị trí / Bàn:", receipt.tenSan, boldVal = true)
+            if (receipt.tenKhach.isNotBlank()) {
+                val kh = receipt.tenKhach + if (receipt.sdtKhach.isNotBlank()) " (${receipt.sdtKhach})" else ""
+                drawMeta("Khách hàng:", kh)
+            } else if (receipt.sdtKhach.isNotBlank()) {
+                drawMeta("SĐT khách:", receipt.sdtKhach)
+            }
+            if (receipt.diaChiKhach.isNotBlank()) drawMeta("Địa chỉ:", receipt.diaChiKhach)
+            if (receipt.gioVao.isNotBlank() || receipt.gioRa.isNotBlank()) {
+                drawMeta("Giờ vào - ra:", "${receipt.gioVao.ifBlank { "--:--" }} - ${receipt.gioRa.ifBlank { "--:--" }}")
+            }
+            if (receipt.thoiLuongChoi.isNotBlank()) drawMeta("Thời lượng:", receipt.thoiLuongChoi)
+            if (receipt.thuNgan.isNotBlank()) drawMeta("Thu ngân:", receipt.thuNgan)
+
+            y += 8f
+            drawHLine(y, divider, 2f)
+            y += 16f
+
+            val thH = 60f
+            if (canvas != null) {
+                val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.rgb(248, 250, 252) }
+                canvas.drawRoundRect(RectF(contentX, y, contentX + contentW, y + thH), 12f, 12f, hp)
+            }
+            drawWrapped("MÓN / DỊCH VỤ", contentX + 12f, y + 14f, colNameW - 12f, 26f, muted, bold = true, align = Paint.Align.LEFT)
+            drawWrapped("SL", contentX + colNameW + 12f, y + 14f, colQtyW, 26f, muted, bold = true, align = Paint.Align.CENTER)
+            drawWrapped("T.TIỀN", contentX + colNameW + colQtyW + 24f, y + 14f, colAmtW - 12f, 26f, muted, bold = true, align = Paint.Align.RIGHT)
+            y += thH + 16f
+
+            if (receipt.items.isEmpty()) {
+                y += drawWrapped("(Không có món kèm theo)", contentX, y, contentW, 26f, muted, italic = true, align = Paint.Align.CENTER) + 16f
+            } else {
+                receipt.items.forEachIndexed { idx, item ->
+                    val nameH = drawWrapped(item.tenFood, contentX, y, colNameW, 29f, ink, bold = true, align = Paint.Align.LEFT)
+                    var leftH = nameH
+                    if (item.donGia > 0L) {
+                        val unitSuffix = if (item.dviTinh.isNotBlank()) " / ${item.dviTinh}" else ""
+                        leftH += 4f + drawWrapped("${formatMoney(item.donGia)} đ$unitSuffix", contentX, y + nameH + 4f, colNameW, 25f, muted, align = Paint.Align.LEFT)
+                    }
+                    val qtyStr = item.soLuongDisplay.ifBlank { item.soLuong.toString() }
+                    val qH = drawWrapped(qtyStr, contentX + colNameW + 12f, y, colQtyW, 29f, ink, bold = true, align = Paint.Align.CENTER)
+                    val aH = drawWrapped("${formatMoney(item.thanhTien)} đ", contentX + colNameW + colQtyW + 24f, y, colAmtW, 29f, ink, bold = true, align = Paint.Align.RIGHT)
+                    y += maxOf(leftH, maxOf(qH, aH)) + 16f
+                    if (idx < receipt.items.lastIndex) {
+                        drawHLine(y - 6f, divider, 1.4f)
+                    }
+                }
+            }
+
+            y += 8f
+            drawHLine(y, strongDiv, 2.4f)
+            y += 24f
+
+            if (receipt.tienGio > 0L) drawMeta("Tiền giờ:", "${formatMoney(receipt.tienGio)} đ")
+            if (receipt.tongTienMon > 0L && (receipt.tienGio > 0L || receipt.giamGia > 0L)) {
+                drawMeta("Cộng tiền hàng:", "${formatMoney(receipt.tongTienMon)} đ")
+            }
+            if (receipt.giamGia > 0L) {
+                val kmLabel = if (receipt.tenKhuyenMai.isNotBlank()) "Khuyến mãi (${receipt.tenKhuyenMai}):" else "Khuyến mãi:"
+                drawMeta(kmLabel, "-${formatMoney(receipt.giamGia)} đ", boldVal = true, valColor = amber)
+            }
+
+            val totalColor = if (receipt.daThuTien) emerald else redAccent
+            val tlH = drawWrapped("TỔNG CỘNG:", contentX, y + 4f, 340f, 35f, ink, bold = true, align = Paint.Align.LEFT)
+            val tvH = drawWrapped("${formatMoney(receipt.tongCong)} đ", contentX + 340f, y, contentW - 340f, 40f, totalColor, bold = true, align = Paint.Align.RIGHT)
+            y += maxOf(tlH, tvH) + 16f
+
+            if (receipt.soTienBangChu.isNotBlank()) {
+                y += drawWrapped("Bằng chữ: ${receipt.soTienBangChu}", contentX, y, contentW, 25f, muted, italic = true, align = Paint.Align.RIGHT) + 12f
+            }
+            if (receipt.daTamThu > 0L && !receipt.daThuTien) {
+                drawMeta("Đã tạm thu:", "-${formatMoney(receipt.daTamThu)} đ", boldVal = true, valColor = emerald)
+                drawMeta("CÒN PHẢI THU:", "${formatMoney(receipt.conPhaiThu)} đ", boldVal = true, valColor = redAccent)
+            }
+            if (receipt.hinhThucThanhToan.isNotBlank()) {
+                drawMeta(if (receipt.daThuTien) "Thanh toán:" else "Hình thức dự kiến:", receipt.hinhThucThanhToan, boldVal = receipt.daThuTien)
+            }
+
+            if (receipt.ghiChu.isNotBlank() || receipt.loiChao.isNotBlank()) {
+                y += 12f
+                drawHLine(y, divider, 2f)
+                y += 20f
+                if (receipt.ghiChu.isNotBlank()) {
+                    y += drawWrapped(receipt.ghiChu, contentX, y, contentW, 26f, muted, align = Paint.Align.CENTER) + 10f
+                }
+                if (receipt.loiChao.isNotBlank()) {
+                    y += drawWrapped(receipt.loiChao, contentX, y, contentW, 27f, ink, bold = true, align = Paint.Align.CENTER) + 8f
+                }
+            }
+
+            y += innerPad
+            return y
+        }
+
+        val measuredH = layoutOrDraw(null, 0f)
+        val finalH = (measuredH + outerPad).toInt().coerceAtLeast(720)
+        val outBmp = Bitmap.createBitmap(canvasW, finalH, Bitmap.Config.ARGB_8888)
+        layoutOrDraw(Canvas(outBmp), finalH.toFloat())
+        runCatching { logoBmp?.recycle() }
+        return outBmp
+    }
 }

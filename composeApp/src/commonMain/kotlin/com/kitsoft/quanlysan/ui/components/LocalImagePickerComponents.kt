@@ -169,7 +169,9 @@ fun LocalImageSelectorSection(
                                 text = "📂 Chọn ảnh...",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = accentColor
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -192,7 +194,9 @@ fun LocalImageSelectorSection(
                                 Text(
                                     text = "Xóa ảnh",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFFDC2626)
+                                    color = Color(0xFFDC2626),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

@@ -29,6 +29,9 @@ dependencyResolutionManagement {
 }
 
 include(":composeApp")
-if (file("licenseAdminTool").exists()) {
+val iosDeviceOnly = providers.gradleProperty("iosDeviceOnly")
+    .map { it.toBoolean() }
+    .getOrElse(false)
+if (!iosDeviceOnly && file("licenseAdminTool").exists()) {
     include(":licenseAdminTool")
 }

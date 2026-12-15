@@ -2688,6 +2688,52 @@ fun BanHangDonScreen(
             paymentMethod = paymentMethod,
             onPaymentMethodChange = { paymentMethod = it },
             onDismiss = { if (!isSavingInvoice) showCheckoutDialog = false },
+            onShareBillImage = {
+                if (savedHdonId > 0L) {
+                    val receiptSnap = buildCurrentReceiptData(
+                        daThu = true,
+                        methodCode = paymentMethod,
+                        paperFormat = ShopPreferences.invoicePaperFormat
+                    )
+                    showCheckoutDialog = false
+                    scope.launch {
+                        PosPrinterService.shareReceiptAsImage(receiptSnap).onSuccess { msg ->
+                            onShowFlash("📤 CHIA SẺ HÓA ĐƠN", msg)
+                        }.onFailure { err ->
+                            onShowFlash("⚠ CHƯA THỂ CHIA SẺ", err.message ?: "Không tạo được ảnh hóa đơn!")
+                        }
+                    }
+                    return@DialogTinhTienBanHangDon
+                }
+
+                isSavingInvoice = true
+                scope.launch {
+                    voiceMutex.withLock {
+                        val res = try {
+                            commitInvoiceToDatabase(paymentMethod)
+                        } finally {
+                            isSavingInvoice = false
+                        }
+                        res.onSuccess {
+                            val receiptSnap = buildCurrentReceiptData(
+                                daThu = true,
+                                methodCode = paymentMethod,
+                                paperFormat = ShopPreferences.invoicePaperFormat
+                            )
+                            showCheckoutDialog = false
+                            lastVoiceRowUid = null
+                            persistDraftNow()
+                            PosPrinterService.shareReceiptAsImage(receiptSnap).onSuccess { msg ->
+                                onShowFlash("📤 ĐÃ TÍNH TIỀN & CHIA SẺ", msg)
+                            }.onFailure { err ->
+                                onShowFlash("⚠ ĐÃ TÍNH TIỀN (CHƯA CHIA SẺ)", err.message ?: "Không mở được bảng chia sẻ!")
+                            }
+                        }.onFailure { err ->
+                            onShowFlash("CHƯA THỂ TÍNH TIỀN", err.message ?: "Không thể lưu hóa đơn!")
+                        }
+                    }
+                }
+            },
             onConfirmCheckout = { shouldPrint, chosenFormat ->
                 if (savedHdonId > 0L) {
                     // Trường hợp đang xem lại hóa đơn đã thu tiền -> In lại ngay không cộng trùng doanh thu
@@ -2785,6 +2831,15 @@ fun BanHangDonScreen(
             onReprintReceipt = { rec ->
                 showTongHopDialog = false
                 dispatchPrintNonBlocking(rec, ShopPreferences.invoicePaperFormat)
+            },
+            onShareReceiptImage = { rec ->
+                scope.launch {
+                    PosPrinterService.shareReceiptAsImage(rec).onSuccess { msg ->
+                        onShowFlash("📤 CHIA SẺ HÓA ĐƠN", msg)
+                    }.onFailure { err ->
+                        onShowFlash("⚠ CHƯA THỂ CHIA SẺ", err.message ?: "Không tạo được ảnh hóa đơn!")
+                    }
+                }
             },
             onDismiss = { showTongHopDialog = false }
         )
@@ -3147,6 +3202,7 @@ private fun DialogTinhTienBanHangDon(
     paymentMethod: String,
     onPaymentMethodChange: (String) -> Unit,
     onDismiss: () -> Unit,
+    onShareBillImage: () -> Unit,
     onConfirmCheckout: (shouldPrint: Boolean, chosenFormat: InvoicePaperFormat) -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
@@ -3348,6 +3404,31 @@ private fun DialogTinhTienBanHangDon(
                     }
                 }
 
+                // Nút chia sẻ ảnh Bill qua mạng xã hội (Zalo, Messenger, Facebook...)
+                OutlinedButton(
+                    onClick = onShareBillImage,
+                    enabled = !isProcessing,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, BtnPrintBlue),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BtnPrintBlue),
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (alreadySaved) "Chia sẻ ảnh Bill (Zalo / MXH)" else "Tính Tiền & Chia sẻ ảnh Bill",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 // Nút Hủy & Nút chính "Tính Tiền"
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -3415,6 +3496,7 @@ private fun DialogTongHopBanHangDon(
     logoPath: String,
     onLoadInvoiceOntoSheet: (PaidInvoiceReportRow, SavedInvoiceExtraMeta?) -> Unit,
     onReprintReceipt: (ReceiptData) -> Unit,
+    onShareReceiptImage: (ReceiptData) -> Unit,
     onDismiss: () -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
@@ -3665,60 +3747,73 @@ private fun DialogTongHopBanHangDon(
                                                 overflow = TextOverflow.Ellipsis
                                             )
 
+                                            fun buildHistoryReceipt(): ReceiptData {
+                                                val fmt = ShopPreferences.invoicePaperFormat
+                                                return ReceiptData(
+                                                    tieuDe = "HÓA ĐƠN BÁN HÀNG",
+                                                    tenQuan = storeName.trim().ifBlank { ShopPreferences.shopName.ifBlank { "CỬA HÀNG" } },
+                                                    diaChi = storeAddress.trim(),
+                                                    sdtHotline = storePhone.trim(),
+                                                    tenSan = "HĐ $displayCode",
+                                                    tenKhach = displayCustomer,
+                                                    sdtKhach = meta?.sdtKhach.orEmpty(),
+                                                    diaChiKhach = meta?.diaChiKhach.orEmpty(),
+                                                    idHdon = inv.idHdon,
+                                                    soHoaDonText = displayCode,
+                                                    ngayIn = meta?.ngayHoaDon?.ifBlank { inv.ngayDat } ?: inv.ngayDat,
+                                                    items = regularItems.map { item ->
+                                                        ReceiptItem(
+                                                            tenFood = item.tenFood,
+                                                            dviTinh = item.dviTinh,
+                                                            soLuong = item.soLuong.roundToInt().coerceAtLeast(1),
+                                                            donGia = item.donGia,
+                                                            thanhTien = item.thanhTien,
+                                                            soLuongDisplay = formatInvoiceQty(item.soLuong)
+                                                        )
+                                                    },
+                                                    tongTienMon = inv.tongTien,
+                                                    tongCong = inv.tongTien,
+                                                    soTienBangChu = docSoTienBangChu(inv.tongTien),
+                                                    daThuTien = true,
+                                                    hinhThucThanhToan = if (inv.hinhThucTt == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
+                                                    thuNgan = inv.nguoiThuTien,
+                                                    logoPath = logoPath,
+                                                    isTabularInvoiceLayout = !fmt.isThermalRoll,
+                                                    paperFormatCode = fmt.code
+                                                )
+                                            }
+
                                             Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 OutlinedButton(
                                                     onClick = { onLoadInvoiceOntoSheet(inv, meta) },
                                                     shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                                     modifier = Modifier.height(34.dp)
                                                 ) {
-                                                    Text("📄 Xem trên bảng", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                    Text("📄 Xem", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                                 }
                                                 OutlinedButton(
-                                                    onClick = {
-                                                        val fmt = ShopPreferences.invoicePaperFormat
-                                                        val rec = ReceiptData(
-                                                            tieuDe = "HÓA ĐƠN BÁN HÀNG",
-                                                            tenQuan = storeName.trim().ifBlank { ShopPreferences.shopName.ifBlank { "CỬA HÀNG" } },
-                                                            diaChi = storeAddress.trim(),
-                                                            sdtHotline = storePhone.trim(),
-                                                            tenSan = "HĐ $displayCode",
-                                                            tenKhach = displayCustomer,
-                                                            sdtKhach = meta?.sdtKhach.orEmpty(),
-                                                            diaChiKhach = meta?.diaChiKhach.orEmpty(),
-                                                            idHdon = inv.idHdon,
-                                                            soHoaDonText = displayCode,
-                                                            ngayIn = meta?.ngayHoaDon?.ifBlank { inv.ngayDat } ?: inv.ngayDat,
-                                                            items = regularItems.map { item ->
-                                                                ReceiptItem(
-                                                                    tenFood = item.tenFood,
-                                                                    dviTinh = item.dviTinh,
-                                                                    soLuong = item.soLuong.roundToInt().coerceAtLeast(1),
-                                                                    donGia = item.donGia,
-                                                                    thanhTien = item.thanhTien,
-                                                                    soLuongDisplay = formatInvoiceQty(item.soLuong)
-                                                                )
-                                                            },
-                                                            tongTienMon = inv.tongTien,
-                                                            tongCong = inv.tongTien,
-                                                            soTienBangChu = docSoTienBangChu(inv.tongTien),
-                                                            daThuTien = true,
-                                                            hinhThucThanhToan = if (inv.hinhThucTt == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
-                                                            thuNgan = inv.nguoiThuTien,
-                                                            logoPath = logoPath,
-                                                            isTabularInvoiceLayout = !fmt.isThermalRoll,
-                                                            paperFormatCode = fmt.code
-                                                        )
-                                                        onReprintReceipt(rec)
-                                                    },
+                                                    onClick = { onReprintReceipt(buildHistoryReceipt()) },
                                                     shape = RoundedCornerShape(8.dp),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                                     modifier = Modifier.height(34.dp)
                                                 ) {
                                                     Text("🖨️ In (${ShopPreferences.invoicePaperFormat.shortLabel})", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onShareReceiptImage(buildHistoryReceipt()) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = BorderStroke(1.dp, BtnPrintBlue),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BtnPrintBlue),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier.height(34.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Gửi ảnh", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                                 }
                                             }
                                         }

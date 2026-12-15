@@ -15,7 +15,7 @@
 	<key>teamID</key>
 	<string>T9S8G6NGHJ</string>
 	<key>uploadSymbols</key>
-	<true/>
+	<false/>
 	<key>provisioningProfiles</key>
 	<dict>
 		<key>com.pic2ai.shop.banle</key>

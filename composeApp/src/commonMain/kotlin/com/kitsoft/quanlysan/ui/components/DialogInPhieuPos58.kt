@@ -68,6 +68,7 @@ fun DialogInPhieuPos58(
     var selectedPrintMode by remember { mutableStateOf(PrintMode.TEXT_NO_ACCENTS) }
     var isPrinting by remember { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
+    var isSharingImage by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var hasPermission by remember { mutableStateOf(PosPrinterService.hasBluetoothPermission()) }
     var isBtEnabled by remember { mutableStateOf(PosPrinterService.isBluetoothEnabled()) }
@@ -158,6 +159,21 @@ fun DialogInPhieuPos58(
         onDismissRequest()
         coroutineScope.launch {
             PosPrinterService.printOrExportPdf(receipt)
+        }
+    }
+
+    fun handleShareImage() {
+        if (isSharingImage) return
+        isSharingImage = true
+        statusMessage = null
+        coroutineScope.launch {
+            val res = PosPrinterService.shareReceiptAsImage(receipt)
+            isSharingImage = false
+            res.onSuccess { msg ->
+                statusMessage = true to msg
+            }.onFailure { err ->
+                statusMessage = false to (err.message ?: "Không thể chia sẻ ảnh hóa đơn!")
+            }
         }
     }
 
@@ -615,46 +631,45 @@ fun DialogInPhieuPos58(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (supportsPdf) {
-                            OutlinedButton(
-                                onClick = { handleExportPdf() },
-                                enabled = !isPrinting && !isExportingPdf,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                modifier = Modifier.weight(1f).height(42.dp)
-                            ) {
-                                if (isExportingPdf) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                }
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Xem / Xuất PDF",
-                                    fontSize = (12.5 * fontScale).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+                        OutlinedButton(
+                            onClick = { handleShareImage() },
+                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.2.dp, Color(0xFF2563EB)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF2563EB)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            if (isSharingImage) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color(0xFF2563EB),
+                                    strokeWidth = 2.dp
                                 )
+                            } else {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Chia sẻ ảnh",
+                                fontSize = (12.5 * fontScale).sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         Button(
                             onClick = { handlePrint(receipt) },
-                            enabled = !isPrinting && !isExportingPdf,
+                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = EmeraldPrimary,
                                 contentColor = Color.White
                             ),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1.1f).height(42.dp)
+                            modifier = Modifier.weight(1.08f).height(42.dp)
                         ) {
                             if (isPrinting) {
                                 CircularProgressIndicator(
@@ -667,7 +682,8 @@ fun DialogInPhieuPos58(
                                     text = "Đang in...",
                                     fontSize = (12.5 * fontScale).sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             } else {
                                 Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -688,34 +704,62 @@ fun DialogInPhieuPos58(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (supportsPdf) {
+                            OutlinedButton(
+                                onClick = { handleExportPdf() },
+                                enabled = !isPrinting && !isExportingPdf && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1.05f).height(40.dp)
+                            ) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Xuất PDF",
+                                    fontSize = (12 * fontScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
                         if (!selectedMac.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = { handleQuickTest() },
-                                enabled = !isPrinting && !isExportingPdf,
+                                enabled = !isPrinting && !isExportingPdf && !isSharingImage,
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF047857)),
                                 border = BorderStroke(1.dp, Color(0xFF10B981)),
-                                modifier = Modifier.weight(1f).height(40.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(0.95f).height(40.dp)
                             ) {
                                 Text(
                                     text = "⚡ In Test",
                                     fontSize = (12 * fontScale).sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
 
                         OutlinedButton(
                             onClick = onDismissRequest,
-                            enabled = !isPrinting && !isExportingPdf,
+                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(0.85f).height(40.dp)
                         ) {
                             Text(
                                 text = "Đóng",
-                                fontSize = (12.5 * fontScale).sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = (12 * fontScale).sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

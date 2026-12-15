@@ -90,4 +90,10 @@ expect object PosPrinterService {
         paperFormat: InvoicePaperFormat,
         printMode: PrintMode = PrintMode.TEXT_NO_ACCENTS
     ): Result<String>
+
+    /**
+     * Kết xuất hóa đơn thành hình ảnh PNG sắc nét (100% tiếng Việt có dấu) và mở bảng Chia sẻ qua mạng xã hội
+     * (Zalo, Messenger, Facebook, AirDrop, Lưu ảnh... trên iOS/Android; trên Máy tính tự chép ảnh vào Clipboard + lưu PNG).
+     */
+    suspend fun shareReceiptAsImage(receipt: ReceiptData): Result<String>
 }

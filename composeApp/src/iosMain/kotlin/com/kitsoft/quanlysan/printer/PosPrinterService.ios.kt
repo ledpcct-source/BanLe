@@ -801,6 +801,9 @@ actual object PosPrinterService {
         }
     }
 
+    // Giữ tham chiếu mạnh cho bảng chia sẻ ảnh hóa đơn khi đang mở trên iPhone / iPad
+    private var activeShareController: UIActivityViewController? = null
+
     actual suspend fun printByPaperFormat(
         receipt: ReceiptData,
         paperFormat: InvoicePaperFormat,
@@ -829,6 +832,38 @@ actual object PosPrinterService {
             Result.failure(
                 btRes.exceptionOrNull() ?: Exception("Không kết nối được máy in Bluetooth ${paperFormat.badgeLabel}.")
             )
+        }
+    }
+
+    actual suspend fun shareReceiptAsImage(receipt: ReceiptData): Result<String> = withContext(Dispatchers.Main) {
+        runCatching {
+            val renderedImage = IosReceiptShareRenderer.renderReceiptImage(receipt)
+                ?: throw IllegalStateException("Không thể kết xuất ảnh hóa đơn để chia sẻ.")
+            val presenter = com.kitsoft.quanlysan.data.local.LocalImagePlatform.findTopViewController()
+                ?: throw IllegalStateException("Không tìm thấy cửa sổ hiển thị iOS để mở bảng Chia sẻ.")
+
+            val activityVC = UIActivityViewController(
+                activityItems = listOf(renderedImage),
+                applicationActivities = null
+            )
+            activityVC.setCompletionWithItemsHandler { _, _, _, _ ->
+                activeShareController = null
+            }
+
+            if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+                activityVC.popoverPresentationController?.let { pop ->
+                    pop.sourceView = presenter.view
+                    val (midX, midY) = presenter.view.bounds.useContents {
+                        (size.width / 2.0) to (size.height / 2.0)
+                    }
+                    pop.sourceRect = CGRectMake(midX, midY, 1.0, 1.0)
+                    pop.permittedArrowDirections = 0uL
+                }
+            }
+
+            activeShareController = activityVC
+            presenter.presentViewController(activityVC, animated = true, completion = null)
+            "Đã mở bảng chia sẻ ảnh hóa đơn!"
         }
     }
 }

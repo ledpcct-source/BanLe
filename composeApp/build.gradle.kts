@@ -123,11 +123,24 @@ kotlin {
         }
     }
 
-    listOf(
-        iosX64(),
-        iosArm64(),
-        iosSimulatorArm64()
-    ).forEach { iosTarget ->
+    val iosDeviceOnly = providers.gradleProperty("iosDeviceOnly")
+        .map { it.toBoolean() }
+        .getOrElse(false)
+    val includeIntelIosSimulator = providers.gradleProperty("includeIntelIosSimulator")
+        .map { it.toBoolean() }
+        .getOrElse(false)
+
+    val iosTargets = buildList {
+        add(iosArm64())
+        if (!iosDeviceOnly) {
+            add(iosSimulatorArm64())
+            if (includeIntelIosSimulator) {
+                add(iosX64())
+            }
+        }
+    }
+
+    iosTargets.forEach { iosTarget ->
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
@@ -166,7 +179,7 @@ kotlin {
                 implementation(compose.runtime)
                 implementation(compose.foundation)
                 implementation(compose.material3)
-                implementation(compose.materialIconsExtended)
+                implementation(libs.compose.material.icons.core)
                 implementation(compose.ui)
                 implementation(compose.components.resources)
                 implementation(libs.kotlinx.coroutines.core)
