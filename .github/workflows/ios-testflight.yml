@@ -21,6 +21,15 @@ on:
         required: false
         default: ""
         type: string
+      runner:
+        description: "macOS runner (macos-26-intel ổn định 14GB RAM; macos-26/xcode-27 là ARM64 nếu không kẹt hàng đợi)"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
+          - xcode-27
   push:
     branches:
       - main
@@ -43,7 +52,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build BanLe iOS (${{ github.event_name == 'push' && 'verify_build' || inputs.mode || 'verify_build' }})
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
 
     steps:
@@ -79,9 +88,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.konan
-          key: banle-konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: banle-konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
-            banle-konan-${{ runner.os }}-
+            banle-konan-${{ runner.os }}-${{ runner.arch }}-
 
       # Lớp Cache 2: Gradle Dependencies & Gradle Task Output Build Cache
       - name: Thiết lập Gradle Cache & Build Cache
