@@ -77,7 +77,8 @@ jobs:
             sudo xcode-select -s /Applications/Xcode.app
           fi
           xcodebuild -version
-          IOS_SDK_NAME=$(xcrun --show-sdk-name --sdk iphoneos)
+          IOS_SDK_VER=$(xcrun --show-sdk-version --sdk iphoneos)
+          IOS_SDK_NAME="iphoneos${IOS_SDK_VER}"
           IOS_SDK_PATH=$(xcrun --show-sdk-path --sdk iphoneos)
           echo "Resolved iOS SDK: $IOS_SDK_NAME ($IOS_SDK_PATH)"
           echo "sdk_name=$IOS_SDK_NAME" >> "$GITHUB_OUTPUT"
