@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chính Sách Quyền Riêng Tư | Privacy Policy — KitPOS</title>
+  <meta name="description" content="Chính sách quyền riêng tư và bảo mật dữ liệu của phần mềm quản lý bán hàng KitPOS (Windows, macOS, Linux, Android, iOS) phát triển bởi KitSoft." />
+  <meta name="robots" content="index, follow" />
+  <style>
+    :root {
+      --primary: #1e3c72;
+      --primary-light: #2a5298;
+      --accent: #059669;
+      --accent-bg: #ecfdf5;
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      --radius: 16px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --primary: #38bdf8;
+        --primary-light: #1e3a8a;
+        --accent: #10b981;
+        --accent-bg: rgba(16, 185, 129, 0.14);
+        --bg: #0b1120;
+        --card: #131c31;
+        --text: #f1f5f9;
+        --text-secondary: #cbd5e1;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #162b54 0%, #1e3c72 52%, #2a5298 100%);
+      color: #ffffff;
+      padding: 48px 20px 56px;
+    }
+
+    .hero-inner {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.18);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.2rem;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      background: rgba(255, 255, 255, 0.14);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+    }
+
+    .lang-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.88);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .lang-btn.active {
+      background: #ffffff;
+      color: #162b54;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+    }
+
+    .hero h1 {
+      font-size: clamp(1.75rem, 3.5vw, 2.35rem);
+      font-weight: 800;
+      line-height: 1.25;
+      margin-bottom: 10px;
+    }
+
+    .hero p {
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 1rem;
+      max-width: 720px;
+    }
+
+    .meta-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: -26px auto 56px;
+      padding: 0 20px;
+    }
+
+    .summary-banner {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 5px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+
+    .summary-banner strong {
+      color: var(--accent);
+      display: block;
+      font-size: 0.95rem;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px 28px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+
+    .card h2 {
+      font-size: 1.2rem;
+      font-weight: 800;
+      color: var(--primary);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .card p {
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      font-size: 0.97rem;
+    }
+
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+
+    .card ul {
+      padding-left: 20px;
+      color: var(--text-secondary);
+      font-size: 0.96rem;
+    }
+
+    .card li {
+      margin-bottom: 8px;
+    }
+
+    .card li:last-child {
+      margin-bottom: 0;
+    }
+
+    .card li strong {
+      color: var(--text);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--accent-bg);
+      color: var(--accent);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 12px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    th {
+      color: var(--text);
+      font-weight: 700;
+      background: rgba(100, 116, 139, 0.07);
+    }
+
+    .contact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .contact-item {
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(100, 116, 139, 0.05);
+    }
+
+    .contact-item span {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .contact-item a, .contact-item strong {
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.86rem;
+      padding: 16px 20px 44px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @media (max-width: 600px) {
+      .card {
+        padding: 20px 18px;
+      }
+      .hero {
+        padding: 34px 16px 46px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="top-bar">
+        <div class="brand">
+          <span class="brand-icon">🛡️</span>
+          <span>KitPOS — Quản Lý Quán • Sân • Shop POS</span>
+        </div>
+        <div class="lang-switch" role="tablist" aria-label="Language Switcher">
+          <button type="button" id="btn-vi" class="lang-btn active" onclick="setLang('vi')">🇻🇳 Tiếng Việt</button>
+          <button type="button" id="btn-en" class="lang-btn" onclick="setLang('en')">🌐 English</button>
+        </div>
+      </div>
+
+      <div id="hero-vi">
+        <h1>Chính Sách Quyền Riêng Tư &amp; Bảo Mật Dữ Liệu</h1>
+        <p>Áp dụng cho phần mềm <strong>KitPOS (QuanLySanCafePOS)</strong> trên Windows (Microsoft Store), macOS, Linux, Android và iOS do <strong>KitSoft</strong> phát triển.</p>
+        <div class="meta-pills">
+          <span class="pill">📅 Hiệu lực từ: 07/12/2026</span>
+          <span class="pill">💾 Lưu trữ SQLite Cục bộ (Offline-First)</span>
+          <span class="pill">🔒 Không theo dõi quảng cáo • Không bán dữ liệu</span>
+        </div>
+      </div>
+
+      <div id="hero-en" class="hidden">
+        <h1>Privacy Policy &amp; Data Protection</h1>
+        <p>Applicable to <strong>KitPOS (QuanLySanCafePOS)</strong> across Windows (Microsoft Store), macOS, Linux, Android, and iOS, published by <strong>KitSoft</strong>.</p>
+        <div class="meta-pills">
+          <span class="pill">📅 Effective Date: December 7, 2026</span>
+          <span class="pill">💾 Local SQLite Storage (Offline-First)</span>
+          <span class="pill">🔒 Zero Ad Tracking • Never Sells Data</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== NỘI DUNG TIẾNG VIỆT ==================== -->
+  <main id="content-vi" class="container">
+    <div class="summary-banner">
+      <strong>✅ Cam kết cốt lõi về quyền riêng tư</strong>
+      KitPOS được thiết kế theo kiến trúc <strong>Offline-First (Ưu tiên cục bộ)</strong>. Toàn bộ dữ liệu kinh doanh của cửa hàng (hóa đơn, doanh thu, thực đơn, tồn kho, chi phí, nhân sự, khách hàng) được lưu trữ trực tiếp trên thiết bị của bạn và thuộc quyền sở hữu 100% của bạn. KitSoft <strong>không tự động thu thập, không lưu trữ trên máy chủ trung gian và không bao giờ bán hay chia sẻ dữ liệu kinh doanh của bạn</strong> cho bất kỳ bên thứ ba nào.
+    </div>
+
+    <section class="card">
+      <h2>1. Dữ liệu được lưu trữ ở đâu và như thế nào?</h2>
+      <p>Khi bạn sử dụng KitPOS để quản lý bán hàng, phần mềm tạo và ghi dữ liệu trực tiếp vào tệp cơ sở dữ liệu SQLite cục bộ ngay trên máy của bạn:</p>
+      <ul>
+        <li><strong>Trên máy tính Windows / macOS / Linux:</strong> Dữ liệu được lưu trong thư mục người dùng cục bộ tại <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>.</li>
+        <li><strong>Trên điện thoại &amp; máy tính bảng Android / iOS:</strong> Dữ liệu lưu trong vùng bộ nhớ riêng được hệ điều hành bảo vệ (App-Private Sandbox Storage) hoặc truy xuất trực tiếp từ Máy tính quầy trong cùng mạng Wi-Fi của quán.</li>
+        <li><strong>Các loại dữ liệu bạn tự nhập vào phần mềm:</strong> Tên cửa hàng, sơ đồ bàn/sân, danh mục hàng hóa/thực đơn, lịch đặt hẹn, hóa đơn thanh toán, phiếu nhập xuất tồn kho, sổ chi phí vận hành và tài khoản nhân viên nội bộ.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>2. Kết nối Mạng Nội Bộ (Wi-Fi LAN) giữa Máy Quầy và Điện Thoại</h2>
+      <p>KitPOS cung cấp tính năng <strong>Máy chủ nội bộ LAN (Máy quầy)</strong> giúp điện thoại nhân viên trong quán kết nối với máy tính thu ngân:</p>
+      <ul>
+        <li>Toàn bộ dữ liệu gọi món và đồng bộ hóa đơn được truyền trực tiếp điểm-tới-điểm (Peer-to-Peer) trong <strong>mạng Wi-Fi nội bộ của cửa hàng</strong> (ví dụ: <code>192.168.x.x:8686</code>), được bảo vệ bằng <strong>mã PIN Máy quầy</strong> do chủ quán thiết lập.</li>
+        <li>Luồng dữ liệu LAN nội bộ này <strong>không đi qua Internet</strong> và không gửi về máy chủ của KitSoft.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>3. Quyền truy cập Thiết bị &amp; Mục đích sử dụng</h2>
+      <p>Ứng dụng chỉ yêu cầu các quyền hệ thống tối thiểu để phục vụ đúng chức năng nghiệp vụ POS mà bạn chủ động kích hoạt:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Quyền / Tài nguyên</th>
+              <th>Nền tảng</th>
+              <th>Mục đích sử dụng duy nhất</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Máy ảnh (Camera / QR Scanner)</strong></td>
+              <td>Android, iOS</td>
+              <td>Quét mã QR để kết nối nhanh vào Máy quầy LAN hoặc quét mã vạch sản phẩm khi bán/nhập hàng. Không quay phim, không lưu ảnh cá nhân và không tải hình ảnh lên mạng.</td>
+            </tr>
+            <tr>
+              <td><strong>Mạng cục bộ (Local Network / Wi-Fi)</strong></td>
+              <td>Windows, macOS, Linux, Android, iOS</td>
+              <td>Đồng bộ đơn hàng thời gian thực giữa Máy tính thu ngân và Điện thoại nhân viên cùng Wi-Fi, hoặc gửi lệnh in tới máy in hóa đơn mạng LAN.</td>
+            </tr>
+            <tr>
+              <td><strong>Bộ nhớ tệp (File Picker / Storage)</strong></td>
+              <td>Tất cả nền tảng</td>
+              <td>Chỉ đọc/ghi tệp khi bạn chủ động chọn ảnh minh họa cho món ăn hoặc bấm xuất/nhập tệp Sao lưu dữ liệu (<code>.json</code> / <code>.db</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Máy in (USB / LAN / Hệ thống)</strong></td>
+              <td>Windows, macOS, Linux, Android</td>
+              <td>Xuất phiếu tạm tính và hóa đơn thanh toán ra máy in nhiệt POS (58mm/80mm) tại quầy.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Sao lưu Đám mây Tùy chọn, Bản quyền &amp; Kiểm tra Cập nhật</h2>
+      <ul>
+        <li><strong>Sao lưu / Máy chủ tự cấu hình (Tùy chọn):</strong> Nếu bạn chủ động nhập đường dẫn máy chủ riêng (Spring Boot LAN hoặc Firebase Realtime Database của riêng bạn) trong mục Cài đặt, dữ liệu chỉ được đồng bộ tới đúng địa chỉ máy chủ do bạn sở hữu và kiểm soát.</li>
+        <li><strong>Xác thực Bản quyền &amp; Kiểm tra Phiên bản mới:</strong> Khi kiểm tra bản quyền gói Pro hoặc kiểm tra bản cập nhật phần mềm, ứng dụng chỉ sử dụng mã định danh cài đặt ẩn danh (Device/Installation Hash) và thông tin phiên bản ứng dụng; hoàn toàn không gửi dữ liệu hóa đơn, doanh thu hay danh sách khách hàng của quán.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>5. Chia sẻ Dữ liệu, Quảng cáo &amp; Quyền riêng tư Trẻ em</h2>
+      <ul>
+        <li><strong>Không chia sẻ cho bên thứ ba:</strong> Chúng tôi không bán, trao đổi hoặc cho thuê bất kỳ dữ liệu cá nhân hay dữ liệu kinh doanh nào của người dùng.</li>
+        <li><strong>Không SDK theo dõi quảng cáo:</strong> KitPOS không nhúng bất kỳ mạng quảng cáo bên thứ ba (Third-party Ad Trackers) hay công cụ thu thập hành vi người dùng nào.</li>
+        <li><strong>Quyền riêng tư trẻ em:</strong> Phần mềm là công cụ quản trị kinh doanh dành cho chủ cửa hàng và nhân viên bán hàng, không nhắm tới trẻ em dưới 13 tuổi và không cố ý thu thập thông tin cá nhân của trẻ em.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>6. Quyền Kiểm soát, Sao lưu &amp; Xóa hoàn toàn Dữ liệu</h2>
+      <p>Bạn nắm toàn quyền xuất, chỉnh sửa hoặc xóa vĩnh viễn toàn bộ dữ liệu bất cứ lúc nào ngay trên thiết bị của mình:</p>
+      <ul>
+        <li><strong>Trên Windows:</strong> Gỡ cài đặt ứng dụng và xóa thư mục dữ liệu cục bộ tại <code>%USERPROFILE%\.quanlysan_pos</code> để xóa sạch 100% cơ sở dữ liệu và cấu hình.</li>
+        <li><strong>Trên macOS / Linux:</strong> Xóa ứng dụng và thư mục <code>~/.quanlysan_pos</code>.</li>
+        <li><strong>Trên Android / iOS:</strong> Vào <em>Cài đặt hệ thống &gt; Ứng dụng &gt; KitPOS &gt; Xóa dữ liệu</em> hoặc gỡ cài đặt ứng dụng khỏi thiết bị.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>7. Thay đổi Chính sách &amp; Thông tin Liên hệ</h2>
+      <p>Chính sách này có thể được cập nhật khi phần mềm bổ sung tính năng mới; ngày hiệu lực mới nhất luôn được ghi rõ ở đầu trang. Nếu bạn có bất kỳ câu hỏi nào về quyền riêng tư hoặc bảo mật dữ liệu, vui lòng liên hệ nhà phát triển:</p>
+      <div class="contact-grid">
+        <div class="contact-item">
+          <span>Đơn vị phát triển</span>
+          <strong>KitSoft — Giải pháp Phần mềm POS</strong>
+        </div>
+        <div class="contact-item">
+          <span>Email hỗ trợ &amp; Bảo mật</span>
+          <a href="mailto:support@kitsoft.vn">support@kitsoft.vn</a>
+        </div>
+        <div class="contact-item">
+          <span>Ứng dụng áp dụng</span>
+          <strong>KitPOS (com.kitsoft.quanlysan)</strong>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== ENGLISH CONTENT (FOR STORE CERTIFICATION & GLOBAL USERS) ==================== -->
+  <main id="content-en" class="container hidden">
+    <div class="summary-banner">
+      <strong>✅ Core Privacy Commitment</strong>
+      KitPOS is built on an <strong>Offline-First architecture</strong>. All of your store's business data (invoices, revenue, menus, inventory, expenses, staff accounts, and customer bookings) is stored locally on your own device and remains 100% under your ownership. KitSoft <strong>does not automatically collect, harvest, store on external servers, or sell your business or personal data</strong> to any third party.
+    </div>
+
+    <section class="card">
+      <h2>1. Data Storage &amp; Local Ownership</h2>
+      <p>When you operate KitPOS, all operational records are written directly to a local SQLite database on your hardware:</p>
+      <ul>
+        <li><strong>Windows / macOS / Linux Desktop:</strong> Data is stored locally inside your user profile directory at <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>.</li>
+        <li><strong>Android &amp; iOS Devices:</strong> Data resides in OS-protected App-Private Sandbox Storage or is accessed directly from your own cashier PC over your store's local Wi-Fi network.</li>
+        <li><strong>Merchant-Entered Data:</strong> Store profile, table/court floor plan, product catalog, reservations, sales receipts, inventory logs, operating expenses, and local staff credentials.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>2. Local Wi-Fi (LAN) Synchronization</h2>
+      <p>KitPOS includes an optional <strong>Local LAN Host Server</strong> feature allowing staff mobile devices to sync with the main cashier computer:</p>
+      <ul>
+        <li>All orders and real-time updates travel peer-to-peer strictly within your <strong>local Wi-Fi network</strong> (e.g., <code>192.168.x.x:8686</code>) and require the merchant's <strong>LAN PIN</strong> to authenticate.</li>
+        <li>Local LAN traffic does <strong>not</strong> traverse the public internet and is never routed through KitSoft servers.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>3. Device Permissions &amp; Purpose of Use</h2>
+      <p>KitPOS requests only the minimum permissions necessary to execute POS features explicitly triggered by the user:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Permission / Capability</th>
+              <th>Platforms</th>
+              <th>Strict Purpose of Use</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Camera / QR &amp; Barcode Scanner</strong></td>
+              <td>Android, iOS</td>
+              <td>Used exclusively on-device to scan the cashier LAN connection QR code or product barcodes during checkout/stock-in. No photos or videos are recorded, stored, or transmitted externally.</td>
+            </tr>
+            <tr>
+              <td><strong>Local Network / Wi-Fi</strong></td>
+              <td>All Platforms</td>
+              <td>Enables real-time order sync between the cashier desktop and companion staff phones on the same Wi-Fi, and communicates with LAN thermal receipt printers.</td>
+            </tr>
+            <tr>
+              <td><strong>File System (User-Selected Files)</strong></td>
+              <td>All Platforms</td>
+              <td>Accessed only when you explicitly pick a product image or export/import a local backup file (<code>.json</code> / <code>.db</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Receipt Printer</strong></td>
+              <td>Desktop, Android</td>
+              <td>Prints customer bills and receipts to merchant-configured thermal printers (58mm/80mm).</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4. Optional User-Configured Cloud Sync, Licensing &amp; Updates</h2>
+      <ul>
+        <li><strong>Optional Self-Hosted / Cloud Endpoint:</strong> If you voluntarily configure your own backend server URL or your own Firebase Realtime Database URL in Settings, data is transmitted solely to the endpoint owned and managed by you.</li>
+        <li><strong>License Verification &amp; Update Checks:</strong> When activating a Pro license key or checking for software updates, the app processes only a non-personal installation/device hash and app version metadata—never your store's sales, invoices, or customer records.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>5. Third-Party Sharing, Advertising &amp; Children's Privacy</h2>
+      <ul>
+        <li><strong>No Third-Party Data Selling:</strong> We never sell, rent, or trade user or merchant data to third parties.</li>
+        <li><strong>Zero Third-Party Ad Trackers:</strong> KitPOS contains no behavioral advertising SDKs or cross-app tracking technologies.</li>
+        <li><strong>Children's Privacy:</strong> KitPOS is a business management application intended for merchants and store staff; we do not knowingly target or collect personal information from children under 13.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>6. Data Retention &amp; Complete Data Deletion</h2>
+      <p>Because your data is stored locally on your devices, you retain full control to export, modify, or permanently erase all data at any time:</p>
+      <ul>
+        <li><strong>Windows:</strong> Uninstall the application and delete the folder <code>%USERPROFILE%\.quanlysan_pos</code> to permanently remove 100% of local databases, logs, and settings.</li>
+        <li><strong>macOS / Linux:</strong> Remove the application and delete <code>~/.quanlysan_pos</code>.</li>
+        <li><strong>Android / iOS:</strong> Clear app storage in OS Settings or uninstall KitPOS from your device.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>7. Policy Updates &amp; Contact Us</h2>
+      <p>We may update this Privacy Policy to reflect new software capabilities, with the latest effective date posted at the top of this page. For privacy inquiries or support requests, please contact:</p>
+      <div class="contact-grid">
+        <div class="contact-item">
+          <span>Publisher</span>
+          <strong>KitSoft — POS Software Solutions</strong>
+        </div>
+        <div class="contact-item">
+          <span>Privacy &amp; Support Email</span>
+          <a href="mailto:support@kitsoft.vn">support@kitsoft.vn</a>
+        </div>
+        <div class="contact-item">
+          <span>Application Identifier</span>
+          <strong>KitPOS (com.kitsoft.quanlysan)</strong>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    &copy; 2026 <strong>KitSoft</strong>. All rights reserved. • KitPOS Multiplatform Point-of-Sale Software.
+  </footer>
+
+  <script>
+    function setLang(lang) {
+      var isEn = lang === 'en';
+      document.documentElement.lang = isEn ? 'en' : 'vi';
+      document.getElementById('content-vi').classList.toggle('hidden', isEn);
+      document.getElementById('hero-vi').classList.toggle('hidden', isEn);
+      document.getElementById('content-en').classList.toggle('hidden', !isEn);
+      document.getElementById('hero-en').classList.toggle('hidden', !isEn);
+      document.getElementById('btn-vi').classList.toggle('active', !isEn);
+      document.getElementById('btn-en').classList.toggle('active', isEn);
+      try {
+        var url = new URL(window.location.href);
+        url.searchParams.set('lang', lang);
+        window.history.replaceState({}, '', url.toString());
+      } catch (e) {}
+    }
+
+    (function initLang() {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var q = (params.get('lang') || '').toLowerCase();
+        if (q === 'en') {
+          setLang('en');
+        } else if (q === 'vi') {
+          setLang('vi');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

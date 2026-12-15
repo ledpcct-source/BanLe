@@ -1,0 +1,33 @@
+{
+  "rules": {
+    "pos_accounts": {
+      ".read": "auth != null",
+      "$slotId": {
+        ".read": "$slotId.length === 64 || auth != null",
+        ".write": "auth != null || ($slotId.length === 64 && (!data.exists() || newData.child('verifierHex').val() === data.child('verifierHex').val()))"
+      }
+    },
+    "pos_account_leases": {
+      ".read": "auth != null",
+      "$slotId": {
+        ".read": "$slotId.length === 64 || auth != null",
+        ".write": "$slotId.length === 64 || auth != null"
+      }
+    },
+    "pos_lic_requests": {
+      ".read": "auth != null",
+      "$slotId": {
+        ".read": "auth != null",
+        ".write": "auth != null || ($slotId.length === 64 && newData.hasChildren(['v', 'envelope', 'updatedAt']) && newData.child('envelope').isString() && newData.child('envelope').val().beginsWith('KSE1.') && newData.child('envelope').val().length <= 2048)"
+      }
+    },
+    "pos_lic_vault": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      "$slotId": {
+        ".read": "$slotId.length === 64 || auth != null",
+        ".write": "auth != null"
+      }
+    }
+  }
+}

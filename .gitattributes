@@ -1,0 +1,6 @@
+# Ensure Unix shell scripts keep LF line endings on macOS / Linux / GitHub Actions
+gradlew text eol=lf
+*.sh text eol=lf
+
+# Windows batch scripts keep CRLF
+*.bat text eol=crlf

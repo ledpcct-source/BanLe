@@ -1,0 +1,486 @@
+package com.kitsoft.quanlysan.printer
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.print.pdf.PrintedPdfDocument
+import com.kitsoft.quanlysan.MainActivity
+import com.kitsoft.quanlysan.utils.KitLog
+import com.kitsoft.quanlysan.utils.KitStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Triển khai dịch vụ in Bluetooth POS 58 / POS 80 & In hệ thống A4 / A5 trên Android.
+ * Có cơ chế Watchdog chống treo BluetoothSocket.connect() (tối đa 8 giây) và ghi PDF trên luồng nền chống đơ UI.
+ */
+actual object PosPrinterService {
+
+    private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private const val KEY_LAST_PRINTER_MAC = "last_pos58_printer_mac"
+    private const val BT_CONNECT_TIMEOUT_MS = 8_000L
+
+    private val pdfWriteExecutor = Executors.newSingleThreadExecutor()
+    private val btWatchdogScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+
+    private fun getBluetoothAdapter(): BluetoothAdapter? {
+        val context = KitStorage.appContext
+        return if (context != null) {
+            val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            manager?.adapter ?: BluetoothAdapter.getDefaultAdapter()
+        } else {
+            BluetoothAdapter.getDefaultAdapter()
+        }
+    }
+
+    private fun logTimestamp(): String {
+        return SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+    }
+
+    actual fun hasBluetoothPermission(): Boolean {
+        return MainActivity.hasBluetoothPermission()
+    }
+
+    actual fun isBluetoothEnabled(): Boolean {
+        return try {
+            val adapter = getBluetoothAdapter() ?: return false
+            adapter.isEnabled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    actual fun requestBluetoothPermission() {
+        MainActivity.requestBluetoothPermissions()
+    }
+
+    actual fun openBluetoothSettings() {
+        MainActivity.openBluetoothSettings()
+    }
+
+    actual fun openAppSettings() {
+        MainActivity.openAppSettings()
+    }
+
+    @SuppressLint("MissingPermission")
+    actual fun getPairedPrinters(): List<BluetoothPrinter> {
+        return try {
+            if (!hasBluetoothPermission()) {
+                return emptyList()
+            }
+            val adapter = getBluetoothAdapter() ?: return emptyList()
+            if (!adapter.isEnabled) {
+                return emptyList()
+            }
+            val bonded = adapter.bondedDevices ?: return emptyList()
+            val lastMac = getLastConnectedPrinterAddress()
+
+            val resultList = mutableListOf<BluetoothPrinter>()
+            for (device in bonded) {
+                try {
+                    val name = device.name?.ifBlank { null } ?: "Máy in POS (${device.address})"
+                    resultList.add(
+                        BluetoothPrinter(
+                            name = name,
+                            address = device.address,
+                            isConnected = (device.address == lastMac)
+                        )
+                    )
+                } catch (_: Exception) {
+                    resultList.add(
+                        BluetoothPrinter(
+                            name = "Máy in (${device.address})",
+                            address = device.address,
+                            isConnected = (device.address == lastMac)
+                        )
+                    )
+                }
+            }
+            resultList.sortedByDescending { it.isConnected }
+        } catch (ex: Exception) {
+            KitLog.e("PosPrinterService", "Lỗi lấy danh sách máy in Bluetooth: ${ex.message}", ex)
+            emptyList()
+        }
+    }
+
+    actual fun getLastConnectedPrinterAddress(): String? {
+        val mac = KitStorage.getString(KEY_LAST_PRINTER_MAC, "")
+        return mac.ifBlank { null }
+    }
+
+    actual fun saveLastConnectedPrinterAddress(address: String) {
+        KitStorage.putString(KEY_LAST_PRINTER_MAC, address.trim())
+    }
+
+    @SuppressLint("MissingPermission")
+    actual suspend fun printReceipt(
+        deviceAddress: String,
+        receipt: ReceiptData,
+        printMode: PrintMode,
+        onLog: ((String) -> Unit)?
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        var socket: BluetoothSocket? = null
+        val timedOut = AtomicBoolean(false)
+        fun log(msg: String) {
+            val formatted = "[${logTimestamp()}] $msg"
+            KitLog.i("PosPrinterService", formatted)
+            onLog?.invoke(formatted)
+        }
+
+        val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+        val thermalCols = if (format == InvoicePaperFormat.POS_80) EscPosTextBuilder.COLUMNS_K80 else EscPosTextBuilder.COLUMNS_K58
+        val thermalWidthPx = if (format == InvoicePaperFormat.POS_80) ReceiptCanvasRenderer.WIDTH_K80 else ReceiptCanvasRenderer.WIDTH_K58
+
+        var watchdogFuture: java.util.concurrent.ScheduledFuture<*>? = null
+        try {
+            log("Bắt đầu xử lý in tới máy in MAC: $deviceAddress (${format.badgeLabel} • ${printMode.shortLabel})")
+
+            if (!hasBluetoothPermission()) {
+                requestBluetoothPermission()
+                return@withContext Result.failure(IllegalStateException("Vui lòng cho phép quyền Bluetooth để kết nối máy in nhiệt!"))
+            }
+
+            val adapter = getBluetoothAdapter()
+                ?: return@withContext Result.failure(IllegalStateException("Thiết bị không hỗ trợ Bluetooth"))
+
+            if (!adapter.isEnabled) {
+                return@withContext Result.failure(IllegalStateException("Bluetooth đang TẮT. Vui lòng bật Bluetooth trên thiết bị!"))
+            }
+
+            try { adapter.cancelDiscovery() } catch (_: Exception) {}
+
+            val device: BluetoothDevice = adapter.getRemoteDevice(deviceAddress)
+            val devName = try { device.name ?: format.badgeLabel } catch (_: Exception) { format.badgeLabel }
+            val createdSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            socket = createdSocket
+
+            // Watchdog chống treo cứng socket.connect() khi máy in tắt nguồn hoặc ngoài vùng phủ sóng
+            watchdogFuture = btWatchdogScheduler.schedule({
+                timedOut.set(true)
+                runCatching { createdSocket.close() }
+            }, BT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+
+            createdSocket.connect()
+            watchdogFuture.cancel(false)
+
+            log("✅ Kết nối Bluetooth thành công tới $devName!")
+            val outputStream: OutputStream = createdSocket.outputStream
+
+            // Giới hạn tối đa 15 giây cho bước truyền dữ liệu tránh kẹt buffer vô hạn
+            watchdogFuture = btWatchdogScheduler.schedule({
+                timedOut.set(true)
+                runCatching { createdSocket.close() }
+            }, 15_000L, TimeUnit.MILLISECONDS)
+
+            when (printMode) {
+                PrintMode.TEXT_WITH_ACCENTS, PrintMode.TEXT_NO_ACCENTS -> {
+                    val withAccents = (printMode == PrintMode.TEXT_WITH_ACCENTS)
+                    val textBytes = EscPosTextBuilder.buildReceiptTextBytes(
+                        receipt = receipt,
+                        withAccents = withAccents,
+                        columns = thermalCols
+                    )
+                    val chunkSize = 256
+                    var offset = 0
+                    while (offset < textBytes.size) {
+                        val count = minOf(chunkSize, textBytes.size - offset)
+                        outputStream.write(textBytes, offset, count)
+                        outputStream.flush()
+                        offset += count
+                        Thread.sleep(10)
+                    }
+                }
+
+                PrintMode.IMAGE_CANVAS -> {
+                    val bitmap = ReceiptCanvasRenderer.renderReceiptBitmap(receipt, widthPx = thermalWidthPx)
+                    val stripes = ReceiptCanvasRenderer.convertBitmapToEscPosBytes(bitmap, stripeHeight = 24)
+                    try { bitmap.recycle() } catch (_: Exception) {}
+
+                    outputStream.write(byteArrayOf(0x1B, 0x40))
+                    outputStream.write(byteArrayOf(0x1B, 0x61, 0x01))
+                    outputStream.flush()
+
+                    for (stripe in stripes) {
+                        outputStream.write(stripe)
+                        outputStream.flush()
+                        Thread.sleep(35)
+                    }
+
+                    outputStream.write(byteArrayOf(0x1B, 0x64, 0x04))
+                    outputStream.flush()
+                }
+            }
+
+            watchdogFuture?.cancel(false)
+            Thread.sleep(120)
+            saveLastConnectedPrinterAddress(deviceAddress)
+            log("🎉 Hoàn tất in phiếu thành công!")
+            Result.success(true)
+        } catch (ex: Exception) {
+            val errMsg = if (timedOut.get()) {
+                "Quá thời gian kết nối máy in nhiệt (8s). Vui lòng kiểm tra máy in đã bật nguồn & có giấy chưa!"
+            } else {
+                "Không thể in qua Bluetooth: ${ex.message ?: "Kiểm tra lại nguồn máy in"}"
+            }
+            log("❌ $errMsg")
+            KitLog.e("PosPrinterService", errMsg, ex)
+            Result.failure(Exception(errMsg))
+        } finally {
+            runCatching { watchdogFuture?.cancel(false) }
+            runCatching { socket?.close() }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    actual suspend fun printQuickTest(
+        deviceAddress: String,
+        printMode: PrintMode,
+        onLog: ((String) -> Unit)?
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        var socket: BluetoothSocket? = null
+        val timedOut = AtomicBoolean(false)
+        var watchdogFuture: java.util.concurrent.ScheduledFuture<*>? = null
+        fun log(msg: String) {
+            val formatted = "[${logTimestamp()}] $msg"
+            KitLog.i("PosPrinterService", formatted)
+            onLog?.invoke(formatted)
+        }
+
+        try {
+            if (!hasBluetoothPermission()) {
+                requestBluetoothPermission()
+                return@withContext Result.failure(IllegalStateException("Chưa cấp quyền Bluetooth"))
+            }
+            val adapter = getBluetoothAdapter()
+                ?: return@withContext Result.failure(IllegalStateException("Thiết bị không hỗ trợ Bluetooth"))
+            if (!adapter.isEnabled) {
+                return@withContext Result.failure(IllegalStateException("Bluetooth đang tắt. Vui lòng bật Bluetooth!"))
+            }
+            try { adapter.cancelDiscovery() } catch (_: Exception) {}
+
+            val device: BluetoothDevice = adapter.getRemoteDevice(deviceAddress)
+            val devName = try { device.name ?: "POS" } catch (_: Exception) { "POS" }
+            val createdSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            socket = createdSocket
+
+            watchdogFuture = btWatchdogScheduler.schedule({
+                timedOut.set(true)
+                runCatching { createdSocket.close() }
+            }, BT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+
+            createdSocket.connect()
+            watchdogFuture.cancel(false)
+
+            val outputStream: OutputStream = createdSocket.outputStream
+            val withAccents = (printMode != PrintMode.TEXT_NO_ACCENTS)
+            val testBytes = EscPosTextBuilder.buildQuickTestBytes(devName, deviceAddress, withAccents = withAccents)
+
+            outputStream.write(testBytes)
+            outputStream.flush()
+            Thread.sleep(150)
+
+            saveLastConnectedPrinterAddress(deviceAddress)
+            log("🎉 In phiếu test thành công!")
+            Result.success(true)
+        } catch (ex: Exception) {
+            val errMsg = if (timedOut.get()) {
+                "Quá 8 giây không phản hồi. Hãy kiểm tra máy in đã bật nguồn chưa!"
+            } else {
+                "Lỗi in test: ${ex.message}"
+            }
+            log("❌ $errMsg")
+            Result.failure(Exception(errMsg))
+        } finally {
+            runCatching { watchdogFuture?.cancel(false) }
+            runCatching { socket?.close() }
+        }
+    }
+
+    actual fun supportsSystemPdfPrint(): Boolean = true
+
+    actual suspend fun printOrExportPdf(receipt: ReceiptData): Result<String> {
+        // Giải mã trước ảnh Logo ở luồng IO để tuyệt đối không đọc ổ cứng trên Main Thread
+        val preloadedLogo = withContext(Dispatchers.IO) {
+            ReceiptCanvasRenderer.decodeLogoSafely(receipt.logoPath)
+        }
+
+        return withContext(Dispatchers.Main) {
+            val act = MainActivity.currentActivity?.get()
+                ?: return@withContext Result.failure(IllegalStateException("Không tìm thấy cửa sổ ứng dụng để mở trình in."))
+            val printManager = act.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                ?: return@withContext Result.failure(IllegalStateException("Thiết bị không hỗ trợ dịch vụ In / PDF hệ thống."))
+
+            runCatching {
+                val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+                val safeName = receipt.soHoaDonText.ifBlank { receipt.tenSan }
+                    .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    .ifBlank { "HoaDon" }
+                val jobName = "KitSoft_${format.code}_$safeName"
+                val effectiveReceipt = if (receipt.ngayIn.isBlank()) {
+                    receipt.copy(ngayIn = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date()))
+                } else receipt
+
+                val adapter = object : PrintDocumentAdapter() {
+                    private var currentAttrs: PrintAttributes? = null
+
+                    override fun onLayout(
+                        oldAttributes: PrintAttributes?,
+                        newAttributes: PrintAttributes,
+                        cancellationSignal: CancellationSignal?,
+                        callback: LayoutResultCallback,
+                        extras: Bundle?
+                    ) {
+                        currentAttrs = newAttributes
+                        if (cancellationSignal?.isCanceled == true) {
+                            callback.onLayoutCancelled()
+                            return
+                        }
+                        val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                            .setPageCount(1)
+                            .build()
+                        callback.onLayoutFinished(info, newAttributes != oldAttributes)
+                    }
+
+                    override fun onWrite(
+                        pages: Array<out PageRange>?,
+                        destination: ParcelFileDescriptor,
+                        cancellationSignal: CancellationSignal?,
+                        callback: WriteResultCallback
+                    ) {
+                        val attrs = currentAttrs
+                        if (attrs == null) {
+                            callback.onWriteFailed("Chưa có thuộc tính trang in.")
+                            return
+                        }
+                        // Chạy toàn bộ dựng PDF và ghi luồng file trên Executor nền để chống ANR / treo Main Thread
+                        val mainHandler = Handler(Looper.getMainLooper())
+                        pdfWriteExecutor.execute {
+                            var doc: PrintedPdfDocument? = null
+                            try {
+                                if (cancellationSignal?.isCanceled == true) {
+                                    mainHandler.post { callback.onWriteCancelled() }
+                                    return@execute
+                                }
+                                doc = PrintedPdfDocument(act, attrs)
+                                val page = doc.startPage(0)
+                                val canvas = page.canvas
+                                val pageW = page.info.pageWidth.toFloat()
+                                val pageH = page.info.pageHeight.toFloat()
+
+                                if (!format.isThermalRoll && effectiveReceipt.isTabularInvoiceLayout) {
+                                    ReceiptCanvasRenderer.drawTabularInvoiceA4OnCanvas(
+                                        canvas = canvas,
+                                        pageWidth = pageW,
+                                        pageHeight = pageH,
+                                        receipt = effectiveReceipt,
+                                        preloadedLogo = preloadedLogo,
+                                        isCompactA5 = (format == InvoicePaperFormat.A5)
+                                    )
+                                } else {
+                                    val margin = 20f
+                                    val receiptW = ReceiptCanvasRenderer.WIDTH_K58.toFloat()
+                                    val receiptH = ReceiptCanvasRenderer.estimateReceiptHeight(effectiveReceipt).toFloat()
+                                    val targetCap = if (format == InvoicePaperFormat.POS_80) 380f else 280f
+
+                                    val maxTargetW = (pageW - margin * 2f).coerceAtMost(targetCap)
+                                    val maxTargetH = (pageH - margin * 2f).coerceAtLeast(100f)
+                                    val scale = minOf(maxTargetW / receiptW, maxTargetH / receiptH)
+                                    val offsetX = (pageW - receiptW * scale) / 2f
+
+                                    canvas.save()
+                                    canvas.translate(offsetX, margin)
+                                    canvas.scale(scale, scale)
+                                    ReceiptCanvasRenderer.drawReceiptOnCanvas(canvas, effectiveReceipt)
+                                    canvas.restore()
+                                }
+
+                                doc.finishPage(page)
+                                FileOutputStream(destination.fileDescriptor).use { out ->
+                                    doc.writeTo(out)
+                                }
+                                mainHandler.post { callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) }
+                            } catch (e: Exception) {
+                                mainHandler.post { callback.onWriteFailed(e.message ?: "Lỗi xuất PDF") }
+                            } finally {
+                                runCatching { doc?.close() }
+                            }
+                        }
+                    }
+
+                    override fun onFinish() {
+                        super.onFinish()
+                        runCatching { preloadedLogo?.recycle() }
+                    }
+                }
+
+                val mediaSize = when (format) {
+                    InvoicePaperFormat.A5 -> PrintAttributes.MediaSize.ISO_A5
+                    InvoicePaperFormat.A4 -> PrintAttributes.MediaSize.ISO_A4
+                    InvoicePaperFormat.POS_80, InvoicePaperFormat.POS_58 -> PrintAttributes.MediaSize.ISO_A6
+                }
+                val attrs = PrintAttributes.Builder()
+                    .setMediaSize(mediaSize)
+                    .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
+                    .build()
+
+                printManager.print(jobName, adapter, attrs)
+                "Đã mở trình in ${format.badgeLabel}!"
+            }
+        }
+    }
+
+    actual suspend fun printByPaperFormat(
+        receipt: ReceiptData,
+        paperFormat: InvoicePaperFormat,
+        printMode: PrintMode
+    ): Result<String> {
+        val taggedReceipt = receipt.copy(
+            paperFormatCode = paperFormat.code,
+            isTabularInvoiceLayout = !paperFormat.isThermalRoll && receipt.isTabularInvoiceLayout
+        )
+        if (!paperFormat.isThermalRoll) {
+            return printOrExportPdf(taggedReceipt)
+        }
+
+        // Khổ nhiệt POS 58mm / POS 80mm: ưu tiên máy in Bluetooth đã ghép đôi; nếu chưa có thì chuyển sang dịch vụ In hệ thống (Wi-Fi / USB / PDF)
+        val paired = withContext(Dispatchers.IO) { getPairedPrinters() }
+        val lastMac = getLastConnectedPrinterAddress()
+        val targetMac = paired.firstOrNull { it.address == lastMac }?.address ?: paired.firstOrNull()?.address
+
+        return if (!targetMac.isNullOrBlank() && hasBluetoothPermission() && isBluetoothEnabled()) {
+            val btRes = printReceipt(targetMac, taggedReceipt, printMode)
+            if (btRes.isSuccess) {
+                Result.success("Đã in hóa đơn ${paperFormat.badgeLabel} thành công!")
+            } else {
+                Result.failure(btRes.exceptionOrNull() ?: Exception("Không kết nối được máy in ${paperFormat.badgeLabel}"))
+            }
+        } else {
+            // Mở trình in hệ thống Android (hỗ trợ máy in LAN/Wi-Fi/USB OTG hoặc lưu PDF khổ bill nhiệt) mà không làm kẹt đơn
+            printOrExportPdf(taggedReceipt)
+        }
+    }
+}

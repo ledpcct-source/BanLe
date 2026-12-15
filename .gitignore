@@ -1,0 +1,59 @@
+# Build outputs & alternate unlocked build directories
+**/build/
+**/build_admin/
+**/build_portable/
+**/build_apk/
+.gradle/
+.kotlin/
+kotlin-js-store/
+dist/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# IDEs, OS & temporary files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+*.swp
+
+# Xcode / iOS build & user state
+iosApp/Pods/
+iosApp/build/
+**/DerivedData/
+**/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Android, Apple iOS & Cloud Signing / Credentials / Secrets (NEVER push)
+keystore/
+*.jks
+*.keystore
+keystore.properties
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.p8
+*.cer
+*.certSigningRequest
+*.pem
+*.key
+*.klic
+.env
+.env.*
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*firebase-adminsdk*.json
+*secret*.json
+
+# Internal License Admin Tool & Master Signing Vault (keep local only)
+licenseAdminTool/
+run-license-admin.bat
