@@ -44,7 +44,7 @@ jobs:
   build-ios:
     name: Build BanLe iOS (${{ github.event_name == 'push' && 'testflight' || inputs.mode || 'testflight' }})
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 65
 
     steps:
       - name: Checkout mã nguồn
@@ -56,9 +56,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      # Lớp Cache 1: Toolchain Kotlin/Native (~/.konan ~1.2GB) để không tải lại ở các lần chạy sau
-      - name: Cache Kotlin/Native toolchain (~/.konan)
-        uses: actions/cache@v4
+      # Lớp Cache 1: Khôi phục Toolchain Kotlin/Native (~/.konan ~1.2GB)
+      - name: Restore Kotlin/Native toolchain (~/.konan)
+        id: konan_cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.konan
           key: banle-konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
@@ -71,11 +72,11 @@ jobs:
         with:
           cache-read-only: false
 
-      # Lớp Cache 3: Cache trực tiếp Xcode Framework tĩnh (ComposeApp.framework) theo mã băm chính xác (exact hash, không dùng restore-keys)
-      # Nếu mã Kotlin (commonMain + iosMain) và cấu hình Gradle không đổi 1 byte nào -> bỏ qua biên dịch lại Gradle/Kotlin-Native (tiết kiệm ~15 phút!)
-      - name: Cache Prebuilt ComposeApp iOS Framework (Exact Source Hash)
+      # Lớp Cache 3: Khôi phục trực tiếp Xcode Framework tĩnh (ComposeApp.framework) theo mã băm chính xác
+      # Nếu mã Kotlin (commonMain + iosMain) và cấu hình Gradle không đổi 1 byte nào -> bỏ qua biên dịch lại Gradle/Kotlin-Native (tiết kiệm ~35 phút!)
+      - name: Restore Prebuilt ComposeApp iOS Framework (Exact Source Hash)
         id: fw_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: composeApp/build/xcode-frameworks/Release/iphoneos
           key: banle-xcode-fw-v1-${{ runner.os }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
@@ -254,6 +255,22 @@ jobs:
             CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
           echo "ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
 
+      # Lưu ngay Cache ~/.konan và ComposeApp.framework TRƯỚC bước Upload TestFlight
+      # Đảm bảo dù bước mạng/App Store Connect có báo lỗi thì lần chạy lại sau chỉ mất ~2 phút!
+      - name: Save Kotlin/Native toolchain cache (~/.konan)
+        if: ${{ steps.konan_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan_cache.outputs.cache-primary-key }}
+
+      - name: Save Prebuilt ComposeApp iOS Framework cache
+        if: ${{ steps.fw_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: composeApp/build/xcode-frameworks/Release/iphoneos
+          key: ${{ steps.fw_cache.outputs.cache-primary-key }}
+
       - name: Export .ipa & Kiểm tra chữ ký
         if: ${{ steps.config.outputs.mode == 'testflight' }}
         env:
@@ -310,6 +327,16 @@ jobs:
           codesign -vvv --deep --strict "$APP_BUNDLE"
           rm -rf "$RUNNER_TEMP/verify_ipa"
 
+      - name: Lưu file .ipa và dSYMs làm Artifact
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: BanLe-iOS-${{ steps.config.outputs.marketing_version }}-b${{ steps.config.outputs.build_number }}
+          path: |
+            ${{ env.IPA_FILE }}
+            ${{ env.ARCHIVE_PATH }}/dSYMs
+          retention-days: 14
+
       - name: Upload trực tiếp lên Apple TestFlight
         if: ${{ steps.config.outputs.mode == 'testflight' }}
         env:
@@ -327,16 +354,6 @@ jobs:
 
           echo "Uploading IPA to TestFlight (tự động validate phía Apple, tránh upload 2 lần)..."
           xcrun altool --upload-app -f "$IPA_FILE" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID" --show-progress
-
-      - name: Lưu file .ipa và dSYMs làm Artifact
-        if: ${{ steps.config.outputs.mode == 'testflight' && success() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: BanLe-iOS-${{ steps.config.outputs.marketing_version }}-b${{ steps.config.outputs.build_number }}
-          path: |
-            ${{ env.IPA_FILE }}
-            ${{ env.ARCHIVE_PATH }}/dSYMs
-          retention-days: 14
 
       - name: Dọn dẹp Keychain & khóa tạm
         if: ${{ always() }}
