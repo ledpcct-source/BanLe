@@ -128,13 +128,15 @@ jobs:
 
           if [ "$TOTAL_MEM_GB" -le 8 ]; then
             GRADLE_XMX="1536M"
-            KOTLIN_XMX="4608M"
+            KOTLIN_XMX="4096M"
+            NATIVE_THREADS="2"
           else
             GRADLE_XMX="2048M"
             KOTLIN_XMX="8192M"
+            NATIVE_THREADS="$CPU_CORES"
           fi
 
-          export CPU_CORES GRADLE_XMX KOTLIN_XMX
+          export CPU_CORES GRADLE_XMX KOTLIN_XMX NATIVE_THREADS
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -142,6 +144,7 @@ jobs:
           gradle_xmx = os.environ["GRADLE_XMX"]
           kotlin_xmx = os.environ["KOTLIN_XMX"]
           cpu_cores = os.environ["CPU_CORES"]
+          native_threads = os.environ["NATIVE_THREADS"]
 
           p = Path("gradle.properties")
           lines = [
@@ -154,10 +157,14 @@ jobs:
                   "org.gradle.configureondemand=",
                   "org.gradle.workers.max=",
                   "kotlin.incremental.native=",
+                  "kotlin.native.jvmArgs=",
+                  "kotlin.native.parallelThreads=",
               ))
           ]
           lines.extend([
               f'org.gradle.jvmargs=-Xmx{gradle_xmx} -XX:+UseG1GC -Dfile.encoding=UTF-8 -Dkotlin.daemon.jvm.options\\="-Xmx{kotlin_xmx} -XX:+UseG1GC"',
+              f"kotlin.native.jvmArgs=-Xmx{kotlin_xmx} -XX:+UseG1GC",
+              f"kotlin.native.parallelThreads={native_threads}",
               "org.gradle.caching=true",
               "org.gradle.parallel=true",
               "org.gradle.configureondemand=true",
@@ -352,7 +359,7 @@ jobs:
           fi
 
       - name: Save Kotlin/Native toolchain cache (~/.konan)
-        if: ${{ steps.konan_cache.outputs.cache-hit != 'true' }}
+        if: ${{ always() && steps.konan_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.konan
