@@ -1,10 +1,14 @@
 package com.kitsoft.quanlysan.license
 
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import platform.Foundation.NSDate
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIDevice
+import platform.posix.arc4random_buf
 import kotlin.time.TimeSource
 
 actual object LicensePlatform {
@@ -23,9 +27,24 @@ actual object LicensePlatform {
         return Triple("INST_A|$inst", "INST_B|$inst", "INST_C|$inst")
     }
 
+    @OptIn(ExperimentalForeignApi::class)
+    private fun secureRandomBytes(size: Int): ByteArray {
+        val out = ByteArray(size)
+        if (size > 0) {
+            out.usePinned { pinned ->
+                arc4random_buf(pinned.addressOf(0), size.toULong())
+            }
+        }
+        return out
+    }
+
     actual fun verifyEcdsaP256(data: ByteArray, signatureRawOrDer: ByteArray, publicKeyX509: ByteArray): Boolean {
-        // iOS đóng vai trò máy con kết nối Máy quầy; kiểm tra cấu trúc tối thiểu nếu dùng độc lập
-        return data.isNotEmpty() && signatureRawOrDer.size >= 64 && publicKeyX509.isNotEmpty()
+        return KmpP256AesGcm.verifyEcdsaP256(
+            data = data,
+            signatureRawOrDer = signatureRawOrDer,
+            publicKeyX509 = publicKeyX509,
+            sha256Fn = ::pureSha256
+        )
     }
 
     actual fun hmacSha256(data: ByteArray, key: ByteArray): ByteArray {
@@ -76,11 +95,32 @@ actual object LicensePlatform {
 
     actual fun saveTextFileDialog(defaultFileName: String, content: String): String? = null
 
-    actual fun encryptEciesP256(plainBytes: ByteArray, recipientPublicKeyX509: ByteArray): ByteArray? = null
+    actual fun encryptEciesP256(plainBytes: ByteArray, recipientPublicKeyX509: ByteArray): ByteArray? {
+        return KmpP256AesGcm.encryptEciesP256(
+            plainBytes = plainBytes,
+            recipientPublicKeyX509 = recipientPublicKeyX509,
+            randomSeed44 = secureRandomBytes(44),
+            sha256Fn = ::pureSha256
+        )
+    }
 
-    actual fun encryptAes256Gcm(plainBytes: ByteArray, key32: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray>? = null
+    actual fun encryptAes256Gcm(plainBytes: ByteArray, key32: ByteArray, aad: ByteArray): Pair<ByteArray, ByteArray>? {
+        return KmpP256AesGcm.aes256GcmEncrypt(
+            plainBytes = plainBytes,
+            key32 = key32,
+            iv12 = secureRandomBytes(12),
+            aad = aad
+        )
+    }
 
-    actual fun decryptAes256Gcm(iv12: ByteArray, cipherWithTag: ByteArray, key32: ByteArray, aad: ByteArray): ByteArray? = null
+    actual fun decryptAes256Gcm(iv12: ByteArray, cipherWithTag: ByteArray, key32: ByteArray, aad: ByteArray): ByteArray? {
+        return KmpP256AesGcm.aes256GcmDecrypt(
+            iv12 = iv12,
+            cipherWithTag = cipherWithTag,
+            key32 = key32,
+            aad = aad
+        )
+    }
 
     private val K = intArrayOf(
         0x428a2f98, 0x71374491, -0x4a3f0431, -0x164a245b, 0x3956c25b, 0x59f111f1, -0x6dc07d5c, -0x54e3a12b,

@@ -42,6 +42,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ứng dụng cần kết nối mạng Wi-Fi nội bộ để đồng bộ đơn bán hàng với Máy tính thu ngân tại cửa hàng.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ứng dụng cần quyền Micro để nghe và chọn món nhanh bằng giọng nói Tiếng Việt khi lên đơn bán hàng.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Ứng dụng cần quyền Nhận diện giọng nói để chuyển lời đọc tên món và số lượng thành đơn hàng tự động.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Ứng dụng cần quyền truy cập Thư viện ảnh để chọn hình minh họa cho sản phẩm và logo cửa hàng.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

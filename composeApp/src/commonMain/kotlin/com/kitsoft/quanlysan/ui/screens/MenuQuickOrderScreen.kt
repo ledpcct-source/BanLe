@@ -477,7 +477,7 @@ fun MenuQuickSelectScreen(
                     latestVoiceHandler(utterance)
                 }
             } else {
-                onShowFlash("MICRO GIỌNG NÓI", "Thu âm giọng nói liên tục hỗ trợ trên thiết bị Android!")
+                onShowFlash("MICRO GIỌNG NÓI", "Thu âm giọng nói liên tục hỗ trợ trên iPhone, iPad, Android & Desktop!")
             }
         }
     }
