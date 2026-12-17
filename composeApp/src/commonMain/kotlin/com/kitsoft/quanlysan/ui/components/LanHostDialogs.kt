@@ -50,72 +50,60 @@ fun MayQuayConnectFields(
     onPortChange: (String) -> Unit,
     pin: String,
     onPinChange: (String) -> Unit,
-    onScannedAndApplied: ((PosConnectInfo) -> Unit)? = null
+    onScannedAndApplied: ((PosConnectInfo) -> Unit)? = null,
+    autoStartScanOnOpen: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var isDiscovering by remember { mutableStateOf(false) }
     var discoveredList by remember { mutableStateOf<List<DiscoveredLanServer>>(emptyList()) }
     var feedbackMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = PosColors.BlueBg,
-            border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.28f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "📡 Kết nối Máy quầy cùng mạng Wi-Fi",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = PosColors.Blue
+    fun triggerScannerNow() {
+        feedbackMessage = null
+        LanHostPlatform.startQrScan(
+            onResult = { raw ->
+                val parsed = PosConnectInfo.parse(
+                    raw,
+                    portStr.toIntOrNull() ?: AppConfig.DEFAULT_MAY_QUAY_PORT
                 )
-                Text(
-                    text = "Quét mã QR hiển thị trên màn hình máy tính quầy, bấm Tự tìm hoặc nhập IP + Mã PIN. Khi mất Wi-Fi vẫn gọi món tạm được, tính tiền bắt buộc có mạng.",
-                    fontSize = 11.5.sp,
-                    color = PosColors.TextSecondary
-                )
+                if (parsed != null) {
+                    onHostChange(parsed.host)
+                    onPortChange(parsed.port.toString())
+                    if (parsed.pin.isNotBlank()) onPinChange(parsed.pin)
+                    feedbackMessage = true to "Đã nhận Máy chủ: ${parsed.name.ifBlank { parsed.host }} (${parsed.host}:${parsed.port})"
+                    onScannedAndApplied?.invoke(parsed)
+                } else {
+                    feedbackMessage = false to "Mã không đúng định dạng kết nối Máy chủ. Vui lòng quét lại hoặc nhập IP bên dưới."
+                }
+            },
+            onError = { errMsg ->
+                feedbackMessage = false to errMsg
             }
-        }
+        )
+    }
 
-        // Hàng nút nhanh: Quét QR + Tự tìm trong mạng Wi-Fi
+    LaunchedEffect(autoStartScanOnOpen) {
+        if (autoStartScanOnOpen && LanHostPlatform.canScanQr) {
+            triggerScannerNow()
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Hàng nút nhanh: Quét mã vạch/QR kết nối Máy chủ + Tự tìm trong mạng Wi-Fi
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (LanHostPlatform.canScanQr) {
                 Button(
-                    onClick = {
-                        feedbackMessage = null
-                        LanHostPlatform.startQrScan(
-                            onResult = { raw ->
-                                val parsed = PosConnectInfo.parse(
-                                    raw,
-                                    portStr.toIntOrNull() ?: AppConfig.DEFAULT_MAY_QUAY_PORT
-                                )
-                                if (parsed != null) {
-                                    onHostChange(parsed.host)
-                                    onPortChange(parsed.port.toString())
-                                    if (parsed.pin.isNotBlank()) onPinChange(parsed.pin)
-                                    feedbackMessage = true to "Đã quét mã QR: ${parsed.name.ifBlank { parsed.host }} (${parsed.host}:${parsed.port})"
-                                    onScannedAndApplied?.invoke(parsed)
-                                } else {
-                                    feedbackMessage = false to "Mã QR không đúng định dạng KitPOS. Vui lòng nhập IP bên dưới."
-                                }
-                            },
-                            onError = { errMsg ->
-                                feedbackMessage = false to errMsg
-                            }
-                        )
-                    },
+                    onClick = { triggerScannerNow() },
                     colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(1.1f).height(44.dp)
+                    modifier = Modifier.weight(1.15f).height(44.dp)
                 ) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Quét mã QR", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("Quét mã Máy chủ", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -134,7 +122,7 @@ fun MayQuayConnectFields(
                                 onPortChange(s.port.toString())
                                 feedbackMessage = true to "Đã tìm thấy '${s.name}' (${s.host}:${s.port})! Hãy nhập mã PIN."
                             } else if (found.isEmpty()) {
-                                feedbackMessage = false to "Chưa dò thấy tự động — hãy nhập trực tiếp IP hiện trên góc trên Máy chủ."
+                                feedbackMessage = false to "Chưa dò thấy tự động — hãy quét mã hoặc nhập IP Máy chủ."
                             } else {
                                 feedbackMessage = true to "Tìm thấy ${found.size} máy chủ, hãy chạm chọn bên dưới."
                             }
@@ -157,11 +145,11 @@ fun MayQuayConnectFields(
                 if (isDiscovering) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("Đang dò...", fontSize = 12.5.sp, maxLines = 1)
+                    Text("Đang dò...", fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                 } else {
                     Icon(Icons.Default.WifiFind, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Tự tìm IP", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("Tự tìm IP", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }

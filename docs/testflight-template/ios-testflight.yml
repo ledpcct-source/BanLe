@@ -1,0 +1,480 @@
+name: iOS Build & TestFlight (iPhone & iPad)
+
+# =============================================================================
+# CHUẨN GITHUB ACTIONS TỐI ƯU CHO COMPOSE MULTIPLATFORM -> APPLE TESTFLIGHT
+# Copy file này vào: .github/workflows/ios-testflight.yml
+# Chỉ cần sửa biến APP_SLUG bên dưới theo tên dự án mới.
+# =============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ chạy (verify_build = kiểm tra biên dịch iOS không upload TestFlight; testflight = đóng gói .ipa và upload TestFlight)"
+        required: true
+        default: "verify_build"
+        type: choice
+        options:
+          - verify_build
+          - testflight
+      marketing_version:
+        description: "Phiên bản hiển thị (để trống sẽ lấy từ iosApp/Configuration/Config.xcconfig)"
+        required: false
+        default: ""
+        type: string
+      build_number:
+        description: "Build number (để trống sẽ tự dùng github.run_number tăng dần)"
+        required: false
+        default: ""
+        type: string
+      runner:
+        description: "macOS runner (macos-26-intel ổn định 14GB RAM, không kẹt queue; macos-26/xcode-27 là ARM64)"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
+          - xcode-27
+  push:
+    branches:
+      - main
+      - master
+    # Chỉ tự động kiểm tra build iOS (verify_build, KHÔNG upload TestFlight) khi mã nguồn chung, iosMain, iosApp hoặc Gradle thay đổi
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '*.bat'
+      - '*.ps1'
+      - 'composeApp/src/androidMain/**'
+      - 'composeApp/src/desktopMain/**'
+
+env:
+  # ---> ĐỔI CÁC GIÁ TRỊ NÀY KHI DÙNG CHO APP MỚI <---
+  APP_SLUG: "MyApp"
+  KMP_MODULE: "composeApp"
+  FRAMEWORK_NAME: "ComposeApp"
+  IOS_PROJECT_DIR: "iosApp"
+  IOS_SCHEME: "iosApp"
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build iOS (${{ github.event_name == 'push' && 'verify_build' || inputs.mode || 'verify_build' }})
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài đặt JDK 21 cho Gradle & Kotlin/Native
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Chọn phiên bản Xcode 26+ & xác định iPhone/iPad SDK
+        id: xcode
+        run: |
+          ls -la /Applications | grep -i xcode || true
+          XCODE_APP=$(python3 -c "import glob, re; apps = glob.glob('/Applications/Xcode_2[7-9]*.app') + glob.glob('/Applications/Xcode_3*.app') + glob.glob('/Applications/Xcode_26*.app'); print(max(apps, key=lambda p: [int(x) for x in re.findall('[0-9]+', p)], default=''))")
+          if [ -n "$XCODE_APP" ]; then
+            echo "Selecting Xcode: $XCODE_APP"
+            sudo xcode-select -s "$XCODE_APP"
+          elif [ -d "/Applications/Xcode.app" ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          # Lưu ý: xcrun KHÔNG có cờ --show-sdk-name, bắt buộc ghép từ --show-sdk-version
+          IOS_SDK_VER=$(xcrun --show-sdk-version --sdk iphoneos)
+          IOS_SDK_NAME="iphoneos${IOS_SDK_VER}"
+          IOS_SDK_PATH=$(xcrun --show-sdk-path --sdk iphoneos)
+          echo "Resolved iOS SDK: $IOS_SDK_NAME ($IOS_SDK_PATH)"
+          echo "sdk_name=$IOS_SDK_NAME" >> "$GITHUB_OUTPUT"
+
+      # Lớp Cache 1: Khôi phục Toolchain Kotlin/Native (~/.konan) - bắt buộc phân tách theo runner.arch (X64 vs ARM64)
+      - name: Restore Kotlin/Native toolchain (~/.konan)
+        id: konan_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.konan
+          key: ${{ env.APP_SLUG }}-konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ env.APP_SLUG }}-konan-${{ runner.os }}-${{ runner.arch }}-
+
+      # Lớp Cache 2: Gradle Dependencies & Gradle Build Cache
+      - name: Thiết lập Gradle Cache & Build Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+          cache-cleanup: never
+
+      # Lớp Cache 3: Prebuilt ComposeApp.framework (thư mục thật đã dereference symlink bằng cp -RL)
+      # Khi chỉ đổi cấu hình iOS / Swift / Signing / Version mà không sửa Kotlin -> tốn 0 giây biên dịch Kotlin/Native!
+      - name: Restore Prebuilt KMP iOS Framework (Exact Source Hash)
+        id: fw_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KMP_MODULE }}/build/xcode-frameworks/Release
+          key: ${{ env.APP_SLUG }}-xcode-fw-v3-${{ runner.os }}-${{ steps.xcode.outputs.sdk_name }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
+
+      # Lớp Cache 4: Cache Module Swift & Asset Catalog của Xcode
+      - name: Cache Xcode DerivedData ModuleCache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+          key: ${{ env.APP_SLUG }}-xcode-modcache-${{ runner.os }}-${{ hashFiles('iosApp/**') }}
+          restore-keys: |
+            ${{ env.APP_SLUG }}-xcode-modcache-${{ runner.os }}-
+
+      # QUAN TRỌNG: Trong Kotlin 2.1+, linkReleaseFrameworkIosArm64 chạy IN-PROCESS bên trong Gradle Daemon.
+      # Phải cấp -Xmx8192M trực tiếp cho org.gradle.jvmargs (trên runner 14GB RAM) để tránh OutOfMemoryError: Java heap space.
+      - name: Cấp quyền thực thi & tối ưu RAM Gradle/Kotlin Daemon cho macOS runner
+        run: |
+          chmod +x ./gradlew
+          CPU_CORES=$(sysctl -n hw.ncpu)
+          TOTAL_MEM_GB=$(( $(sysctl -n hw.memsize) / 1024 / 1024 / 1024 ))
+          echo "Runner specs: ${CPU_CORES} CPU cores, ${TOTAL_MEM_GB}GB RAM"
+
+          if [ "$TOTAL_MEM_GB" -le 8 ]; then
+            GRADLE_XMX="5120M"
+            KOTLIN_XMX="5120M"
+            NATIVE_THREADS="2"
+          else
+            GRADLE_XMX="8192M"
+            KOTLIN_XMX="8192M"
+            NATIVE_THREADS="$CPU_CORES"
+          fi
+
+          export CPU_CORES GRADLE_XMX KOTLIN_XMX NATIVE_THREADS
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          gradle_xmx = os.environ["GRADLE_XMX"]
+          kotlin_xmx = os.environ["KOTLIN_XMX"]
+          cpu_cores = os.environ["CPU_CORES"]
+          native_threads = os.environ["NATIVE_THREADS"]
+
+          p = Path("gradle.properties")
+          lines = [
+              ln for ln in p.read_text(encoding="utf-8").splitlines()
+              if not ln.startswith((
+                  "org.gradle.java.home=",
+                  "org.gradle.jvmargs=",
+                  "org.gradle.caching=",
+                  "org.gradle.parallel=",
+                  "org.gradle.configureondemand=",
+                  "org.gradle.workers.max=",
+                  "kotlin.incremental.native=",
+                  "kotlin.native.jvmArgs=",
+                  "kotlin.native.parallelThreads=",
+              ))
+          ]
+          lines.extend([
+              f'org.gradle.jvmargs=-Xmx{gradle_xmx} -XX:+UseG1GC -Dfile.encoding=UTF-8 -Dkotlin.daemon.jvm.options\\="-Xmx{kotlin_xmx} -XX:+UseG1GC"',
+              f"kotlin.native.jvmArgs=-Xmx{kotlin_xmx} -XX:+UseG1GC",
+              f"kotlin.native.parallelThreads={native_threads}",
+              "org.gradle.caching=true",
+              "org.gradle.parallel=true",
+              "org.gradle.configureondemand=true",
+              f"org.gradle.workers.max={cpu_cores}",
+              "kotlin.incremental.native=true",
+          ])
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(p.read_text(encoding="utf-8"))
+          PY
+
+      - name: Xác định chế độ chạy, phiên bản & Build Number
+        id: config
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            RUN_MODE="verify_build"
+          else
+            RUN_MODE="${{ inputs.mode }}"
+            RUN_MODE="${RUN_MODE:-verify_build}"
+          fi
+
+          DEFAULT_VER=$(grep '^MARKETING_VERSION=' "${IOS_PROJECT_DIR}/Configuration/Config.xcconfig" | cut -d'=' -f2 | tr -d '[:space:]')
+          VER="${{ inputs.marketing_version }}"
+          if [ -z "$VER" ]; then
+            VER="${DEFAULT_VER:-1.0.0}"
+          fi
+
+          BUILD="${{ inputs.build_number }}"
+          if [ -z "$BUILD" ]; then
+            BUILD="${{ github.run_number }}"
+          fi
+
+          echo "mode=$RUN_MODE" >> "$GITHUB_OUTPUT"
+          echo "marketing_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
+
+          FW_BIN="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/${FRAMEWORK_NAME}.framework/${FRAMEWORK_NAME}"
+          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "$FW_BIN" ]; then
+            echo "SKIP_GRADLE_XCODE=YES" >> "$GITHUB_ENV"
+            echo "⚡ Exact Kotlin Framework cache HIT ($FW_BIN) -> Bỏ qua biên dịch Kotlin/Native!"
+          else
+            echo "SKIP_GRADLE_XCODE=NO" >> "$GITHUB_ENV"
+            echo "🔨 Biên dịch ${FRAMEWORK_NAME}.framework chỉ cho thiết bị iOS thật (iosArm64 - iPhone/iPad)"
+          fi
+          echo "Mode: $RUN_MODE | Version: $VER | Build: $BUILD"
+
+      - name: Biên dịch Kotlin Framework cho iOS (iosArm64 - iPhone/iPad)
+        if: ${{ env.SKIP_GRADLE_XCODE != 'YES' }}
+        run: |
+          ./gradlew :${KMP_MODULE}:linkReleaseFrameworkIosArm64 -PiosDeviceOnly=true --console=plain
+          FW_DEST="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}"
+          rm -rf "$FW_DEST"
+          mkdir -p "$FW_DEST"
+          # Dùng cp -RL để copy thư mục thật (không dùng symlink của embedAndSignAppleFrameworkForXcode để actions/cache lưu được)
+          cp -RL "${KMP_MODULE}/build/bin/iosArm64/releaseFramework/${FRAMEWORK_NAME}.framework" "$FW_DEST/"
+          ls -lh "$FW_DEST/${FRAMEWORK_NAME}.framework/${FRAMEWORK_NAME}"
+          # Dừng ngay Gradle Daemon để giải phóng 8GB RAM cho xcodebuild
+          ./gradlew --stop || true
+
+      - name: Kiểm tra biên dịch iOS (không ký - verify_build)
+        if: ${{ steps.config.outputs.mode == 'verify_build' }}
+        env:
+          OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED: "YES"
+        run: |
+          xcodebuild build \
+            -project "${IOS_PROJECT_DIR}/${IOS_SCHEME}.xcodeproj" \
+            -scheme "${IOS_SCHEME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            SUPPORTED_PLATFORMS=iphoneos \
+            TARGETED_DEVICE_FAMILY="1,2" \
+            SUPPORTS_MACCATALYST=NO \
+            SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD=NO \
+            SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            DEAD_CODE_STRIPPING=YES \
+            MARKETING_VERSION="${{ steps.config.outputs.marketing_version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.config.outputs.build_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Kiểm tra GitHub Secrets trước khi đóng gói TestFlight
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          MISSING=0
+          for VAR in APPLE_TEAM_ID APPLE_BUNDLE_ID APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISIONING_PROFILE_BASE64 APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            if [ -z "${!VAR}" ]; then
+              echo "::error::Thiếu GitHub Secret bắt buộc: $VAR"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -eq 1 ]; then
+            exit 1
+          fi
+
+      - name: Cài đặt Apple Certificate (.p12) & Provisioning Profile (.mobileprovision)
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          FALLBACK_PROFILE_NAME: ${{ secrets.APPLE_PROVISIONING_PROFILE_NAME }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD || 'github-actions-temp-pwd' }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          CERT_PATH="$RUNNER_TEMP/certificate.p12"
+          python3 -c "import os, sys, base64; open(sys.argv[1], 'wb').write(base64.b64decode(os.environ['BUILD_CERTIFICATE_BASE64'].strip()))" "$CERT_PATH"
+          security import "$CERT_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+          RAW_PROFILE="$RUNNER_TEMP/profile.mobileprovision"
+          python3 -c "import os, sys, base64; open(sys.argv[1], 'wb').write(base64.b64decode(os.environ['BUILD_PROVISION_PROFILE_BASE64'].strip()))" "$RAW_PROFILE"
+          if [ ! -s "$RAW_PROFILE" ]; then
+            echo "::error::Provisioning profile giải mã bị rỗng!"
+            exit 1
+          fi
+
+          security cms -D -i "$RAW_PROFILE" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/profile.plist")
+          EXTRACTED_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$RUNNER_TEMP/profile.plist" || echo "$FALLBACK_PROFILE_NAME")
+          echo "Provisioning Profile UUID: $UUID | Name: '$EXTRACTED_NAME'"
+          cp "$RAW_PROFILE" "$PROFILES_DIR/$UUID.mobileprovision"
+          ls -la "$PROFILES_DIR"
+
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "RESOLVED_PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
+          echo "RESOLVED_PROFILE_NAME=$EXTRACTED_NAME" >> "$GITHUB_ENV"
+
+      - name: Build Xcode Archive (.xcarchive) với Manual Signing
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED: "YES"
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+          MARKETING_VERSION: ${{ steps.config.outputs.marketing_version }}
+          CURRENT_PROJECT_VERSION: ${{ steps.config.outputs.build_number }}
+        run: |
+          ARCHIVE_PATH="$RUNNER_TEMP/${APP_SLUG}.xcarchive"
+          xcodebuild archive \
+            -project "${IOS_PROJECT_DIR}/${IOS_SCHEME}.xcodeproj" \
+            -scheme "${IOS_SCHEME}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            SUPPORTED_PLATFORMS=iphoneos \
+            TARGETED_DEVICE_FAMILY="1,2" \
+            SUPPORTS_MACCATALYST=NO \
+            SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD=NO \
+            SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            DEAD_CODE_STRIPPING=YES \
+            DEPLOYMENT_POSTPROCESSING=YES \
+            CODE_SIGN_STYLE="Manual" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$RESOLVED_PROFILE_NAME" \
+            PRODUCT_BUNDLE_IDENTIFIER="$APPLE_BUNDLE_ID" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$CURRENT_PROJECT_VERSION"
+          echo "ARCHIVE_PATH=$ARCHIVE_PATH" >> "$GITHUB_ENV"
+
+      - name: Kiểm tra đầu ra Framework để lưu cache
+        id: check_fw
+        run: |
+          FW_BIN="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/${FRAMEWORK_NAME}.framework/${FRAMEWORK_NAME}"
+          if [ -f "$FW_BIN" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            ls -lh "$FW_BIN"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Không tìm thấy $FW_BIN để lưu cache"
+          fi
+
+      - name: Save Kotlin/Native toolchain cache (~/.konan)
+        if: ${{ always() && steps.konan_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan_cache.outputs.cache-primary-key }}
+
+      - name: Save Prebuilt KMP iOS Framework cache
+        if: ${{ steps.fw_cache.outputs.cache-hit != 'true' && steps.check_fw.outputs.exists == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.KMP_MODULE }}/build/xcode-frameworks/Release
+          key: ${{ steps.fw_cache.outputs.cache-primary-key }}
+
+      - name: Export .ipa & Kiểm tra chữ ký
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_ID }}
+        run: |
+          EXPORT_DIR="$RUNNER_TEMP/ipa_export"
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          mkdir -p "$EXPORT_DIR"
+
+          cat <<EOF > "$EXPORT_PLIST"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>export</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <false/>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${APPLE_BUNDLE_ID}</key>
+              <string>${RESOLVED_PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$EXPORT_PLIST"
+
+          IPA_FILE=$(find "$EXPORT_DIR" -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_FILE" ]; then
+            echo "::error::Không tìm thấy file .ipa sau khi exportArchive"
+            exit 1
+          fi
+          echo "IPA_FILE=$IPA_FILE" >> "$GITHUB_ENV"
+
+          echo "=== Verifying IPA signature ==="
+          ls -lh "$IPA_FILE"
+          unzip -q "$IPA_FILE" -d "$RUNNER_TEMP/verify_ipa"
+          APP_BUNDLE=$(find "$RUNNER_TEMP/verify_ipa/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          codesign -vvv --deep --strict "$APP_BUNDLE"
+          rm -rf "$RUNNER_TEMP/verify_ipa"
+
+      - name: Upload trực tiếp lên Apple TestFlight
+        if: ${{ steps.config.outputs.mode == 'testflight' }}
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          mkdir -p "$HOME/.appstoreconnect/private_keys" "$HOME/.private_keys"
+          KEY_FILE_A="$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8"
+          KEY_FILE_B="$HOME/.private_keys/AuthKey_${KEY_ID}.p8"
+
+          python3 -c "import os, sys, base64; v = os.environ['PRIVATE_KEY'].strip(); v = v if 'BEGIN PRIVATE KEY' in v else base64.b64decode(v).decode('utf-8').strip(); open(sys.argv[1], 'w').write(v + '\n')" "$KEY_FILE_A"
+          cp "$KEY_FILE_A" "$KEY_FILE_B"
+          chmod 600 "$KEY_FILE_A" "$KEY_FILE_B"
+
+          echo "Uploading IPA to TestFlight..."
+          xcrun altool --upload-app -f "$IPA_FILE" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID" --show-progress
+
+      - name: Lưu file .ipa làm Artifact (không nén lại file đã zip)
+        if: ${{ steps.config.outputs.mode == 'testflight' && always() && env.IPA_FILE != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_SLUG }}-iOS-${{ steps.config.outputs.marketing_version }}-b${{ steps.config.outputs.build_number }}
+          path: ${{ env.IPA_FILE }}
+          compression-level: 0
+          retention-days: 14
+
+      - name: Dọn dẹp Keychain & khóa tạm
+        if: ${{ always() }}
+        run: |
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$HOME/.private_keys" "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/profile.mobileprovision" || true

@@ -153,206 +153,389 @@ object CommonEscPosBuilder {
         return out
     }
 
+    /**
+     * Ngắt dòng thông minh cho cột Tên hàng: dòng đầu giới hạn `firstLineMax` ký tự (để nhường chỗ cho 4 cột số bên phải),
+     * các dòng tiếp theo được mở rộng tới `nextLinesMax` ký tự ngay bên dưới cột Tên hàng.
+     */
+    private fun wrapItemNameColumn(text: String, firstLineMax: Int, nextLinesMax: Int): List<String> {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return listOf("Hang hoa")
+        val words = cleaned.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return listOf("Hang hoa")
+
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        var currentLimit = firstLineMax.coerceAtLeast(5)
+
+        fun pushCurrent() {
+            if (current.isNotEmpty()) {
+                lines.add(current.toString())
+                current = StringBuilder()
+                currentLimit = nextLinesMax.coerceAtLeast(8)
+            }
+        }
+
+        for (word in words) {
+            if (current.isEmpty()) {
+                if (word.length <= currentLimit) {
+                    current.append(word)
+                } else {
+                    var idx = 0
+                    while (idx < word.length) {
+                        val end = (idx + currentLimit).coerceAtMost(word.length)
+                        lines.add(word.substring(idx, end))
+                        idx = end
+                        currentLimit = nextLinesMax.coerceAtLeast(8)
+                    }
+                }
+            } else if (current.length + 1 + word.length <= currentLimit) {
+                current.append(' ').append(word)
+            } else {
+                pushCurrent()
+                if (word.length <= currentLimit) {
+                    current.append(word)
+                } else {
+                    var idx = 0
+                    while (idx < word.length) {
+                        val end = (idx + currentLimit).coerceAtMost(word.length)
+                        lines.add(word.substring(idx, end))
+                        idx = end
+                        currentLimit = nextLinesMax.coerceAtLeast(8)
+                    }
+                }
+            }
+        }
+        pushCurrent()
+        return if (lines.isEmpty()) listOf("Hang hoa") else lines
+    }
+
+    private fun compactTimeForSingleLine(raw: String, receiptDateOnly: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        if (receiptDateOnly.isNotEmpty() && t.startsWith(receiptDateOnly)) {
+            val rest = t.removePrefix(receiptDateOnly).trim()
+            if (rest.isNotEmpty()) return rest
+        }
+        // Rút gọn năm 4 chữ số "/2026 " -> " " để vừa khít 1 dòng 32 cột
+        return t.replace(Regex("""/20\d{2}\b"""), "")
+    }
+
     fun buildReceiptTextBytes(
         receipt: ReceiptData,
         withAccents: Boolean = false,
         columns: Int = COLUMNS_K58
     ): ByteArray {
         val colCount = columns.coerceIn(32, 48)
-        val nameColMax = (colCount - 14).coerceAtLeast(18)
         val out = ByteBuffer()
 
-        // 1. ESC @ (Khởi tạo máy in) + ESC 2 (Khoảng cách dòng chuẩn)
+        // 1. ESC @ (Khởi tạo máy in)
         out.write(0x1B, 0x40)
-        out.write(0x1B, 0x32)
+
+        if (colCount >= COLUMNS_K80) {
+            // Khổ POS 80mm (72mm vùng in = 576 dots): ép Font A (12x24 dots -> 48 cột vừa khít 576 dots),
+            // đặt lề trái = 0 (GS L) và mở rộng vùng in 576 dots (GS W 64 2) tránh máy in 80mm bị khóa ở chế độ 58mm hoặc Font B.
+            out.write(0x1B, 0x4D, 0x00)
+            out.write(0x1D, 0x4C, 0x00, 0x00)
+            out.write(0x1D, 0x57, 0x40, 0x02)
+        }
 
         if (withAccents) {
             out.write(0x1C, 0x26)
             out.write(0x1B, 0x74, 0xFF)
         } else {
+            // FS . (0x1C 0x2E): Tắt chế độ ký tự 2-byte GBK trên các máy in Sunphor 58 / Xprinter ROM Trung Quốc
+            // giúp không bao giờ bị nuốt ký tự hoặc in nhầm chữ Hoa, kết hợp ESC t 0 (CP437 ASCII chuẩn).
+            out.write(0x1C, 0x2E)
             out.write(0x1B, 0x74, 0x00)
         }
 
+        // Đặt khoảng cách dòng khít gọn (Font A cao 24 dots -> 25 dots là sát đẹp, 15 dots cho đường kẻ ngang mảnh)
+        fun setLineSpacing(dots: Int) {
+            out.write(0x1B, 0x33, dots.coerceIn(10, 40))
+        }
+        setLineSpacing(25)
+
         fun formatText(raw: String): String = if (withAccents) raw.trim() else cleanAscii(raw)
 
-        fun writeLine(text: String = "") {
+        fun writeRawText(text: String) {
             val processed = if (withAccents) text else cleanAscii(text)
             val bytes = if (withAccents) processed.encodeToByteArray() else encodeAscii(processed)
             out.write(bytes)
-            out.write(0x0D, 0x0A)
         }
 
-        fun writeDashes() = writeLine("-".repeat(colCount))
-        fun writeEquals() = writeLine("=".repeat(colCount))
+        // QUAN TRỌNG: Chỉ gửi 0x0A (LF), TUYỆT ĐỐI KHÔNG gửi 0x0D + 0x0A vì máy in Sunphor 58 tự xuống dòng ở cả CR lẫn LF gây giãn gấp đôi hàng!
+        fun writeLine(text: String = "") {
+            writeRawText(text)
+            out.write(0x0A)
+        }
 
-        val unitMoney = if (withAccents) "đ" else "d"
-        val labelSoHd = if (withAccents) "Số HĐ:" else "So HD:"
-        val labelSan = if (withAccents) "Đơn / Bàn:" else "Don / Ban:"
+        // In dòng thông tin "Nhãn: Giá trị" liền mạch (không chèn ESC E giữa dòng vì firmware Sunphor 58 sẽ xóa khoảng trắng tại vị trí đổi lệnh)
+        fun writeMetaLine(label: String, value: String) {
+            val cleanVal = formatText(value)
+            if (cleanVal.isEmpty()) return
+            val full = "${formatText(label)} $cleanVal"
+            for (ln in wrapText(full, colCount)) {
+                writeLine(ln)
+            }
+        }
+
+        fun writeTableRule() {
+            setLineSpacing(15)
+            writeLine("-".repeat(colCount))
+            setLineSpacing(25)
+        }
+
+        fun writeItemRowSeparator() {
+            setLineSpacing(14)
+            writeLine("-".repeat(colCount))
+            setLineSpacing(24)
+        }
+
+        fun writeShortCenteredDashes() {
+            out.write(0x1B, 0x61, 0x01)
+            setLineSpacing(15)
+            writeLine("-".repeat((colCount * 46 / 100).coerceAtLeast(14)))
+            setLineSpacing(25)
+            out.write(0x1B, 0x61, 0x00)
+        }
+
+        val isSan = com.kitsoft.quanlysan.config.AppConfig.businessModel == com.kitsoft.quanlysan.config.BusinessModel.SAN_THE_THAO
+        val labelBan = if (isSan) (if (withAccents) "Sân:" else "San:") else (if (withAccents) "Bàn:" else "Ban:")
         val labelKhach = if (withAccents) "Khách hàng:" else "Khach hang:"
-        val labelSdt = if (withAccents) "SĐT khách:" else "SDT khach:"
+        val labelThuNgan = if (withAccents) "Thu ngân:" else "Thu ngan:"
         val labelGioVao = if (withAccents) "Giờ vào:" else "Gio vao:"
         val labelGioRa = if (withAccents) "Giờ ra:" else "Gio ra:"
         val labelThoiLuong = if (withAccents) "Thời lượng:" else "Thoi luong:"
-        val labelHeaderDichVu = if (withAccents) "TÊN HÀNG / MÓN" else "TEN HANG / MON"
-        val labelHeaderSlTien = if (withAccents) "SL    T.TIỀN" else "SL    T.TIEN"
-        val labelTienGio = if (withAccents) "Tiền giờ:" else "Tien gio:"
-        val labelTienDichVu = if (withAccents) "Cộng tiền hàng:" else "Cong tien hang:"
-        val labelTongCong = if (withAccents) "TỔNG CỘNG:" else "TONG CONG:"
-        val labelHinhThuc = if (withAccents) "Hình thức TT:" else "Hinh thuc TT:"
 
-        // Header cửa hàng: Căn giữa, cao x2, in đậm
-        out.write(0x1B, 0x61, 0x01)
-        out.write(0x1D, 0x21, 0x01)
-        out.write(0x1B, 0x45, 0x01)
-        for (line in wrapText(formatText(receipt.tenQuan.uppercase()), colCount)) {
+        // 1. HEADER CỬA HÀNG (Căn giữa, khít dòng)
+        out.write(0x1B, 0x61, 0x01) // Center
+        out.write(0x1B, 0x45, 0x01) // Bold ON
+        for (line in wrapText(formatText(receipt.tenQuan.ifBlank { "CUA HANG POS" }.uppercase()), colCount)) {
             writeLine(line)
         }
-        out.write(0x1D, 0x21, 0x00)
-        out.write(0x1B, 0x45, 0x00)
+        out.write(0x1B, 0x45, 0x00) // Bold OFF
 
-        if (receipt.diaChi.isNotBlank()) {
-            for (line in wrapText(formatText(receipt.diaChi), colCount)) {
+        val addrLine = ReceiptFormatHelper.shopAddressLine(receipt.diaChi)
+        if (addrLine.isNotBlank()) {
+            for (line in wrapText(formatText(addrLine), colCount)) {
                 writeLine(line)
             }
         }
-        if (receipt.sdtHotline.isNotBlank()) {
-            writeLine("Hotline: ${cleanAscii(receipt.sdtHotline)}")
+        val phoneLine = ReceiptFormatHelper.shopPhoneLine(receipt.sdtHotline)
+        if (phoneLine.isNotBlank()) {
+            writeLine(formatText(phoneLine))
         }
 
-        writeEquals()
+        setLineSpacing(15)
+        writeLine("-".repeat((colCount * 46 / 100).coerceAtLeast(14)))
+        setLineSpacing(25)
 
-        // Tiêu đề phiếu
+        // 2. TIÊU ĐỀ HOÁ ĐƠN, SỐ HĐ & NGÀY (Căn giữa)
         out.write(0x1B, 0x45, 0x01)
-        for (line in wrapText(formatText(receipt.tieuDe.uppercase()), colCount)) {
+        for (line in wrapText(formatText(ReceiptFormatHelper.resolvedTitle(receipt)), colCount)) {
             writeLine(line)
         }
-        val statusStamp = if (receipt.daThuTien) {
-            if (withAccents) "*** ĐÃ THU TIỀN ***" else "*** DA THU TIEN ***"
-        } else {
-            if (withAccents) "[ TẠM TÍNH - CHƯA THU ]" else "[ TAM TINH - CHUA THU ]"
-        }
-        writeLine(statusStamp)
         out.write(0x1B, 0x45, 0x00)
 
-        if (receipt.ngayIn.isNotBlank()) {
-            writeLine(cleanAscii(receipt.ngayIn))
+        val invNo = ReceiptFormatHelper.resolvedInvoiceNumber(receipt)
+        if (invNo.isNotBlank()) {
+            writeLine((if (withAccents) "Số : " else "So : ") + cleanAscii(invNo))
+        }
+        val lienText = ReceiptFormatHelper.resolvedLienText(receipt)
+        if (lienText.isNotBlank()) {
+            out.write(0x1B, 0x45, 0x01)
+            writeLine(formatText(lienText))
+            out.write(0x1B, 0x45, 0x00)
+        }
+        val dateOnly = ReceiptFormatHelper.extractDateOnly(receipt.ngayIn)
+        if (dateOnly.isNotBlank()) {
+            writeLine((if (withAccents) "Ngày: " else "Ngay: ") + cleanAscii(dateOnly))
         }
 
-        writeDashes()
+        // 3. THÔNG TIN ĐƠN HÀNG LIỀN MẠCH (Căn trái, giữ nguyên khoảng trắng chuẩn sau dấu ':')
+        out.write(0x1B, 0x61, 0x00) // Left
+        if (receipt.gioVao.isNotBlank() && receipt.gioRa.isNotBlank()) {
+            val fullVao = cleanAscii(receipt.gioVao.trim())
+            val fullRa = cleanAscii(receipt.gioRa.trim())
+            val fullCombined = "$labelGioVao $fullVao $labelGioRa $fullRa"
+            val shortVao = compactTimeForSingleLine(fullVao, cleanAscii(dateOnly))
+            val shortRa = compactTimeForSingleLine(fullRa, cleanAscii(dateOnly))
+            val shortCombined = "$labelGioVao $shortVao  $labelGioRa $shortRa"
 
-        // Thông tin đơn / khách hàng (căn trái)
-        out.write(0x1B, 0x61, 0x00)
-        if (receipt.soHoaDonText.isNotBlank()) {
-            writeLine(twoColumn(labelSoHd, cleanAscii(receipt.soHoaDonText), colCount))
-        } else if (receipt.tenSan.isNotBlank()) {
-            writeLine(twoColumn(labelSan, formatText(receipt.tenSan), colCount))
+            when {
+                fullCombined.length <= colCount -> writeLine(fullCombined)
+                shortCombined.length <= colCount -> writeLine(shortCombined)
+                "$labelGioVao $shortVao $labelGioRa $shortRa".length <= colCount ->
+                    writeLine("$labelGioVao $shortVao $labelGioRa $shortRa")
+                else -> {
+                    writeMetaLine(labelGioVao, fullVao)
+                    writeMetaLine(labelGioRa, fullRa)
+                }
+            }
+        } else if (receipt.gioVao.isNotBlank()) {
+            val extra = if (receipt.thoiLuongChoi.isNotBlank()) " (${cleanAscii(receipt.thoiLuongChoi)})" else ""
+            writeMetaLine(labelGioVao, cleanAscii(receipt.gioVao) + extra)
+        } else if (receipt.thoiLuongChoi.isNotBlank()) {
+            writeMetaLine(labelThoiLuong, cleanAscii(receipt.thoiLuongChoi))
         }
-        if (receipt.tenKhach.isNotBlank()) {
-            writeLine(twoColumn(labelKhach, formatText(receipt.tenKhach), colCount))
+
+        val tableName = ReceiptFormatHelper.resolvedTableName(receipt)
+        if (tableName.isNotBlank()) {
+            writeMetaLine(labelBan, tableName)
         }
-        if (receipt.sdtKhach.isNotBlank()) {
-            writeLine(twoColumn(labelSdt, cleanAscii(receipt.sdtKhach), colCount))
-        }
+        writeMetaLine(labelKhach, ReceiptFormatHelper.resolvedCustomerDisplay(receipt))
         if (receipt.diaChiKhach.isNotBlank()) {
-            val addrPrefix = if (withAccents) "Đ/c: " else "D/c: "
-            for (line in wrapText(addrPrefix + formatText(receipt.diaChiKhach), colCount)) {
-                writeLine(line)
-            }
+            writeMetaLine(if (withAccents) "ĐC khách:" else "DC khach:", receipt.diaChiKhach)
         }
-        if (receipt.gioVao.isNotBlank()) {
-            writeLine(twoColumn(labelGioVao, cleanAscii(receipt.gioVao), colCount))
-        }
-        if (receipt.gioRa.isNotBlank()) {
-            writeLine(twoColumn(labelGioRa, cleanAscii(receipt.gioRa), colCount))
-        }
-        if (receipt.thoiLuongChoi.isNotBlank()) {
-            val tienGioStr = if (receipt.tienGio > 0) "${formatMoneyDots(receipt.tienGio)} $unitMoney" else ""
-            writeLine(twoColumn("$labelThoiLuong ${cleanAscii(receipt.thoiLuongChoi)}", tienGioStr, colCount))
+        if (receipt.thuNgan.isNotBlank()) {
+            writeMetaLine(labelThuNgan, receipt.thuNgan)
         }
 
-        // Bảng mặt hàng
-        if (receipt.items.isNotEmpty()) {
-            writeDashes()
-            writeLine(twoColumn(labelHeaderDichVu, labelHeaderSlTien, colCount))
-            writeDashes()
+        // 4. BẢNG MẶT HÀNG: Tự ẩn cột CK nếu toàn bộ món = 0% (nhường chiều rộng cho Tên hàng)
+        val hasItemCk = ReceiptFormatHelper.hasItemDiscountColumn(receipt)
+        val isWide = colCount >= 44
+        val defPriceW = if (isWide) 9 else 7
+        val defCkW = if (hasItemCk) (if (isWide) 4 else 2) else 0
+        val defSlW = if (isWide) 4 else 2
+        val defTtW = if (isWide) 9 else 7
+        val defRightTotal = defPriceW + (if (hasItemCk) 1 + defCkW else 0) + 1 + defSlW + 1 + defTtW
+        val defNameW = (colCount - defRightTotal - 1).coerceAtLeast(8)
 
-            for (item in receipt.items) {
-                val ten = formatText(item.tenFood)
-                val slRaw = item.soLuongDisplay.ifBlank { item.soLuong.toString() }
-                val ttStr = formatMoneyDots(item.thanhTien)
-                val rightPart = slRaw.padStart(4) + " " + ttStr.padStart(9)
+        writeTableRule()
+        out.write(0x1B, 0x45, 0x01)
+        val hName = (if (withAccents) "Tên hàng" else "Ten hang").take(defNameW).padEnd(defNameW)
+        val hPrice = (if (withAccents) "Đ.giá" else "D.gia").padStart(defPriceW)
+        val hCkPart = if (hasItemCk) " " + "CK".padStart(defCkW) else ""
+        val hSl = "SL".padStart(defSlW)
+        val hTt = "TT".padStart(defTtW)
+        writeLine("$hName $hPrice$hCkPart $hSl $hTt")
+        out.write(0x1B, 0x45, 0x00)
+        writeTableRule()
 
-                if (ten.length <= nameColMax) {
-                    writeLine(ten.padEnd(colCount - rightPart.length) + rightPart)
-                } else {
-                    val wrappedNames = wrapText(ten, colCount)
-                    for (i in 0 until wrappedNames.size - 1) {
-                        writeLine(wrappedNames[i])
-                    }
-                    val lastName = wrappedNames.last()
-                    if (lastName.length <= nameColMax) {
-                        writeLine(lastName.padEnd(colCount - rightPart.length) + rightPart)
-                    } else {
-                        writeLine(lastName)
-                        writeLine(" ".repeat((colCount - rightPart.length).coerceAtLeast(1)) + rightPart)
-                    }
+        if (receipt.items.isEmpty()) {
+            out.write(0x1B, 0x61, 0x01)
+            writeLine(if (withAccents) "(Không có mặt hàng)" else "(Khong co mat hang)")
+            out.write(0x1B, 0x61, 0x00)
+        } else {
+            receipt.items.forEachIndexed { idx, item ->
+                val ten = formatText(item.tenFood).ifBlank { "Hang hoa" }
+                val dgCol = ReceiptFormatHelper.formatComma(ReceiptFormatHelper.itemUnitPrice(item)).padStart(defPriceW)
+                val ckPart = if (hasItemCk) " " + "${item.chietKhauPercent}%".padStart(defCkW) else ""
+                val rawSl = ReceiptFormatHelper.itemQuantityText(item)
+                val slDisplay = if (!isWide && rawSl.startsWith("0.") && rawSl.length == 3) rawSl.substring(1) else rawSl
+                val slCol = slDisplay.padStart(defSlW)
+                val ttCol = ReceiptFormatHelper.formatComma(item.thanhTien).padStart(defTtW)
+
+                val rightTotalLen = dgCol.length + ckPart.length + 1 + slCol.length + 1 + ttCol.length
+                val line1NameW = (colCount - rightTotalLen - 1).coerceAtLeast(6)
+                val wrapNextW = (defNameW + 4).coerceAtMost(colCount - 4)
+                val wrappedName = wrapItemNameColumn(ten, line1NameW, wrapNextW)
+
+                // Dòng 1 của món: In liền mạch không chèn ESC E giữa dòng để các cột thẳng hàng tuyệt đối với tiêu đề
+                setLineSpacing(24)
+                writeLine(wrappedName.first().padEnd(line1NameW) + " " + dgCol + ckPart + " " + slCol + " " + ttCol)
+
+                // Các dòng phụ của Tên hàng
+                for (i in 1 until wrappedName.size) {
+                    writeLine(wrappedName[i])
+                }
+
+                if (idx < receipt.items.lastIndex) {
+                    writeItemRowSeparator()
                 }
             }
         }
+        writeTableRule()
 
-        writeDashes()
-
-        if (receipt.tienGio > 0) {
-            writeLine(twoColumn(labelTienGio, "${formatMoneyDots(receipt.tienGio)} $unitMoney", colCount))
-        }
-        if (receipt.tongTienMon > 0 && (receipt.tienGio > 0 || receipt.giamGia > 0)) {
-            writeLine(twoColumn(labelTienDichVu, "${formatMoneyDots(receipt.tongTienMon)} $unitMoney", colCount))
-        }
-        if (receipt.giamGia > 0) {
-            val labelGiam = if (withAccents) "Khuyến mãi:" else "Khuyen mai:"
-            writeLine(twoColumn(labelGiam, "-${formatMoneyDots(receipt.giamGia)} $unitMoney", colCount))
-        }
-
-        // Tổng cộng in đậm
+        // 5. KHỐI TỔNG KẾT THANH TOÁN (5 dòng đậm, sát bảng, thẳng hàng phải)
+        setLineSpacing(25)
         out.write(0x1B, 0x45, 0x01)
-        writeLine(twoColumn(labelTongCong, "${formatMoneyDots(receipt.tongCong)} $unitMoney", colCount))
-        if (receipt.daTamThu > 0L && !receipt.daThuTien) {
-            val labelTamThu = if (withAccents) "Đã tạm thu:" else "Da tam thu:"
-            val labelConLai = if (withAccents) "CÒN PHẢI THU:" else "CON PHAI THU:"
-            writeLine(twoColumn(labelTamThu, "-${formatMoneyDots(receipt.daTamThu)} $unitMoney", colCount))
-            writeLine(twoColumn(labelConLai, "${formatMoneyDots(receipt.conPhaiThu)} $unitMoney", colCount))
+        if (receipt.tienGio > 0L) {
+            writeLine(twoColumn(if (withAccents) "Tiền giờ" else "Tien gio", ReceiptFormatHelper.formatComma(receipt.tienGio), colCount))
+        }
+        writeLine(
+            twoColumn(
+                if (withAccents) "Tổng thành tiền" else "Tong thanh tien",
+                ReceiptFormatHelper.formatComma(ReceiptFormatHelper.resolvedSubtotal(receipt)),
+                colCount
+            )
+        )
+        if (receipt.giamGia > 0L) {
+            writeLine(
+                twoColumn(
+                    if (withAccents) "Chiết khấu" else "Chiet khau",
+                    "-${ReceiptFormatHelper.formatComma(receipt.giamGia)}",
+                    colCount
+                )
+            )
+            val promoName = formatText(receipt.tenKhuyenMai)
+            if (promoName.isNotEmpty()) {
+                out.write(0x1B, 0x45, 0x00)
+                val promoText = "($promoName)"
+                val fitted = if (promoText.length > colCount) promoText.take(colCount - 1) + "." else promoText
+                writeLine(fitted)
+                out.write(0x1B, 0x45, 0x01)
+            }
+        }
+        writeLine(
+            twoColumn(
+                if (withAccents) "Tổng cộng" else "Tong cong",
+                ReceiptFormatHelper.formatComma(receipt.tongCong),
+                colCount
+            )
+        )
+        if (receipt.daThuTien) {
+            writeLine(
+                twoColumn(
+                    if (withAccents) "Tiền khách trả" else "Tien khach tra",
+                    ReceiptFormatHelper.formatComma(ReceiptFormatHelper.resolvedCustomerPaid(receipt)),
+                    colCount
+                )
+            )
+            writeLine(
+                twoColumn(
+                    if (withAccents) "Tiền thừa" else "Tien thua",
+                    ReceiptFormatHelper.formatComma(ReceiptFormatHelper.resolvedChangeAmount(receipt)),
+                    colCount
+                )
+            )
+        } else if (receipt.daTamThu > 0L) {
+            writeLine(
+                twoColumn(
+                    if (withAccents) "Đã tạm thu" else "Da tam thu",
+                    "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}",
+                    colCount
+                )
+            )
+            writeLine(
+                twoColumn(
+                    if (withAccents) "Còn phải thu" else "Con phai thu",
+                    ReceiptFormatHelper.formatComma(receipt.conPhaiThu),
+                    colCount
+                )
+            )
         }
         out.write(0x1B, 0x45, 0x00)
 
-        if (receipt.hinhThucThanhToan.isNotBlank()) {
-            writeLine(twoColumn(labelHinhThuc, formatText(receipt.hinhThucThanhToan), colCount))
-        }
-        if (receipt.thuNgan.isNotBlank()) {
-            val labelTn = if (withAccents) "Thu ngân:" else "Thu ngan:"
-            writeLine(twoColumn(labelTn, formatText(receipt.thuNgan), colCount))
-        }
-
-        writeEquals()
-
-        // Chân trang căn giữa
+        // 6. CHÂN TRANG CĂN GIỮA VỚI ĐƯỜNG GẠCH ĐỨT NGẮN
+        writeShortCenteredDashes()
         out.write(0x1B, 0x61, 0x01)
-        val hasLoiChao = receipt.loiChao.isNotBlank()
-        val hasGhiChu = receipt.ghiChu.isNotBlank()
-        if (hasLoiChao) {
-            for (line in wrapText(formatText(receipt.loiChao), colCount)) {
-                writeLine(line)
-            }
+        val greeting = receipt.loiChao.trim().ifBlank { "Cám Ơn Quý Khách!" }
+        out.write(0x1B, 0x45, 0x01)
+        for (line in wrapText(formatText(greeting), colCount)) {
+            writeLine(line)
         }
-        if (hasLoiChao && hasGhiChu) {
-            writeLine("")
-        }
-        if (hasGhiChu) {
-            for (line in wrapText(formatText(receipt.ghiChu), colCount)) {
+        out.write(0x1B, 0x45, 0x00)
+
+        val cleanNote = receipt.ghiChu.trim()
+        if (cleanNote.isNotBlank() && !cleanNote.startsWith("ĐC khách:", ignoreCase = true)) {
+            for (line in wrapText(formatText(cleanNote), colCount)) {
                 writeLine(line)
             }
         }
 
-        // Đẩy giấy 4 dòng + lệnh cắt giấy tự động (nếu máy in K80 có dao cắt, máy K58 sẽ bỏ qua an toàn)
+        // Khôi phục khoảng cách dòng mặc định + đẩy giấy 4 dòng dễ xé
+        out.write(0x1B, 0x32)
         out.write(0x1B, 0x64, 0x04)
         if (colCount >= COLUMNS_K80) {
             out.write(0x1D, 0x56, 0x42, 0x00)
@@ -361,14 +544,26 @@ object CommonEscPosBuilder {
         return out.toByteArray()
     }
 
-    fun buildQuickTestBytes(deviceName: String, address: String, withAccents: Boolean = false): ByteArray {
+    fun buildQuickTestBytes(
+        deviceName: String,
+        address: String,
+        withAccents: Boolean = false,
+        columns: Int = COLUMNS_K58
+    ): ByteArray {
+        val colCount = columns.coerceIn(COLUMNS_K58, COLUMNS_K80)
         val out = ByteBuffer()
         out.write(0x1B, 0x40)
+        if (colCount >= COLUMNS_K80) {
+            out.write(0x1B, 0x4D, 0x00)
+            out.write(0x1D, 0x4C, 0x00, 0x00)
+            out.write(0x1D, 0x57, 0x40, 0x02)
+        }
         out.write(0x1B, 0x32)
         if (withAccents) {
             out.write(0x1C, 0x26)
             out.write(0x1B, 0x74, 0xFF)
         } else {
+            out.write(0x1C, 0x2E)
             out.write(0x1B, 0x74, 0x00)
         }
 
@@ -376,7 +571,7 @@ object CommonEscPosBuilder {
             val processed = if (withAccents) text else cleanAscii(text)
             val bytes = if (withAccents) processed.encodeToByteArray() else encodeAscii(processed)
             out.write(bytes)
-            out.write(0x0D, 0x0A)
+            out.write(0x0A)
         }
 
         out.write(0x1B, 0x61, 0x01)
@@ -385,17 +580,18 @@ object CommonEscPosBuilder {
         writeLine(if (withAccents) "KIỂM TRA MÁY IN POS" else "KIEM TRA MAY IN POS")
         out.write(0x1D, 0x21, 0x00)
         out.write(0x1B, 0x45, 0x00)
-        writeLine("=".repeat(COLUMNS_K58))
+        writeLine("=".repeat(colCount))
 
         out.write(0x1B, 0x61, 0x00)
         writeLine(if (withAccents) "Máy in: $deviceName" else "May in: ${cleanAscii(deviceName)}")
+        writeLine("Khổ giấy: ${if (colCount >= COLUMNS_K80) "POS 80mm ($colCount cot)" else "POS 58mm ($colCount cot)"}")
         writeLine("ID: ${cleanAscii(address.takeLast(12))}")
         writeLine(if (withAccents) "Trạng thái: KẾT NỐI TỐT!" else "Trang thai: KET NOI TOT!")
-        writeLine("-".repeat(COLUMNS_K58))
+        writeLine("-".repeat(colCount))
 
         out.write(0x1B, 0x61, 0x01)
         writeLine(if (withAccents) "Đã lưu làm máy in mặc định!" else "Da luu lam may in mac dinh!")
-        writeLine("=".repeat(COLUMNS_K58))
+        writeLine("=".repeat(colCount))
         out.write(0x1B, 0x64, 0x04)
 
         return out.toByteArray()
@@ -411,31 +607,155 @@ object CommonEscPosBuilder {
      * Dựng trang in HTML chuẩn xác cho trình in AirPrint / Xuất PDF gốc của iOS (`UIMarkupTextPrintFormatter`).
      */
     fun buildReceiptHtml(receipt: ReceiptData, format: InvoicePaperFormat): String {
+        val hasItemCk = ReceiptFormatHelper.hasItemDiscountColumn(receipt)
+        if (format.isThermalRoll && !receipt.isTabularInvoiceLayout) {
+            val isPos80 = format == InvoicePaperFormat.POS_80
+            val maxWidthCss = if (isPos80) "480px" else "255px"
+            val baseFontCss = if (isPos80) "12px" else "11px"
+            val addrLine = ReceiptFormatHelper.shopAddressLine(receipt.diaChi)
+            val phoneLine = ReceiptFormatHelper.shopPhoneLine(receipt.sdtHotline)
+            val invNo = ReceiptFormatHelper.resolvedInvoiceNumber(receipt)
+            val dateOnly = ReceiptFormatHelper.extractDateOnly(receipt.ngayIn)
+            val tableName = ReceiptFormatHelper.resolvedTableName(receipt)
+            val isSan = com.kitsoft.quanlysan.config.AppConfig.businessModel == com.kitsoft.quanlysan.config.BusinessModel.SAN_THE_THAO
+            val unitLabel = if (isSan) "Sân:" else "Bàn:"
+            val subtotal = ReceiptFormatHelper.resolvedSubtotal(receipt)
+            val paid = ReceiptFormatHelper.resolvedCustomerPaid(receipt)
+            val change = ReceiptFormatHelper.resolvedChangeAmount(receipt)
+
+            val rowsHtml = buildString {
+                receipt.items.forEachIndexed { idx, item ->
+                    val bdr = if (idx < receipt.items.lastIndex) "border-bottom:0.7px solid #9CA3AF;" else ""
+                    val dg = ReceiptFormatHelper.formatComma(ReceiptFormatHelper.itemUnitPrice(item))
+                    val ck = "${item.chietKhauPercent}%"
+                    val sl = escapeHtml(ReceiptFormatHelper.itemQuantityText(item))
+                    val tt = ReceiptFormatHelper.formatComma(item.thanhTien)
+                    append("<tr style='$bdr'>")
+                    append("<td style='padding:4px 3px 4px 0;vertical-align:middle;'>${escapeHtml(item.tenFood)}</td>")
+                    append("<td style='text-align:right;padding:4px 2px;vertical-align:middle;white-space:nowrap;'>$dg</td>")
+                    if (hasItemCk) {
+                        append("<td style='text-align:center;padding:4px 2px;vertical-align:middle;white-space:nowrap;'>$ck</td>")
+                    }
+                    append("<td style='text-align:center;padding:4px 2px;vertical-align:middle;font-weight:700;white-space:nowrap;'>$sl</td>")
+                    append("<td style='text-align:right;padding:4px 0 4px 2px;vertical-align:middle;white-space:nowrap;'>$tt</td>")
+                    append("</tr>")
+                }
+            }
+
+            fun sumRow(label: String, value: String, big: Boolean = false): String {
+                val fs = if (big) "12.5px" else "11.5px"
+                return "<div style='display:flex;justify-content:space-between;font-weight:700;font-size:$fs;margin:2px 0;'>" +
+                    "<span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>"
+            }
+
+            return buildString {
+                append("<html><head><meta charset='utf-8'/></head>")
+                append("<body style='font-family:-apple-system,Helvetica,Arial,sans-serif;color:#111827;font-size:$baseFontCss;line-height:1.34;'>")
+                append("<div style='max-width:$maxWidthCss;margin:0 auto;'>")
+                append("<div style='text-align:center;'>")
+                append("<div style='font-size:14.5px;font-weight:800;'>${escapeHtml(receipt.tenQuan.ifBlank { "CỬA HÀNG POS" }.uppercase())}</div>")
+                if (addrLine.isNotBlank()) append("<div style='font-weight:600;'>${escapeHtml(addrLine)}</div>")
+                if (phoneLine.isNotBlank()) append("<div style='font-weight:600;'>${escapeHtml(phoneLine)}</div>")
+                append("<div style='width:46%;border-top:1.2px dashed #111827;margin:6px auto;'></div>")
+                append("<div style='font-size:14px;font-weight:800;'>${escapeHtml(ReceiptFormatHelper.resolvedTitle(receipt))}</div>")
+                val lienText = ReceiptFormatHelper.resolvedLienText(receipt)
+                if (invNo.isNotBlank()) append("<div style='font-weight:700;'>Số : ${escapeHtml(invNo)}</div>")
+                if (lienText.isNotBlank()) append("<div style='font-weight:800;'>${escapeHtml(lienText)}</div>")
+                if (dateOnly.isNotBlank()) append("<div style='font-weight:700;'>Ngày: ${escapeHtml(dateOnly)}</div>")
+                append("</div>")
+
+                append("<div style='margin:6px 0 5px 0;'>")
+                if (receipt.gioVao.isNotBlank() || receipt.gioRa.isNotBlank()) {
+                    append("<div>")
+                    if (receipt.gioVao.isNotBlank()) append("<b>Giờ vào:</b> ${escapeHtml(receipt.gioVao)} ")
+                    if (receipt.gioRa.isNotBlank()) append("<b>Giờ ra:</b> ${escapeHtml(receipt.gioRa)}")
+                    else if (receipt.thoiLuongChoi.isNotBlank()) append("(${escapeHtml(receipt.thoiLuongChoi)})")
+                    append("</div>")
+                }
+                if (tableName.isNotBlank()) append("<div><b>$unitLabel</b> ${escapeHtml(tableName)}</div>")
+                append("<div><b>Khách hàng:</b> ${escapeHtml(ReceiptFormatHelper.resolvedCustomerDisplay(receipt))}</div>")
+                if (receipt.diaChiKhach.isNotBlank()) append("<div><b>ĐC khách:</b> ${escapeHtml(receipt.diaChiKhach)}</div>")
+                if (receipt.thuNgan.isNotBlank()) append("<div><b>Thu ngân:</b> ${escapeHtml(receipt.thuNgan)}</div>")
+                append("</div>")
+
+                append("<table style='width:100%;border-collapse:collapse;font-size:11px;border-top:1.2px solid #111827;border-bottom:1.2px solid #111827;'>")
+                append("<thead><tr style='border-bottom:1.1px solid #111827;font-weight:800;'>")
+                append("<th style='text-align:left;padding:3px 3px 3px 0;'>Tên hàng</th>")
+                append("<th style='text-align:right;padding:3px 2px;'>Đ.giá</th>")
+                if (hasItemCk) {
+                    append("<th style='text-align:center;padding:3px 2px;'>CK</th>")
+                }
+                append("<th style='text-align:center;padding:3px 2px;'>SL</th>")
+                append("<th style='text-align:right;padding:3px 0 3px 2px;'>TT</th>")
+                append("</tr></thead>")
+                append("<tbody>$rowsHtml</tbody>")
+                append("</table>")
+
+                append("<div style='margin-top:5px;'>")
+                if (receipt.tienGio > 0L) append(sumRow("Tiền giờ", ReceiptFormatHelper.formatComma(receipt.tienGio)))
+                append(sumRow("Tổng thành tiền", ReceiptFormatHelper.formatComma(subtotal)))
+                if (receipt.giamGia > 0L) {
+                    append(sumRow("Chiết khấu", "-${ReceiptFormatHelper.formatComma(receipt.giamGia)}"))
+                    if (receipt.tenKhuyenMai.isNotBlank()) {
+                        append("<div style='font-size:10px;color:#4B5563;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px;'>(${escapeHtml(receipt.tenKhuyenMai.trim())})</div>")
+                    }
+                }
+                append(sumRow("Tổng cộng", ReceiptFormatHelper.formatComma(receipt.tongCong), big = true))
+                if (receipt.daThuTien) {
+                    append(sumRow("Tiền khách trả", ReceiptFormatHelper.formatComma(paid)))
+                    append(sumRow("Tiền thừa", ReceiptFormatHelper.formatComma(change)))
+                } else if (receipt.daTamThu > 0L) {
+                    append(sumRow("Đã tạm thu", "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}"))
+                    append(sumRow("Còn phải thu", ReceiptFormatHelper.formatComma(receipt.conPhaiThu), big = true))
+                }
+                append("</div>")
+
+                val greeting = receipt.loiChao.trim().ifBlank { "Cám Ơn Quý Khách!" }
+                append("<div style='width:46%;border-top:1.2px dashed #111827;margin:8px auto 5px auto;'></div>")
+                append("<div style='text-align:center;font-weight:700;'>")
+                greeting.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { ln ->
+                    append("<div>${escapeHtml(ln)}</div>")
+                }
+                val cleanNote = receipt.ghiChu.trim()
+                if (cleanNote.isNotBlank() && !cleanNote.startsWith("ĐC khách:", ignoreCase = true)) {
+                    append("<div style='font-weight:500;font-size:10.5px;color:#374151;'>${escapeHtml(cleanNote)}</div>")
+                }
+                append("</div></div></body></html>")
+            }
+        }
+
+        val isCompactRoll = format.isThermalRoll
         val maxWidthCss = when (format) {
-            InvoicePaperFormat.POS_58 -> "260px"
-            InvoicePaperFormat.POS_80 -> "340px"
+            InvoicePaperFormat.POS_58 -> "255px"
+            InvoicePaperFormat.POS_80 -> "460px"
             InvoicePaperFormat.A5 -> "520px"
             InvoicePaperFormat.A4 -> "700px"
         }
+        val tblFontCss = when (format) {
+            InvoicePaperFormat.POS_58 -> "10px"
+            InvoicePaperFormat.POS_80 -> "11px"
+            else -> "11.5px"
+        }
+        val showDvtCol = format != InvoicePaperFormat.POS_58
         val rowsHtml = buildString {
             receipt.items.forEachIndexed { idx, item ->
                 val sl = escapeHtml(item.soLuongDisplay.ifBlank { item.soLuong.toString() })
                 val dvt = escapeHtml(item.dviTinh)
-                val dg = formatMoneyDots(item.donGia)
+                val dg = formatMoneyDots(ReceiptFormatHelper.itemUnitPrice(item))
+                val ck = "${item.chietKhauPercent}%"
                 val tt = formatMoneyDots(item.thanhTien)
                 append("<tr>")
-                if (!format.isThermalRoll) {
-                    append("<td style='text-align:center;padding:5px 4px;border:1px solid #334155;'>${idx + 1}</td>")
+                append("<td style='text-align:center;padding:4px 3px;border:1px solid #334155;'>${idx + 1}</td>")
+                append("<td style='padding:4px 5px;border:1px solid #334155;'>${escapeHtml(item.tenFood)}</td>")
+                if (showDvtCol) {
+                    append("<td style='text-align:center;padding:4px 3px;border:1px solid #334155;'>$dvt</td>")
                 }
-                append("<td style='padding:5px 6px;border:1px solid #334155;'>${escapeHtml(item.tenFood)}</td>")
-                if (!format.isThermalRoll) {
-                    append("<td style='text-align:center;padding:5px 4px;border:1px solid #334155;'>$dvt</td>")
+                append("<td style='text-align:center;padding:4px 3px;border:1px solid #334155;'>$sl</td>")
+                append("<td style='text-align:right;padding:4px 5px;border:1px solid #334155;'>$dg</td>")
+                if (hasItemCk) {
+                    append("<td style='text-align:center;padding:4px 3px;border:1px solid #334155;'>$ck</td>")
                 }
-                append("<td style='text-align:center;padding:5px 4px;border:1px solid #334155;'>$sl</td>")
-                if (!format.isThermalRoll) {
-                    append("<td style='text-align:right;padding:5px 6px;border:1px solid #334155;'>$dg</td>")
-                }
-                append("<td style='text-align:right;padding:5px 6px;border:1px solid #334155;font-weight:bold;'>$tt</td>")
+                append("<td style='text-align:right;padding:4px 5px;border:1px solid #334155;font-weight:bold;'>$tt</td>")
                 append("</tr>")
             }
         }
@@ -454,10 +774,12 @@ object CommonEscPosBuilder {
             }
             append("<hr style='border:0;border-top:1px solid #334155;margin:8px 0;'/>")
             append("<div style='font-size:15px;font-weight:800;'>${escapeHtml(receipt.tieuDe)}</div>")
-            if (receipt.soHoaDonText.isNotBlank() || receipt.ngayIn.isNotBlank()) {
+            val tabLien = ReceiptFormatHelper.resolvedLienText(receipt)
+            if (receipt.soHoaDonText.isNotBlank() || receipt.ngayIn.isNotBlank() || tabLien.isNotBlank()) {
                 append("<div style='font-size:11px;margin-top:2px;'>")
                 if (receipt.soHoaDonText.isNotBlank()) append("Số HĐ: <b>${escapeHtml(receipt.soHoaDonText)}</b> ")
                 if (receipt.ngayIn.isNotBlank()) append("• Ngày: ${escapeHtml(receipt.ngayIn)}")
+                if (tabLien.isNotBlank()) append(" • <b>${escapeHtml(tabLien)}</b>")
                 append("</div>")
             }
             append("</div>")
@@ -474,25 +796,32 @@ object CommonEscPosBuilder {
             }
             append("</div>")
 
-            append("<table style='width:100%;border-collapse:collapse;font-size:11.5px;'>")
+            append("<table style='width:100%;border-collapse:collapse;font-size:$tblFontCss;'>")
             append("<thead><tr style='background:#F1F5F9;'>")
-            if (!format.isThermalRoll) {
-                append("<th style='padding:6px 4px;border:1px solid #334155;'>TT</th>")
+            append("<th style='padding:5px 3px;border:1px solid #334155;'>TT</th>")
+            append("<th style='text-align:left;padding:5px;border:1px solid #334155;'>Tên hàng</th>")
+            if (showDvtCol) {
+                append("<th style='padding:5px 3px;border:1px solid #334155;'>ĐVT</th>")
             }
-            append("<th style='text-align:left;padding:6px;border:1px solid #334155;'>Tên hàng</th>")
-            if (!format.isThermalRoll) {
-                append("<th style='padding:6px 4px;border:1px solid #334155;'>ĐVT</th>")
+            append("<th style='padding:5px 3px;border:1px solid #334155;'>SL</th>")
+            append("<th style='text-align:right;padding:5px;border:1px solid #334155;'>Đơn giá</th>")
+            if (hasItemCk) {
+                append("<th style='padding:5px 3px;border:1px solid #334155;'>CK</th>")
             }
-            append("<th style='padding:6px 4px;border:1px solid #334155;'>SL</th>")
-            if (!format.isThermalRoll) {
-                append("<th style='text-align:right;padding:6px;border:1px solid #334155;'>Đơn giá</th>")
-            }
-            append("<th style='text-align:right;padding:6px;border:1px solid #334155;'>Thành tiền</th>")
+            append("<th style='text-align:right;padding:5px;border:1px solid #334155;'>Thành tiền</th>")
             append("</tr></thead>")
             append("<tbody>$rowsHtml</tbody>")
             append("</table>")
 
-            append("<div style='margin-top:10px;text-align:right;font-size:13.5px;font-weight:800;'>")
+            if (receipt.giamGia > 0L) {
+                append("<div style='margin-top:6px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "12px"};color:#334155;'>")
+                append("<span>Chiết khấu:</span><span>-${formatMoneyDots(receipt.giamGia)} đ</span>")
+                append("</div>")
+                if (receipt.tenKhuyenMai.isNotBlank()) {
+                    append("<div style='font-size:10px;color:#4B5563;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>(${escapeHtml(receipt.tenKhuyenMai.trim())})</div>")
+                }
+            }
+            append("<div style='margin-top:${if (isCompactRoll) "6px" else "10px"};text-align:right;font-size:${if (isCompactRoll) "12.5px" else "13.5px"};font-weight:800;'>")
             append("TỔNG CỘNG: ${formatMoneyDots(receipt.tongCong)} đ")
             append("</div>")
             if (receipt.soTienBangChu.isNotBlank()) {

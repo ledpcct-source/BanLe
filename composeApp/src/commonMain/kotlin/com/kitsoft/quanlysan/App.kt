@@ -36,10 +36,10 @@ fun App() {
     val criticalError by AppDiagnosticLogger.lastCriticalErrorFlow.collectAsState()
     var showGlobalLogDialog by remember { mutableStateOf(false) }
 
-    // Khi không ở gói Pro (gói Free hoặc bị sai lệch đồng hồ), tự động khóa về SQLite cục bộ trong máy
+    // Khi không có quyền Máy chủ trên thiết bị độc lập, khóa về SQLite cục bộ; giữ nguyên kết nối nếu đang là Máy con (MAY_QUAY)
     LaunchedEffect(licStatus.canSelectServer) {
         if (!licStatus.canSelectServer) {
-            if (AppConfig.serverType != ServerType.SQLITE_LOCAL) {
+            if (AppConfig.serverType != ServerType.SQLITE_LOCAL && AppConfig.serverType != ServerType.MAY_QUAY) {
                 AppConfig.switchServerType(ServerType.SQLITE_LOCAL)
                 ThemePreferences.serverBaseUrl = AppConfig.baseUrl
             }

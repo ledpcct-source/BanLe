@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
+import com.kitsoft.quanlysan.model.MonDichVu
 import com.kitsoft.quanlysan.model.SanModel
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
@@ -24,12 +25,18 @@ import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 @Composable
 fun BottomSheetMoSan(
     san: SanModel?,
+    menuList: List<MonDichVu> = emptyList(),
     onDismiss: () -> Unit,
     onConfirmMoSan: (idBan: Long, tenKhach: String, sdt: String, gioVao: String) -> Unit
 ) {
     if (san == null) return
 
     val windowInfo = LocalWindowSizeInfo.current
+    val defaultMon = san.resolveMonMacDinh(menuList)
+    val isHourlyDefault = defaultMon?.isTinhGio == true
+    val isBanTinhGio = isHourlyDefault || san.donGiaGio > 0L
+    val effGiaGio = if (isHourlyDefault) defaultMon!!.donGiaGioHienTai() else san.donGiaGio
+
     var tenKhach by remember(san.idBan) {
         mutableStateOf(san.khachDangThue.takeIf { it.isNotBlank() } ?: "")
     }
@@ -43,16 +50,16 @@ fun BottomSheetMoSan(
     }
 
     val unitTitle = ThemePreferences.tenDonVi
-    val priceNote = if (san.donGiaGio <= 0L) {
-        "Phục vụ gọi món • ${san.tenKvuc}"
-    } else {
-        "Đơn giá: ${formatMoney(san.donGiaGio)}/giờ • ${san.tenKvuc}"
+    val priceNote = when {
+        isHourlyDefault -> "Tính giờ theo ca: ${formatMoney(effGiaGio)}/giờ${if (san.tenKvuc.isNotBlank()) " • ${san.tenKvuc}" else ""}"
+        san.donGiaGio > 0L -> "Đơn giá: ${formatMoney(san.donGiaGio)}/giờ${if (san.tenKvuc.isNotBlank()) " • ${san.tenKvuc}" else ""}"
+        else -> "Phục vụ gọi món${if (san.tenKvuc.isNotBlank()) " • ${san.tenKvuc}" else ""}"
     }
 
     AdaptiveSheet(
         title = "MỞ ${unitTitle.uppercase()} PHỤC VỤ",
         subtitle = "Nhập thông tin khách và giờ bắt đầu",
-        emoji = if (san.donGiaGio <= 0L) "☕" else "🏟️",
+        emoji = if (!isBanTinhGio) "☕" else "🏟️",
         maxWidth = 480.dp,
         onDismissRequest = onDismiss
     ) {
@@ -100,14 +107,28 @@ fun BottomSheetMoSan(
             )
         }
 
-        if (san.monMacDinh.isNotBlank()) {
+        if (isHourlyDefault && defaultMon != null) {
+            Surface(
+                color = PosColors.EmeraldBg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "⚡ Ưu tiên tính tiền giờ theo món: ${defaultMon.tenFood}",
+                    color = PosColors.EmeraldDark,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        } else if (san.monMacDinh.isNotBlank()) {
             Surface(
                 color = Color(0xFFF5F3FF),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "🎁 Tự động tặng kèm: ${san.monMacDinh}",
+                    text = "🥤 Tự động thêm khi mở: ${san.monMacDinh}",
                     color = Color(0xFF6D28D9),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,

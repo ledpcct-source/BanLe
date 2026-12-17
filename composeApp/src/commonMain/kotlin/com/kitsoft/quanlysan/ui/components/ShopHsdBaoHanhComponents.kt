@@ -1,9 +1,10 @@
 package com.kitsoft.quanlysan.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,28 +80,29 @@ fun HsdTabContent(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val windowInfo = LocalWindowSizeInfo.current
+    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KpiMetricCard(
                 title = "Lô quá hạn",
                 value = "$quaHan lô",
-                subtitle = "Giá trị: ${formatMoney(giaTriQuaHan)}",
+                subtitle = formatMoney(giaTriQuaHan),
                 accentColor = if (quaHan > 0) PosColors.Rose else PosColors.Emerald,
                 icon = Icons.Default.WarningAmber,
                 onClick = { filter = 1 },
                 modifier = Modifier.weight(1f)
             )
             KpiMetricCard(
-                title = "Sắp hết hạn (30 ngày)",
+                title = "Sắp hết hạn (≤30N)",
                 value = "$trong30 lô",
-                subtitle = "Trong 7 ngày: $trong7 lô",
+                subtitle = "≤7N: $trong7 lô",
                 accentColor = if (trong30 > 0) PosColors.Amber else PosColors.Emerald,
                 icon = Icons.Default.HourglassBottom,
                 onClick = { filter = 3 },
                 modifier = Modifier.weight(1f)
             )
         }
-        PosSearchField(value = search, onValueChange = { search = it }, placeholder = "Tìm tên hàng, số lô, nhà cung cấp...", modifier = Modifier.fillMaxWidth())
+        PosSearchField(value = search, onValueChange = { search = it }, placeholder = "Tìm tên hàng, số lô, nhà cung cấp...", height = 38.dp, modifier = Modifier.fillMaxWidth())
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterPill("Tất cả (${lots.size})", filter == 0) { filter = 0 }
             FilterPill("⛔ Quá hạn ($quaHan)", filter == 1, PosColors.Rose) { filter = 1 }
@@ -109,56 +112,91 @@ fun HsdTabContent(
         when {
             loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             filtered.isEmpty() -> EmptyStateView(
-                title = if (lots.isEmpty()) "Chưa có lô hàng nào có hạn sử dụng" else "Không có lô phù hợp",
-                subtitle = "Khi nhập hàng (bánh, mứt, thực phẩm...) hãy ghi Hạn sử dụng để hệ thống tự cảnh báo và bán lô hết hạn trước.",
+                title = if (lots.isEmpty()) "Chưa có lô hàng có hạn sử dụng" else "Không có lô phù hợp",
+                subtitle = "",
                 emoji = "⏳"
             )
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-                items(filtered, key = { it.idPhieu }) { l ->
-                    val days = l.soNgayConLai
-                    val c = hsdColor(days)
-                    PosCard(borderColor = c.copy(alpha = 0.5f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                EntityNameText(text = l.tenFood, compact = true, maxLines = 1)
-                                Text(
-                                    text = buildString {
-                                        append("HSD: ${formatNgayVn(l.hanSuDung)}")
-                                        if (l.soLo.isNotBlank()) append(" • Lô ${l.soLo}")
-                                        append(" • Còn ${formatSo(l.slConLai)}/${formatSo(l.slNhap)} ${l.dviTinh}")
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PosColors.TextSecondary
-                                )
-                                Text(
-                                    text = "Nhập ${l.ngayNhap}${if (l.tenNcc.isNotBlank()) " • ${l.tenNcc}" else ""}${if (l.soChungTu.isNotBlank()) " • ${l.soChungTu}" else ""}",
-                                    fontSize = 11.sp,
-                                    color = PosColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StatusPill(hsdLabel(days), c, filled = days <= 7)
-                                if (canKiemKe && (days <= 30)) {
-                                    OutlinedButton(
-                                        onClick = { huyTarget = l },
-                                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
-                                        modifier = Modifier.height(30.dp)
-                                    ) { Text("Xuất hủy lô", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            else -> {
+                val isCompact = windowInfo.isCompactScreen
+                PosDataTableCard(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    headerContent = {
+                        if (isCompact) {
+                            PosTableHeaderCell("Mặt hàng / Lô", Modifier.weight(1.4f))
+                            PosTableHeaderCell("Hạn dùng", Modifier.weight(0.95f), TextAlign.End)
+                            PosTableHeaderCell("", Modifier.width(64.dp), TextAlign.End)
+                        } else {
+                            PosTableHeaderCell("#", Modifier.width(32.dp))
+                            PosTableHeaderCell("Mặt hàng", Modifier.weight(1.4f))
+                            PosTableHeaderCell("Số lô / NCC", Modifier.weight(1.05f))
+                            PosTableHeaderCell("SL còn / Nhập", Modifier.width(106.dp), TextAlign.End)
+                            PosTableHeaderCell("Hạn sử dụng", Modifier.width(100.dp), TextAlign.Center)
+                            PosTableHeaderCell("Trạng thái", Modifier.width(114.dp), TextAlign.Center)
+                            PosTableHeaderCell("Thao tác", Modifier.width(86.dp), TextAlign.End)
+                        }
+                    }
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(filtered.size, key = { filtered[it].idPhieu }) { idx ->
+                            val l = filtered[idx]
+                            val days = l.soNgayConLai
+                            val c = hsdColor(days)
+                            val rowBg = if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f) else Color.Transparent
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(rowBg)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isCompact) {
+                                    Column(modifier = Modifier.weight(1.4f).padding(end = 6.dp)) {
+                                        Text(l.tenFood, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Còn ${formatSo(l.slConLai)} ${l.dviTinh}${if (l.soLo.isNotBlank()) " • Lô ${l.soLo}" else ""}", fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Column(modifier = Modifier.weight(0.95f), horizontalAlignment = Alignment.End) {
+                                        Text(formatNgayVn(l.hanSuDung), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c, maxLines = 1, softWrap = false)
+                                        Text(hsdLabel(days), fontSize = 10.5.sp, color = c, maxLines = 1, softWrap = false)
+                                    }
+                                    Box(modifier = Modifier.width(64.dp), contentAlignment = Alignment.CenterEnd) {
+                                        if (canKiemKe && days <= 30) {
+                                            Surface(
+                                                onClick = { huyTarget = l },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = PosColors.Rose.copy(alpha = 0.12f)
+                                            ) {
+                                                Text("Hủy lô", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    PosTableBodyCell("${idx + 1}", Modifier.width(32.dp), color = PosColors.TextMuted)
+                                    PosTableBodyCell(l.tenFood, Modifier.weight(1.4f), bold = true)
+                                    PosTableBodyCell(
+                                        text = listOfNotNull(l.soLo.takeIf { it.isNotBlank() }?.let { "Lô $it" }, l.tenNcc.takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "—" },
+                                        modifier = Modifier.weight(1.05f),
+                                        color = PosColors.TextSecondary
+                                    )
+                                    PosTableBodyCell("${formatSo(l.slConLai)} / ${formatSo(l.slNhap)} ${l.dviTinh}", Modifier.width(106.dp), TextAlign.End)
+                                    PosTableBodyCell(formatNgayVn(l.hanSuDung), Modifier.width(100.dp), TextAlign.Center, bold = true)
+                                    Box(modifier = Modifier.width(114.dp), contentAlignment = Alignment.Center) {
+                                        StatusPill(hsdLabel(days), c, filled = days <= 7, fontSize = 10.5f)
+                                    }
+                                    Box(modifier = Modifier.width(86.dp), contentAlignment = Alignment.CenterEnd) {
+                                        if (canKiemKe && days <= 30) {
+                                            Surface(
+                                                onClick = { huyTarget = l },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = PosColors.Rose.copy(alpha = 0.10f),
+                                                border = BorderStroke(0.8.dp, PosColors.Rose.copy(alpha = 0.4f))
+                                            ) {
+                                                Text("Xuất hủy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         }
                     }
                 }
@@ -228,16 +266,9 @@ fun BaoHanhTabContent(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(shape = RoundedCornerShape(10.dp), color = PosColors.BlueBg.copy(alpha = 0.6f)) {
-            Text(
-                "🛡️ Thời hạn bảo hành được ghi nhận theo từng mặt hàng tại thời điểm bán. Nhập Tên / SĐT khách khi lên đơn để tra cứu bảo hành nhanh.",
-                fontSize = 11.5.sp,
-                color = PosColors.Blue,
-                modifier = Modifier.padding(10.dp)
-            )
-        }
-        PosSearchField(value = search, onValueChange = { search = it }, placeholder = "Tìm SĐT, tên khách, tên hàng, mã hóa đơn...", modifier = Modifier.fillMaxWidth())
+    val windowInfo = LocalWindowSizeInfo.current
+    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PosSearchField(value = search, onValueChange = { search = it }, placeholder = "Tìm SĐT, tên khách, tên hàng, mã hóa đơn...", height = 38.dp, modifier = Modifier.fillMaxWidth())
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterPill("✅ Còn bảo hành ($conBh)", filter == 1, PosColors.Emerald) { filter = 1 }
             FilterPill("⚠️ Sắp hết ≤30 ngày ($sapHet)", filter == 2, PosColors.Amber) { filter = 2 }
@@ -248,49 +279,82 @@ fun BaoHanhTabContent(modifier: Modifier = Modifier) {
             loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             filtered.isEmpty() -> EmptyStateView(
                 title = if (rows.isEmpty()) "Chưa có hàng bảo hành đã bán" else "Không tìm thấy",
-                subtitle = "Thiết lập thời hạn bảo hành cho mặt hàng (1, 3, 6 tháng, 1 năm...) để tự tính hạn khi bán.",
+                subtitle = "",
                 emoji = "🛡️"
             )
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-                items(filtered, key = { it.idHdct }) { r ->
-                    val days = r.soNgayConLai
-                    val c = when {
-                        days < 0 -> PosColors.Rose
-                        days <= 30 -> PosColors.Amber
-                        else -> PosColors.Emerald
+            else -> {
+                val isCompact = windowInfo.isCompactScreen
+                PosDataTableCard(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    headerContent = {
+                        if (isCompact) {
+                            PosTableHeaderCell("Mặt hàng / Khách", Modifier.weight(1.45f))
+                            PosTableHeaderCell("Hạn BH", Modifier.weight(0.9f), TextAlign.End)
+                        } else {
+                            PosTableHeaderCell("#", Modifier.width(32.dp))
+                            PosTableHeaderCell("Mặt hàng", Modifier.weight(1.35f))
+                            PosTableHeaderCell("Khách hàng / SĐT", Modifier.weight(1.1f))
+                            PosTableHeaderCell("Mã HĐ", Modifier.width(82.dp))
+                            PosTableHeaderCell("Ngày bán", Modifier.width(96.dp))
+                            PosTableHeaderCell("Đến hạn", Modifier.width(96.dp))
+                            PosTableHeaderCell("Trạng thái", Modifier.width(114.dp), TextAlign.End)
+                        }
                     }
-                    PosCard(borderColor = c.copy(alpha = 0.45f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                EntityNameText(text = r.tenFood, compact = true, maxLines = 1)
-                                Text(
-                                    text = "👤 ${r.tenKhach.ifBlank { "Khách lẻ" }}${if (r.sdt.isNotBlank()) " • 📞 ${r.sdt}" else ""}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PosColors.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Bán ${r.ngayBan} • BH ${labelBaoHanh(r.baoHanhThang)} → đến ${r.hetHanVn} • HĐ #${r.idHdon % 1_000_000} • SL ${formatSo(r.soLuong)}",
-                                    fontSize = 11.sp,
-                                    color = PosColors.TextMuted,
-                                    maxLines = 2
-                                )
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(filtered.size, key = { filtered[it].idHdct }) { idx ->
+                            val r = filtered[idx]
+                            val days = r.soNgayConLai
+                            val c = when {
+                                days < 0 -> PosColors.Rose
+                                days <= 30 -> PosColors.Amber
+                                else -> PosColors.Emerald
                             }
-                            StatusPill(
-                                text = if (days < 0) "Hết BH" else "Còn $days ngày",
-                                color = c,
-                                filled = days in 0..30 || days < 0
-                            )
+                            val rowBg = if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f) else Color.Transparent
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(rowBg)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isCompact) {
+                                    Column(modifier = Modifier.weight(1.45f).padding(end = 6.dp)) {
+                                        Text(r.tenFood, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = "${r.tenKhach.ifBlank { "Khách lẻ" }}${if (r.sdt.isNotBlank()) " • ${r.sdt}" else ""} • #${r.idHdon % 1_000_000}",
+                                            fontSize = 10.5.sp,
+                                            color = PosColors.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(0.9f), horizontalAlignment = Alignment.End) {
+                                        Text(r.hetHanVn, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c, maxLines = 1, softWrap = false)
+                                        Text(if (days < 0) "Hết BH" else "Còn $days ngày", fontSize = 10.5.sp, color = c, maxLines = 1, softWrap = false)
+                                    }
+                                } else {
+                                    PosTableBodyCell("${idx + 1}", Modifier.width(32.dp), color = PosColors.TextMuted)
+                                    PosTableBodyCell("${r.tenFood} (×${formatSo(r.soLuong)})", Modifier.weight(1.35f), bold = true)
+                                    PosTableBodyCell(
+                                        text = "${r.tenKhach.ifBlank { "Khách lẻ" }}${if (r.sdt.isNotBlank()) " • ${r.sdt}" else ""}",
+                                        modifier = Modifier.weight(1.1f),
+                                        color = PosColors.TextSecondary
+                                    )
+                                    PosTableBodyCell("#${r.idHdon % 1_000_000}", Modifier.width(82.dp), color = PosColors.TextSecondary)
+                                    PosTableBodyCell(r.ngayBan, Modifier.width(96.dp), color = PosColors.TextSecondary)
+                                    PosTableBodyCell("${r.hetHanVn} (${labelBaoHanh(r.baoHanhThang)})", Modifier.width(96.dp), bold = true)
+                                    Box(modifier = Modifier.width(114.dp), contentAlignment = Alignment.CenterEnd) {
+                                        StatusPill(
+                                            text = if (days < 0) "Hết BH" else "Còn $days ngày",
+                                            color = c,
+                                            filled = days in 0..30 || days < 0,
+                                            fontSize = 10.5f
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                         }
                     }
                 }

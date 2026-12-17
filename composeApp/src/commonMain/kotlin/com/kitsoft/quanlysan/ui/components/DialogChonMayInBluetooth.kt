@@ -19,8 +19,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.config.ServerType
 import com.kitsoft.quanlysan.config.ShopPreferences
+import com.kitsoft.quanlysan.data.lan.PosLanClient
 import com.kitsoft.quanlysan.printer.BluetoothPrinter
+import com.kitsoft.quanlysan.printer.ClientPrintTarget
 import com.kitsoft.quanlysan.printer.InvoicePaperFormat
 import com.kitsoft.quanlysan.printer.PosPrinterService
 import com.kitsoft.quanlysan.printer.PrintMode
@@ -44,6 +48,7 @@ import kotlinx.coroutines.withContext
 fun DialogChonMayInBluetooth(
     paperFormat: InvoicePaperFormat = ShopPreferences.invoicePaperFormat,
     pendingReceipt: ReceiptData? = null,
+    copies: Int = 1,
     initialErrorMessage: String? = null,
     onDismiss: () -> Unit,
     onPrinterSelected: (BluetoothPrinter) -> Unit = {},
@@ -53,6 +58,26 @@ fun DialogChonMayInBluetooth(
     val scope = rememberCoroutineScope()
     val maxDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(320.dp)
     val supportsSystemPdf = remember { PosPrinterService.supportsSystemPdfPrint() }
+
+    val isClientMode = AppConfig.serverType == ServerType.MAY_QUAY
+    var clientPrintTarget by remember(isClientMode) {
+        val initialTarget = if (isClientMode) {
+            if (ShopPreferences.hasChosenClientPrintTarget) {
+                ShopPreferences.clientPrintTarget
+            } else if (!PosPrinterService.getLastConnectedPrinterAddress().isNullOrBlank() &&
+                PosPrinterService.hasBluetoothPermission() &&
+                PosPrinterService.isBluetoothEnabled()
+            ) {
+                ClientPrintTarget.LOCAL_BLUETOOTH
+            } else {
+                ClientPrintTarget.HOST_SERVER
+            }
+        } else {
+            ClientPrintTarget.LOCAL_BLUETOOTH
+        }
+        mutableStateOf(initialTarget)
+    }
+    val useRemoteHostPrint = isClientMode && clientPrintTarget == ClientPrintTarget.HOST_SERVER
 
     var hasPermission by remember { mutableStateOf(PosPrinterService.hasBluetoothPermission()) }
     var isBtEnabled by remember { mutableStateOf(PosPrinterService.isBluetoothEnabled()) }
@@ -84,8 +109,12 @@ fun DialogChonMayInBluetooth(
         }
     }
 
-    // Tự động hỏi quyền Bluetooth / nhắc bật Bluetooth và quét liên tục danh sách thiết bị ở gần khi hộp thoại mở
-    LaunchedEffect(Unit) {
+    // Tự động hỏi quyền Bluetooth / nhắc bật Bluetooth và quét liên tục danh sách thiết bị ở gần khi chọn chế độ Bluetooth cục bộ
+    LaunchedEffect(useRemoteHostPrint) {
+        if (useRemoteHostPrint) {
+            isScanning = false
+            return@LaunchedEffect
+        }
         PosPrinterService.requestBluetoothPermission()
         var ticks = 0
         while (true) {
@@ -109,6 +138,31 @@ fun DialogChonMayInBluetooth(
     }
 
     fun connectAndPrintOrSave(targetAddr: String = selectedAddr, testOnly: Boolean = false) {
+        if (useRemoteHostPrint) {
+            ShopPreferences.saveClientPrintTarget(ClientPrintTarget.HOST_SERVER, markChosen = true)
+            if (pendingReceipt != null && !pendingReceipt.daThuTien && pendingReceipt.idBan > 0L) {
+                isPrinting = true
+                statusBanner = null
+                scope.launch {
+                    val res = PosLanClient.sendTinhTienCommandToHost(pendingReceipt.idBan)
+                    isPrinting = false
+                    res.onSuccess { msg ->
+                        onPrintCompleted(msg)
+                        onDismiss()
+                    }.onFailure { err ->
+                        statusBanner = false to (err.message ?: "Không gửi được lệnh Tính tiền về Máy chủ!")
+                    }
+                }
+            } else {
+                onPrintCompleted("Đã lưu chế độ để Máy chủ tự in khi nhận lệnh Tính tiền / Thu tiền!")
+                onDismiss()
+            }
+            return
+        }
+
+        if (isClientMode) {
+            ShopPreferences.saveClientPrintTarget(ClientPrintTarget.LOCAL_BLUETOOTH, markChosen = true)
+        }
         val addr = targetAddr.trim()
         if (addr.isEmpty()) {
             statusBanner = false to "Vui lòng chạm chọn 1 máy in Bluetooth trong danh sách bên dưới!"
@@ -132,17 +186,21 @@ fun DialogChonMayInBluetooth(
             val res = if (testOnly || pendingReceipt == null) {
                 PosPrinterService.printQuickTest(
                     deviceAddress = addr,
-                    printMode = selectedPrintMode
+                    printMode = selectedPrintMode,
+                    paperFormat = paperFormat
                 )
             } else {
+                val safeCopies = copies.coerceIn(1, 10)
                 val tagged = pendingReceipt.copy(
                     paperFormatCode = paperFormat.code,
-                    isTabularInvoiceLayout = false
+                    isTabularInvoiceLayout = pendingReceipt.isTabularInvoiceLayout ||
+                        com.kitsoft.quanlysan.config.ShopPreferences.isTabularLayoutPreferred()
                 )
                 PosPrinterService.printReceipt(
                     deviceAddress = addr,
                     receipt = tagged,
-                    printMode = selectedPrintMode
+                    printMode = selectedPrintMode,
+                    copies = safeCopies
                 )
             }
             isPrinting = false
@@ -152,7 +210,8 @@ fun DialogChonMayInBluetooth(
                 if (testOnly && pendingReceipt == null) {
                     statusBanner = true to "Đã in thử thành công & ghi nhớ '${chosenPrinter.name}' làm mặc định!"
                 } else {
-                    onPrintCompleted("Đã kết nối '${chosenPrinter.name}' (đã nhớ mặc định) & in ${paperFormat.badgeLabel}!")
+                    val copyLabel = if (copies > 1) " ($copies phiếu)" else ""
+                    onPrintCompleted("Đã kết nối '${chosenPrinter.name}' & in ${paperFormat.badgeLabel}$copyLabel!")
                     onDismiss()
                 }
             }.onFailure { err ->
@@ -166,7 +225,8 @@ fun DialogChonMayInBluetooth(
         onDismiss()
         scope.launch {
             PosPrinterService.printOrExportPdf(
-                rec.copy(paperFormatCode = paperFormat.code)
+                rec.copy(paperFormatCode = paperFormat.code),
+                copies = copies.coerceIn(1, 10)
             )
         }
     }
@@ -217,7 +277,7 @@ fun DialogChonMayInBluetooth(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Chọn máy in Bluetooth (${paperFormat.shortLabel})",
+                                text = if (isClientMode) "Chọn nơi in trên Máy con" else "Chọn máy in Bluetooth (${paperFormat.shortLabel})",
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
@@ -280,7 +340,69 @@ fun DialogChonMayInBluetooth(
                         }
                     }
 
-                    if (!hasPermission) {
+                    if (isClientMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ClientPrintTarget.entries.forEach { target ->
+                                val isSel = clientPrintTarget == target
+                                Surface(
+                                    onClick = {
+                                        clientPrintTarget = target
+                                        ShopPreferences.saveClientPrintTarget(target, markChosen = true)
+                                        statusBanner = null
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSel) PosColors.Emerald else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(
+                                        width = if (isSel) 1.4.dp else 1.dp,
+                                        color = if (isSel) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = target.shortLabel,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (useRemoteHostPrint) {
+                        val hostLabel = AppConfig.mayQuayName.ifBlank { AppConfig.mayQuayHost }
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = PosColors.EmeraldBg.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "🖥️ Đang chọn in qua Máy chủ: $hostLabel",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PosColors.EmeraldDark
+                                )
+                                Text(
+                                    text = "Lựa chọn này được tự động ghi nhớ cho các lần in sau. Nếu máy con có kết nối máy in Bluetooth riêng, chọn '📱 In Bluetooth máy này' ở trên.",
+                                    fontSize = 11.5.sp,
+                                    color = PosColors.TextSecondary
+                                )
+                            }
+                        }
+                    } else if (!hasPermission) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = PosColors.RoseBg.copy(alpha = 0.65f),
@@ -514,7 +636,7 @@ fun DialogChonMayInBluetooth(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (pendingReceipt == null) {
+                        if (pendingReceipt == null && !useRemoteHostPrint) {
                             OutlinedButton(
                                 onClick = { connectAndPrintOrSave(selectedAddr, testOnly = true) },
                                 enabled = !isPrinting && selectedAddr.isNotBlank() && hasPermission && isBtEnabled,
@@ -529,7 +651,7 @@ fun DialogChonMayInBluetooth(
                                     softWrap = false
                                 )
                             }
-                        } else if (supportsSystemPdf) {
+                        } else if (pendingReceipt != null && supportsSystemPdf && !useRemoteHostPrint) {
                             OutlinedButton(
                                 onClick = { fallbackSystemPrint() },
                                 enabled = !isPrinting,
@@ -559,7 +681,7 @@ fun DialogChonMayInBluetooth(
 
                         Button(
                             onClick = { connectAndPrintOrSave(selectedAddr, testOnly = false) },
-                            enabled = !isPrinting && selectedAddr.isNotBlank() && hasPermission && isBtEnabled,
+                            enabled = !isPrinting && (useRemoteHostPrint || (selectedAddr.isNotBlank() && hasPermission && isBtEnabled)),
                             colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1.35f).height(44.dp)
@@ -571,12 +693,16 @@ fun DialogChonMayInBluetooth(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Đang kết nối...", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text("Đang gửi in...", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             } else {
                                 Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (pendingReceipt != null) "Kết nối & In ngay" else "Lưu mặc định",
+                                    text = when {
+                                        useRemoteHostPrint && pendingReceipt != null -> "In trên Máy chủ"
+                                        pendingReceipt != null -> "Kết nối & In ngay"
+                                        else -> "Lưu mặc định"
+                                    },
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,

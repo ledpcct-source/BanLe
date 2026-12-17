@@ -80,14 +80,17 @@ enum class TinhNang(
  */
 object OperatingMode {
     /**
-     * Phiên bản phát hành Public v1: Khóa cố định chế độ "Bán hàng đơn (Phiếu Hóa Đơn)" (BAN_HANG_DON),
-     * không hiển thị hộp thoại hỏi chế độ lần đầu và không cho phép chuyển sang chế độ khác.
+     * Tự động đồng bộ theo biến `AppConfig.IS_PRODUCTION_BUILD` (`AppConfig.IS_PRODUCTION_MODE`):
+     * - Khi `true` (Build Production): Khóa cố định chỉ cho dùng chế độ cực đơn giản "Bán hàng đơn (Phiếu Hóa Đơn)" (`BAN_HANG_DON`),
+     *   không hiển thị hộp thoại hỏi chế độ lần đầu và không cho phép chuyển sang chế độ khác.
+     * - Khi `false` (Build Test): Mở đầy đủ cả 4 chế độ vận hành để chọn và test.
      */
-    const val LOCK_PUBLIC_SINGLE_INVOICE_MODE: Boolean = true
+    val LOCK_PUBLIC_SINGLE_INVOICE_MODE: Boolean
+        get() = AppConfig.IS_PRODUCTION_MODE
 
     private const val KEY_MODE = "APP_OPERATING_MODE_V1"
     private const val KEY_FLAGS = "APP_OPERATING_FLAGS_V1"
-    private const val KEY_CHOSEN = "APP_OPERATING_MODE_CHOSEN_V1"
+    private const val KEY_CHOSEN = "APP_OPERATING_MODE_USER_CHOSEN_V2"
 
     var cheDo by mutableStateOf(CheDoVanHanh.BAN_HANG_DON)
         private set
@@ -214,9 +217,9 @@ object OperatingMode {
         persistSafe(snap)
     }
 
-    /** Áp cấu hình nhận từ Máy quầy (điện thoại đi theo máy chủ) */
+    /** Áp cấu hình nhận từ Máy quầy (điện thoại Máy con đi theo chế độ vận hành của Máy chủ) */
     fun applyFromServer(modeCode: String, flagsRaw: String) {
-        if (LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
+        if (LOCK_PUBLIC_SINGLE_INVOICE_MODE && AppConfig.serverType != ServerType.MAY_QUAY) {
             val snap = buildPresetSnapshot(CheDoVanHanh.BAN_HANG_DON)
             applySnapshotInMemory(snap)
             persistSafe(snap)
@@ -238,7 +241,6 @@ object OperatingMode {
                 val loadedFlags = if (rawFlags.isNotBlank()) decodeFlags(rawFlags, fixedMode) else presetFlags(fixedMode)
                 val snap = ModeSnapshot(cheDo = fixedMode, flags = loadedFlags, daChonCheDo = true)
                 applySnapshotInMemory(snap)
-                persistSafe(snap)
                 return@runCatching
             }
             val savedMode = KitStorage.getString(KEY_MODE, "")

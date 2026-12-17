@@ -38,6 +38,8 @@ import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.theme.headerGradientBrush
 import com.kitsoft.quanlysan.ui.components.ChiPhiVaLoiNhuanTabContent
+import com.kitsoft.quanlysan.ui.components.HoaDonPrintTrackingTableCard
+import com.kitsoft.quanlysan.ui.components.InvoicePrintLogInlineSection
 import com.kitsoft.quanlysan.ui.components.formatMoney
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.containsVietnamese
@@ -73,11 +75,12 @@ fun BaoCaoScreen(
     val vatTuList by KhoRepository.vatTuList.collectAsState()
     val staffSummaries by NhanSuRepository.staffSummaries.collectAsState()
 
-    var reportSubTab by remember { mutableStateOf(0) } // 0: Tổng quan, 1: Chi tiết Doanh thu & KM, 2: Thống kê Hủy món, 3: Chi phí & Lợi nhuận ròng
+    var reportSubTab by remember { mutableStateOf(0) } // 0: Tổng quan, 1: Chi tiết Doanh thu & KM, 2: Thống kê Hủy món, 3: Chi phí & Lợi nhuận ròng, 4: Theo dõi in hóa đơn
     var rangeIndex by remember { mutableStateOf(0) }   // 0: Hôm nay, 1: 7 ngày, 2: 30 ngày, 3: Tất cả
     var detailReport by remember { mutableStateOf(DoanhThuKhuyenMaiReport()) }
     var huyReport by remember { mutableStateOf(ThongKeHuyMonReport()) }
     var loiNhuanReport by remember { mutableStateOf(LoiNhuanRongReport()) }
+    var printLogs by remember { mutableStateOf<List<HoaDonPrintLogRow>>(emptyList()) }
     var huyReportError by remember { mutableStateOf<String?>(null) }
     var isLoadingDetail by remember { mutableStateOf(false) }
     var viewingInvoice by remember { mutableStateOf<PaidInvoiceReportRow?>(null) }
@@ -108,6 +111,9 @@ fun BaoCaoScreen(
         }
         repository.getBaoCaoLoiNhuanRong(fromMs, toMs).onSuccess { rep ->
             loiNhuanReport = rep
+        }
+        repository.getLichSuInHoaDon(idHdon = 0L, fromEpochMs = fromMs, toEpochMs = toMs, limit = 300).onSuccess { logs ->
+            printLogs = logs
         }
         isLoadingDetail = false
     }
@@ -232,6 +238,7 @@ fun BaoCaoScreen(
                                 0 -> "TỔNG DOANH THU ĐÃ THU HÔM NAY"
                                 1 -> "BÁO CÁO CHI TIẾT DOANH THU ĐÃ THU & KHUYẾN MÃI"
                                 3 -> "LỢI NHUẬN RÒNG (SAU TRỪ GIÁ VỐN, LƯƠNG, MẶT BẰNG, ĐIỆN NƯỚC)"
+                                4 -> "LỊCH SỬ IN HÓA ĐƠN (THEO ID_HDON)"
                                 else -> "THỐNG KÊ MÓN ĐÃ HỦY (ID_NVIEN_HUY)"
                             },
                             fontSize = 11.5.sp,
@@ -244,6 +251,7 @@ fun BaoCaoScreen(
                                 0 -> formatMoney(kpi.daThuHomNay)
                                 1 -> formatMoney(detailReport.tongDoanhThuThucThu)
                                 3 -> (if (loiNhuanReport.loiNhuanRong >= 0L) "+" else "") + formatMoney(loiNhuanReport.loiNhuanRong)
+                                4 -> "${printLogs.size} lượt in"
                                 else -> formatMoney(huyReport.tongTienHuy)
                             },
                             fontSize = if (windowInfo.isDesktop) 30.sp else 25.sp,
@@ -344,9 +352,35 @@ fun BaoCaoScreen(
                 color = PosColors.Emerald,
                 onClick = { reportSubTab = 3 }
             )
+            FilterPill(
+                label = "🖨️ Theo dõi in (${printLogs.size})",
+                selected = reportSubTab == 4,
+                color = PosColors.Blue,
+                onClick = { reportSubTab = 4 }
+            )
         }
 
-        if (reportSubTab == 3) {
+        if (reportSubTab == 4) {
+            Row(
+                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    0 to "📅 Hôm nay",
+                    1 to "🗓️ 7 ngày qua",
+                    2 to "📆 30 ngày qua",
+                    3 to "♾️ Toàn bộ lịch sử"
+                ).forEach { (idx, label) ->
+                    FilterPill(
+                        label = label,
+                        selected = rangeIndex == idx,
+                        onClick = { rangeIndex = idx }
+                    )
+                }
+            }
+            HoaDonPrintTrackingTableCard(printLogs = printLogs)
+        } else if (reportSubTab == 3) {
             ChiPhiVaLoiNhuanTabContent(
                 report = loiNhuanReport,
                 rangeIndex = rangeIndex,
@@ -1015,6 +1049,14 @@ private fun DoanhThuKhuyenMaiDetailContent(
                                             fontSize = 13.5.sp
                                         )
                                         StatusPill(text = "Chờ thu tiền", color = PosColors.Orange, filled = false, fontSize = 10f)
+                                        if (inv.soLanIn > 0) {
+                                            StatusPill(
+                                                text = "🖨️ ${inv.soLanIn} lần",
+                                                color = if (inv.soLanIn > 1) PosColors.Amber else PosColors.Blue,
+                                                filled = false,
+                                                fontSize = 9.5f
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = buildString {
@@ -1140,6 +1182,14 @@ private fun DoanhThuKhuyenMaiDetailContent(
                                                 fontSize = 9.5f
                                             )
                                         }
+                                        if (inv.soLanIn > 0) {
+                                            StatusPill(
+                                                text = "🖨️ ${inv.soLanIn} lần",
+                                                color = if (inv.soLanIn > 1) PosColors.Amber else PosColors.Blue,
+                                                filled = false,
+                                                fontSize = 9.5f
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = buildString {
@@ -1203,6 +1253,15 @@ private fun DialogChiTietHoaDonDaThu(
     var showVoidConfirm by remember { mutableStateOf(false) }
     var voidReason by remember { mutableStateOf("") }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var invoicePrintLogs by remember(invoice.idHdon) { mutableStateOf<List<HoaDonPrintLogRow>>(emptyList()) }
+
+    LaunchedEffect(invoice.idHdon) {
+        if (invoice.idHdon > 0L) {
+            repository.getLichSuInHoaDon(idHdon = invoice.idHdon, limit = 100).onSuccess { logs ->
+                invoicePrintLogs = logs
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -1346,6 +1405,10 @@ private fun DialogChiTietHoaDonDaThu(
                             fontWeight = FontWeight.ExtraBold,
                             color = if (invoice.daThuTien) PosColors.EmeraldDark else PosColors.Orange
                         )
+                    }
+
+                    if (invoice.idHdon > 0L) {
+                        InvoicePrintLogInlineSection(logs = invoicePrintLogs)
                     }
 
                     if (actionError != null) {

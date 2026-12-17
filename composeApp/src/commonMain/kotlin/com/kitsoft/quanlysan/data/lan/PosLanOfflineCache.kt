@@ -90,8 +90,13 @@ object PosLanOfflineCache {
 
     fun applyOfflineMoSan(idBan: Long, tenKhach: String, sdt: String, gioBd: String): Long {
         val tempHdon = Clock.System.now().toEpochMilliseconds()
+        val menus = loadMenus()
+        var targetDefaultMon: D_FOOD_MON? = null
         val sans = loadSans().map { s ->
             if (s.idBan == idBan) {
+                targetDefaultMon = s.resolveMonMacDinh(menus)
+                val effGio = s.effectiveDonGiaGioHienTai(menus)
+                val normalDefault = targetDefaultMon?.takeIf { !it.isTinhGio }
                 s.copy(
                     tinhTrangStr = "DANG_THUE",
                     idHdonHienTai = if (s.idHdonHienTai > 0L) s.idHdonHienTai else tempHdon,
@@ -99,20 +104,38 @@ object PosLanOfflineCache {
                     sdtKhach = sdt,
                     tgBatDau = gioBd.ifBlank { "Vừa mở" },
                     thoiGianDaChoi = "0h 01m",
-                    tongTienTamTinh = s.donGiaGio
+                    soLuongMon = if (normalDefault != null) 1 else 0,
+                    tongTienTamTinh = effGio + (normalDefault?.donGia ?: 0L)
                 )
             } else s
         }
         saveSans(sans)
         val updatedSan = sans.firstOrNull { it.idBan == idBan }
+        val effGio = updatedSan?.effectiveDonGiaGioHienTai(menus) ?: 0L
+        val normalDefault = targetDefaultMon?.takeIf { !it.isTinhGio }
+        val initItems = if (normalDefault != null) {
+            listOf(
+                D_FOOD_HDON_CTIET(
+                    idHdct = tempHdon + 1L,
+                    idHdon = updatedSan?.idHdonHienTai ?: tempHdon,
+                    idFood = normalDefault.idFood,
+                    tenFood = normalDefault.tenFood,
+                    dviTinh = normalDefault.dviTinh,
+                    donGia = normalDefault.donGia,
+                    soLuong = 1.0,
+                    thanhTienDb = normalDefault.donGia
+                )
+            )
+        } else (loadChiTiet(idBan)?.chiTietMon ?: emptyList())
+        val initDv = initItems.sumOf { it.thanhTien }
         saveChiTiet(
             idBan,
             ChiTietSanResponse(
                 san = updatedSan,
-                chiTietMon = loadChiTiet(idBan)?.chiTietMon ?: emptyList(),
-                tienGio = updatedSan?.donGiaGio ?: 0L,
-                tienDichVu = 0L,
-                tongTien = updatedSan?.donGiaGio ?: 0L
+                chiTietMon = initItems,
+                tienGio = effGio,
+                tienDichVu = initDv,
+                tongTien = effGio + initDv
             )
         )
         return updatedSan?.idHdonHienTai ?: tempHdon
@@ -191,10 +214,11 @@ object PosLanOfflineCache {
 
     private fun recalcAndSave(idBan: Long, items: List<D_FOOD_HDON_CTIET>) {
         val sans = loadSans()
+        val menus = loadMenus()
         val san = sans.firstOrNull { it.idBan == idBan }
         val tienDv = items.sumOf { it.thanhTien }
         val sumQty = items.sumOf { it.soLuong }.toInt()
-        val tienGio = san?.donGiaGio ?: 0L
+        val tienGio = san?.effectiveDonGiaGioHienTai(menus) ?: 0L
         val updatedSans = sans.map { s ->
             if (s.idBan == idBan) {
                 s.copy(

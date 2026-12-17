@@ -30,8 +30,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.data.SanRepository
+import com.kitsoft.quanlysan.model.D_FOOD_MON_CA
 import com.kitsoft.quanlysan.model.filterDecimalInput
 import com.kitsoft.quanlysan.model.formatSo
+import com.kitsoft.quanlysan.model.parseHHmmToMinuteOfDay
 import com.kitsoft.quanlysan.model.toSoDouble
 import com.kitsoft.quanlysan.theme.ThemePreferences
 import kotlinx.coroutines.delay
@@ -115,6 +117,7 @@ fun DialogThemMonDichVu(
     var tenNcc by remember(monToEdit) { mutableStateOf(monToEdit?.tenNcc ?: "") }
     var quanLyTon by remember(monToEdit) { mutableStateOf((monToEdit?.quanLyTon ?: 1) != 0) }
     var khungGio by remember(monToEdit) { mutableStateOf(monToEdit?.khungGio == 1) }
+    var danhSachCa by remember(monToEdit) { mutableStateOf(monToEdit?.danhSachCa ?: emptyList()) }
     var giaDong by remember(monToEdit) { mutableStateOf(monToEdit?.isGiaDong ?: false) }
     var ghiChu by remember(monToEdit) { mutableStateOf(monToEdit?.ghiChu ?: "") }
     var hinhAnh by remember(monToEdit) { mutableStateOf(monToEdit?.hinhAnh ?: "") }
@@ -164,7 +167,7 @@ fun DialogThemMonDichVu(
     // Danh sách đơn vị tính chuẩn Web + phổ biến tại quán
     val danhSachDVT = remember(initialDviTinh) {
         (listOf(
-            "Ly", "Chai", "Lon", "Tô", "Phần", "Đĩa", "Ổ", "Gói", "Bịch",
+            "Giờ", "Ly", "Chai", "Lon", "Tô", "Phần", "Đĩa", "Ổ", "Gói", "Bịch",
             "Cái", "Hộp", "Đôi", "Bộ", "Cây", "Ống", "Áo", "Túi", "Quả", "Kg", "Lần"
         ) + listOfNotNull(initialDviTinh.trim().takeIf { it.isNotBlank() })).distinct()
     }
@@ -197,6 +200,24 @@ fun DialogThemMonDichVu(
             errorMessage = "Đơn giá không được âm!"
             return
         }
+        val cleanedCaList = if (khungGio) {
+            danhSachCa.mapIndexed { idx, ca ->
+                val bd = ca.gioBatDau.trim()
+                val kt = ca.gioKetThuc.trim()
+                if (parseHHmmToMinuteOfDay(bd, isEnd = false) == null || parseHHmmToMinuteOfDay(kt, isEnd = true) == null) {
+                    errorMessage = "Khung giờ ở ca #${idx + 1} không hợp lệ! Vui lòng nhập định dạng HH:mm (VD: 06:00, 17:00, 23:00)."
+                    return
+                }
+                ca.copy(
+                    tenCa = ca.tenCa.trim().ifBlank { "Ca ${idx + 1}" },
+                    gioBatDau = bd,
+                    gioKetThuc = kt,
+                    donGiaGio = ca.donGiaGio.coerceAtLeast(0L),
+                    thuApDung = ca.thuApDung.trim().ifBlank { "ALL" }
+                )
+            }
+        } else emptyList()
+
         if (donGia > 0L) {
             RecentPriceHistory.recordPrice(donGia)
         }
@@ -244,7 +265,8 @@ fun DialogThemMonDichVu(
                         tenNcc = if (isDirectStockConfig) tenNcc.trim() else null,
                         quanLyTon = if (isDirectStockConfig) qltInt else -1,
                         giaDong = giaDong,
-                        hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else null
+                        hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else null,
+                        danhSachCa = cleanedCaList
                     ).let { r ->
                         if (r.isSuccess && (isShopMode || com.kitsoft.quanlysan.config.OperatingMode.maVach)) {
                             com.kitsoft.quanlysan.data.KhoRepository.capNhatThongTinShop(
@@ -271,7 +293,8 @@ fun DialogThemMonDichVu(
                         tenNcc = tenNcc.trim(),
                         quanLyTon = if (isDirectStockConfig) qltInt else 1,
                         giaDong = giaDong,
-                        hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else ""
+                        hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else "",
+                        danhSachCa = cleanedCaList
                     ).also {
                         if (it.isSuccess && isDirectStockConfig) {
                             com.kitsoft.quanlysan.data.KhoRepository.refreshAll()
@@ -883,42 +906,253 @@ fun DialogThemMonDichVu(
                     }
                 }
 
-                // Trường 5: Checkbox Tính theo khung giờ (ẩn ở mô hình Shop / Chỉ bán hàng không tính giờ)
-                if (!isShopMode && !com.kitsoft.quanlysan.config.OperatingMode.isRevenueOnly) Surface(
+                // Trường 5: Checkbox Tính tiền theo giờ / theo ca (hiện ở mọi chế độ có Sơ đồ bàn/sân)
+                if (!isShopMode && !com.kitsoft.quanlysan.config.OperatingMode.isSingleOrderMode) Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (khungGio) EmeraldLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                     border = BorderStroke(1.dp, if (khungGio) EmeraldBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { khungGio = !khungGio }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Checkbox(
-                            checked = khungGio,
-                            onCheckedChange = { khungGio = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = EmeraldPrimary,
-                                checkmarkColor = Color.White
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val next = !khungGio
+                                    khungGio = next
+                                    if (next) {
+                                        if (dviTinh == "Chai" || dviTinh == "Ly") dviTinh = "Giờ"
+                                        quanLyTon = false
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Checkbox(
+                                checked = khungGio,
+                                onCheckedChange = { next ->
+                                    khungGio = next
+                                    if (next) {
+                                        if (dviTinh == "Chai" || dviTinh == "Ly") dviTinh = "Giờ"
+                                        quanLyTon = false
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = EmeraldPrimary,
+                                    checkmarkColor = Color.White
+                                )
                             )
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Tính theo khung giờ",
-                                fontSize = (13.5 * fontScale).sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (khungGio) EmeraldDark else MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Đánh dấu món/dịch vụ này được tính giá theo các khung giờ thời gian",
-                                fontSize = (11.5 * fontScale).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tính tiền theo giờ / theo ca",
+                                    fontSize = (13.5 * fontScale).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (khungGio) EmeraldDark else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Dùng gán làm món mặc định cho Bàn/Sân để tự động tính tiền giờ linh hoạt theo từng ca",
+                                    fontSize = (11.5 * fontScale).sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (khungGio) {
+                            HorizontalDivider(color = EmeraldBorder.copy(alpha = 0.7f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "⏱️ Bảng giá theo ca (${danhSachCa.size}):",
+                                    fontSize = (12 * fontScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = EmeraldDark,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = EmeraldPrimary,
+                                    modifier = Modifier.clickable {
+                                        val basePrice = donGiaStr.filter { it.isDigit() }.toLongOrNull() ?: 80_000L
+                                        danhSachCa = danhSachCa + D_FOOD_MON_CA(
+                                            tenCa = "Ca ${danhSachCa.size + 1}",
+                                            gioBatDau = if (danhSachCa.isEmpty()) "06:00" else "17:00",
+                                            gioKetThuc = if (danhSachCa.isEmpty()) "17:00" else "23:00",
+                                            donGiaGio = basePrice,
+                                            thuApDung = "ALL"
+                                        )
+                                    }
+                                ) {
+                                    Text(
+                                        text = "+ Thêm ca",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                                if (danhSachCa.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, EmeraldPrimary),
+                                        modifier = Modifier.clickable {
+                                            val basePrice = (donGiaStr.filter { it.isDigit() }.toLongOrNull() ?: 100_000L).coerceAtLeast(10_000L)
+                                            val peakPrice = ((basePrice * 13L) / 10L / 1000L) * 1000L
+                                            danhSachCa = listOf(
+                                                D_FOOD_MON_CA(tenCa = "Ca ngày", gioBatDau = "06:00", gioKetThuc = "17:00", donGiaGio = basePrice, thuApDung = "ALL"),
+                                                D_FOOD_MON_CA(tenCa = "Ca tối", gioBatDau = "17:00", gioKetThuc = "23:00", donGiaGio = peakPrice, thuApDung = "ALL")
+                                            )
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "⚡ Tạo mẫu Ca ngày / Ca tối",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EmeraldDark,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (danhSachCa.isEmpty()) {
+                                Text(
+                                    text = "Chưa chia ca riêng — hệ thống sẽ tính đồng giá theo Đơn giá bán ở trên cho mọi khung giờ.",
+                                    fontSize = 11.sp,
+                                    color = EmeraldDark.copy(alpha = 0.85f)
+                                )
+                            } else {
+                                danhSachCa.forEachIndexed { idx, ca ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, EmeraldBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = ca.tenCa,
+                                                    onValueChange = { v ->
+                                                        danhSachCa = danhSachCa.toMutableList().also { it[idx] = ca.copy(tenCa = v) }
+                                                    },
+                                                    label = { Text("Tên ca", fontSize = 11.sp) },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = if (ca.donGiaGio == 0L) "" else ca.donGiaGio.toString(),
+                                                    onValueChange = { raw ->
+                                                        val num = raw.filter { it.isDigit() }.take(10).toLongOrNull() ?: 0L
+                                                        danhSachCa = danhSachCa.toMutableList().also { it[idx] = ca.copy(donGiaGio = num) }
+                                                    },
+                                                    visualTransformation = MoneyThousandVisualTransformation,
+                                                    label = { Text("Giá/giờ", fontSize = 11.sp) },
+                                                    suffix = { Text("đ/h", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EmeraldPrimary) },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1.1f)
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        danhSachCa = danhSachCa.filterIndexed { i, _ -> i != idx }
+                                                    },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa ca", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = ca.gioBatDau,
+                                                    onValueChange = { v ->
+                                                        danhSachCa = danhSachCa.toMutableList().also { it[idx] = ca.copy(gioBatDau = v.take(5)) }
+                                                    },
+                                                    label = { Text("Từ giờ", fontSize = 11.sp) },
+                                                    placeholder = { Text("06:00", fontSize = 11.sp) },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = ca.gioKetThuc,
+                                                    onValueChange = { v ->
+                                                        danhSachCa = danhSachCa.toMutableList().also { it[idx] = ca.copy(gioKetThuc = v.take(5)) }
+                                                    },
+                                                    label = { Text("Đến giờ", fontSize = 11.sp) },
+                                                    placeholder = { Text("17:00", fontSize = 11.sp) },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                val dayPresets = listOf(
+                                                    "ALL" to "Mọi ngày",
+                                                    "2,3,4,5,6" to "T2 – T6",
+                                                    "7,CN" to "T7 – CN"
+                                                )
+                                                dayPresets.forEach { (code, label) ->
+                                                    val sel = ca.thuApDung.trim().equals(code, ignoreCase = true) ||
+                                                        (code == "ALL" && ca.thuApDung.isBlank())
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = if (sel) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                                        modifier = Modifier.clickable {
+                                                            danhSachCa = danhSachCa.toMutableList().also { it[idx] = ca.copy(thuApDung = code) }
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = label,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "💡 Các khung giờ ngoài ca sẽ tự động áp dụng Đơn giá bán mặc định ở trên.",
+                                    fontSize = 11.sp,
+                                    color = EmeraldDark.copy(alpha = 0.85f)
+                                )
+                            }
                         }
                     }
                 }

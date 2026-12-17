@@ -112,6 +112,7 @@ data class D_FOOD_BAN(
     @SerialName("so_LUONG_MON") val soLuongMon: Int = 0,
     @SerialName("tong_TIEN_TAM_TINH") val tongTienTamTinh: Long = 0,
     @SerialName("ten_KVUC") val tenKvuc: String = "",
+    @SerialName("id_MON_MDINH") val idMonMdinh: Long = 0L,
     @SerialName("ten_MON_MDINH") val monMacDinh: String = "",
     @SerialName("is_MANGVE") val isMangVe: Int = 0,
     @SerialName("stt") val stt: Int = 0,
@@ -136,6 +137,7 @@ data class D_FOOD_BAN(
     val SO_LUONG_MON: Int get() = soLuongMon
     val TONG_TIEN_TAM_TINH: Long get() = tongTienTamTinh
     val TEN_KVUC: String get() = tenKvuc
+    val ID_MON_MDINH: Long get() = idMonMdinh
     val TEN_MON_MDINH: String get() = monMacDinh
     val IS_MANGVE: Int get() = isMangVe
     val STT: Int get() = stt
@@ -150,6 +152,43 @@ data class D_FOOD_BAN(
         "DAT_TRUOC" -> TinhTrangSan.DAT_TRUOC
         "BAO_TRI" -> TinhTrangSan.BAO_TRI
         else -> TinhTrangSan.TRONG
+    }
+
+    /**
+     * Tra cứu món mặc định đã gán cho bàn/sân (ưu tiên theo idMonMdinh, fallback theo tên món)
+     */
+    fun resolveMonMacDinh(menuList: List<D_FOOD_MON>): D_FOOD_MON? {
+        if (idMonMdinh > 0L) {
+            menuList.firstOrNull { it.idFood == idMonMdinh }?.let { return it }
+        }
+        val cleanName = monMacDinh.trim()
+        if (cleanName.isNotEmpty()) {
+            return menuList.firstOrNull { it.tenFood.trim().equals(cleanName, ignoreCase = true) }
+        }
+        return null
+    }
+
+    /**
+     * Kiểm tra bàn/sân có đang ưu tiên tính giờ theo món mặc định (món có tính giờ theo ca) không
+     */
+    fun hasHourlyDefaultMon(menuList: List<D_FOOD_MON>): Boolean =
+        resolveMonMacDinh(menuList)?.isTinhGio == true
+
+    /**
+     * Bàn/sân có tính tiền theo giờ (theo món mặc định tính giờ theo ca hoặc đơn giá giờ cố định của bàn)
+     */
+    fun isBanTinhGio(menuList: List<D_FOOD_MON>): Boolean =
+        hasHourlyDefaultMon(menuList) || donGiaGio > 0L
+
+    /**
+     * Đơn giá giờ hiệu lực tại thời điểm hiện tại (ưu tiên món mặc định tính giờ theo ca nếu có)
+     */
+    fun effectiveDonGiaGioHienTai(menuList: List<D_FOOD_MON>): Long {
+        val defaultMon = resolveMonMacDinh(menuList)
+        if (defaultMon != null && defaultMon.isTinhGio) {
+            return defaultMon.donGiaGioHienTai()
+        }
+        return donGiaGio
     }
 }
 
@@ -195,7 +234,8 @@ object D_FOOD_BANSerializer : KSerializer<D_FOOD_BAN> {
             soLuongMon = findInt("SO_LUONG_MON", "so_LUONG_MON", "soLuongMon", "so_luong_mon"),
             tongTienTamTinh = findLong("TONG_TIEN_TAM_TINH", "tong_TIEN_TAM_TINH", "tongTienTamTinh", "tong_tien_tam_tinh"),
             tenKvuc = findString("TEN_KVUC", "ten_KVUC", "tenKvuc", "ten_kvuc"),
-            monMacDinh = findString("TEN_MON_MDINH", "ten_MON_MDINH", "monMacDinh", "ten_mon_mdinh"),
+            idMonMdinh = findLong("ID_MON_MDINH", "id_MON_MDINH", "idMonMdinh", "id_mon_mdinh"),
+            monMacDinh = findString("TEN_MON_MDINH", "ten_MON_MDINH", "monMacDinh", "ten_mon_mdinh", "tenMonMdinh"),
             isMangVe = findInt("IS_MANGVE", "is_MANGVE", "isMangVe", "is_mangve"),
             stt = findInt("STT", "stt"),
             kichThuoc = findString("KICH_THUOC", "kich_THUOC", "kichThuoc", "kich_thuoc"),
@@ -237,7 +277,10 @@ object D_FOOD_BANSerializer : KSerializer<D_FOOD_BAN> {
             put("tongTienTamTinh", value.tongTienTamTinh)
             put("ten_KVUC", value.tenKvuc)
             put("tenKvuc", value.tenKvuc)
+            put("id_MON_MDINH", value.idMonMdinh)
+            put("idMonMdinh", value.idMonMdinh)
             put("ten_MON_MDINH", value.monMacDinh)
+            put("tenMonMdinh", value.monMacDinh)
             put("monMacDinh", value.monMacDinh)
             put("is_MANGVE", value.isMangVe)
             put("IS_MANGVE", value.isMangVe)
@@ -253,6 +296,130 @@ object D_FOOD_BANSerializer : KSerializer<D_FOOD_BAN> {
         }
         jsonOutput.encodeJsonElement(jo)
     }
+}
+
+/**
+ * Khung giờ / Ca tính tiền cho món dịch vụ tính theo giờ (VD: Ca sáng 06:00-17:00, Ca tối 17:00-22:00)
+ */
+@Serializable
+data class D_FOOD_MON_CA(
+    val idCa: Long = 0L,
+    val idFood: Long = 0L,
+    val tenCa: String = "",
+    val gioBatDau: String = "06:00",
+    val gioKetThuc: String = "17:00",
+    val donGiaGio: Long = 0L,
+    val thuApDung: String = "ALL" // "ALL" hoặc "2,3,4,5,6", "7,CN"
+) {
+    fun matchesMinuteOfDay(minuteOfDay: Int, thuCode: String): Boolean {
+        val rawThu = thuApDung.trim().uppercase()
+        if (rawThu.isNotEmpty() && rawThu != "ALL") {
+            val allowed = rawThu.split(",").map {
+                val t = it.trim()
+                if (t == "8" || t == "1") "CN" else t
+            }.toSet()
+            if (thuCode !in allowed) return false
+        }
+        val startMin = parseHHmmToMinuteOfDay(gioBatDau, isEnd = false) ?: return false
+        val endMin = parseHHmmToMinuteOfDay(gioKetThuc, isEnd = true) ?: return false
+        val m = ((minuteOfDay % 1440) + 1440) % 1440
+        return when {
+            startMin == endMin -> true
+            startMin < endMin -> m in startMin until endMin
+            else -> m >= startMin || m < endMin // Ca qua đêm (VD: 22:00 -> 06:00)
+        }
+    }
+
+    val moTaKhungGio: String
+        get() = buildString {
+            if (tenCa.isNotBlank()) append("$tenCa (")
+            append("$gioBatDau-$gioKetThuc")
+            if (tenCa.isNotBlank()) append(")")
+        }
+}
+
+fun parseHHmmToMinuteOfDay(hhmm: String, isEnd: Boolean = false): Int? {
+    val clean = hhmm.trim()
+    if (clean == "24:00" || (isEnd && clean == "23:59")) return 1440
+    val parts = clean.split(":")
+    if (parts.size < 2) return null
+    val h = parts[0].trim().toIntOrNull() ?: return null
+    val m = parts[1].trim().take(2).toIntOrNull() ?: return null
+    if (h !in 0..24 || m !in 0..59) return null
+    if (h == 24) return if (m == 0) 1440 else null
+    return h * 60 + m
+}
+
+fun advanceDayOfWeekKmCode(startCode: String, dayOffset: Int): String {
+    if (dayOffset <= 0) return startCode
+    val cycle = listOf("2", "3", "4", "5", "6", "7", "CN")
+    val idx = cycle.indexOf(startCode.uppercase()).let { if (it < 0) 0 else it }
+    return cycle[(idx + (dayOffset % 7)) % 7]
+}
+
+/**
+ * Tính tiền giờ linh hoạt theo ca cho món dịch vụ có `isTinhGio = true`.
+ * Tự động bóc tách từng phút khi thời gian chơi vắt qua nhiều ca (VD: 16:30 -> 18:00 = 30p Ca sáng + 60p Ca tối).
+ */
+fun computeShiftHourlyBilling(
+    mon: D_FOOD_MON,
+    startMinuteOfDay: Int,
+    elapsedMinutes: Long,
+    startThuCode: String = currentDayOfWeekKmCode()
+): Pair<Long, String> {
+    val billedMinutes = elapsedMinutes.coerceAtLeast(60L)
+    if (mon.danhSachCa.isEmpty()) {
+        val baseRate = mon.donGia.coerceAtLeast(0L)
+        if (baseRate <= 0L) return 0L to "${mon.tenFood} (0 đ/h)"
+        val tien = if (billedMinutes <= 60L) {
+            baseRate
+        } else {
+            val raw = (baseRate * billedMinutes) / 60L
+            ((raw + 500L) / 1000L) * 1000L
+        }
+        return tien to mon.tenFood
+    }
+
+    data class ShiftBucket(val label: String, val rate: Long, var minutes: Long)
+    val buckets = linkedMapOf<String, ShiftBucket>()
+    var totalVndExact = 0.0
+
+    for (offset in 0L until billedMinutes) {
+        val absMin = startMinuteOfDay + offset.toInt()
+        val dayDelta = if (absMin >= 0) absMin / 1440 else 0
+        val minInDay = ((absMin % 1440) + 1440) % 1440
+        val thuCode = advanceDayOfWeekKmCode(startThuCode, dayDelta)
+        val matchedCa = mon.danhSachCa.firstOrNull { it.matchesMinuteOfDay(minInDay, thuCode) }
+        val rate = (matchedCa?.donGiaGio ?: mon.donGia).coerceAtLeast(0L)
+        val label = matchedCa?.moTaKhungGio ?: "Ngoài khung ca"
+        val bucketKey = "$label|$rate"
+        val b = buckets.getOrPut(bucketKey) { ShiftBucket(label, rate, 0L) }
+        b.minutes++
+        totalVndExact += rate.toDouble() / 60.0
+    }
+
+    val rounded = if (totalVndExact <= 0.0) {
+        0L
+    } else {
+        (((totalVndExact.roundToLong()) + 500L) / 1000L) * 1000L
+    }
+    val breakdown = if (buckets.size == 1) {
+        val only = buckets.values.first()
+        "${mon.tenFood} • ${only.label}"
+    } else {
+        val parts = buckets.values.joinToString(" + ") { b ->
+            val h = b.minutes / 60L
+            val m = b.minutes % 60L
+            val dur = when {
+                h > 0L && m > 0L -> "${h}h${m}p"
+                h > 0L -> "${h}h"
+                else -> "${m}p"
+            }
+            "${b.label}: $dur"
+        }
+        "${mon.tenFood} ($parts)"
+    }
+    return rounded to breakdown
 }
 
 /**
@@ -281,7 +448,8 @@ data class D_FOOD_MON(
     val coHsd: Int = 0,
     val idNcc: Long = 0,
     val giaDong: Int = 0,
-    val hinhAnh: String = ""
+    val hinhAnh: String = "",
+    val danhSachCa: List<D_FOOD_MON_CA> = emptyList()
 ) {
     // Thuộc tính chuẩn máy chủ (UPPERCASE)
     val ID_FOOD: Long get() = idFood
@@ -295,7 +463,15 @@ data class D_FOOD_MON(
     val FAVOURITE: Int get() = favourite
     val GIA_DONG: Int get() = giaDong
 
+    val isTinhGio: Boolean get() = khungGio != 0
     val isGiaDong: Boolean get() = giaDong != 0
+
+    fun resolveCaHienTai(
+        minuteOfDay: Int = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let { it.hour * 60 + it.minute },
+        thuCode: String = currentDayOfWeekKmCode()
+    ): D_FOOD_MON_CA? = danhSachCa.firstOrNull { it.matchesMinuteOfDay(minuteOfDay, thuCode) }
+
+    fun donGiaGioHienTai(): Long = resolveCaHienTai()?.donGiaGio ?: donGia
     val coQuanLyTon: Boolean get() = quanLyTon != 0
     val coBaoHanh: Boolean get() = baoHanhThang > 0
     val quanLyHsd: Boolean get() = coHsd != 0
@@ -384,6 +560,15 @@ object D_FOOD_MONSerializer : KSerializer<D_FOOD_MON> {
         val idNcc = findLong("idNcc", "ID_NCC", "id_ncc")
         val giaDong = findInt("giaDong", "GIA_DONG", "gia_DONG", "gia_dong")
         val hinhAnh = findString("hinhAnh", "HINH_ANH", "hinh_anh")
+        val danhSachCa = (jo["danhSachCa"] ?: jo["danh_sach_ca"])?.let { elem ->
+            if (elem is JsonArray) {
+                elem.mapNotNull { item ->
+                    if (item is JsonObject) runCatching {
+                        jsonInput.json.decodeFromJsonElement(D_FOOD_MON_CA.serializer(), item)
+                    }.getOrNull() else null
+                }
+            } else emptyList()
+        } ?: emptyList()
 
         return D_FOOD_MON(
             idFood = idFood,
@@ -406,7 +591,8 @@ object D_FOOD_MONSerializer : KSerializer<D_FOOD_MON> {
             coHsd = coHsd,
             idNcc = idNcc,
             giaDong = giaDong,
-            hinhAnh = hinhAnh
+            hinhAnh = hinhAnh,
+            danhSachCa = danhSachCa
         )
     }
 
@@ -437,6 +623,13 @@ object D_FOOD_MONSerializer : KSerializer<D_FOOD_MON> {
             put("GIA_DONG", value.giaDong)
             put("hinhAnh", value.hinhAnh)
             put("HINH_ANH", value.hinhAnh)
+            if (value.danhSachCa.isNotEmpty()) {
+                put("danhSachCa", buildJsonArray {
+                    value.danhSachCa.forEach { ca ->
+                        add(jsonOutput.json.encodeToJsonElement(D_FOOD_MON_CA.serializer(), ca))
+                    }
+                })
+            }
             // Đồng bộ cả format id_FOOD và camelCase
             put("id_FOOD", value.idFood)
             put("ten_FOOD", value.tenFood)
@@ -1315,7 +1508,27 @@ data class PaidInvoiceReportRow(
     val daThuTien: Boolean = true,
     val daChotTinhTien: Boolean = true,
     val nguoiTinhTien: String = "",
+    val soLanIn: Int = 0,
+    val lanInCuoiLuc: String = "",
     val items: List<LastPaidReceiptItem> = emptyList()
+)
+
+/**
+ * Bản ghi từng lần in phiếu/hóa đơn trong bảng hoa_don_lich_su_in (theo ID_HDON & STT in)
+ */
+@Serializable
+data class HoaDonPrintLogRow(
+    val idIn: Long = 0L,
+    val idHdon: Long = 0L,
+    val sttIn: Int = 1,
+    val lienLabel: String = "",
+    val loaiPhieu: String = "TAM_TINH",
+    val hinhThucIn: String = "",
+    val soBanMayIn: String = "",
+    val nguoiIn: String = "",
+    val taiKhoanIn: String = "",
+    val thoiGianIn: String = "",
+    val inLucMs: Long = 0L
 )
 
 /**
@@ -1534,7 +1747,10 @@ data class ChiTietSanResponse(
     val idKmai: Long = 0L,
     val tenKhuyenMai: String = "",
     val tienDichVuGoc: Long = 0L,
-    val giamGiaKm: Long = 0L
+    val giamGiaKm: Long = 0L,
+    val idMonTinhGio: Long = 0L,
+    val tenMonTinhGio: String = "",
+    val moTaTienGio: String = ""
 )
 
 object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
@@ -1585,6 +1801,9 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
         val tenKhuyenMai = jo["tenKhuyenMai"]?.asString() ?: ""
         val tienDichVuGoc = findLong("tienDichVuGoc", "tien_dich_vu_goc")
         val giamGiaKm = findLong("giamGiaKm", "giam_gia_km")
+        val idMonTinhGio = findLong("idMonTinhGio", "id_mon_tinh_gio")
+        val tenMonTinhGio = jo["tenMonTinhGio"]?.asString() ?: ""
+        val moTaTienGio = jo["moTaTienGio"]?.asString() ?: ""
 
         return ChiTietSanResponse(
             san = san,
@@ -1602,7 +1821,10 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
             idKmai = idKmai,
             tenKhuyenMai = tenKhuyenMai,
             tienDichVuGoc = tienDichVuGoc,
-            giamGiaKm = giamGiaKm
+            giamGiaKm = giamGiaKm,
+            idMonTinhGio = idMonTinhGio,
+            tenMonTinhGio = tenMonTinhGio,
+            moTaTienGio = moTaTienGio
         )
     }
 
@@ -1626,6 +1848,9 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
             put("tenKhuyenMai", value.tenKhuyenMai)
             put("tienDichVuGoc", value.tienDichVuGoc)
             put("giamGiaKm", value.giamGiaKm)
+            put("idMonTinhGio", value.idMonTinhGio)
+            put("tenMonTinhGio", value.tenMonTinhGio)
+            put("moTaTienGio", value.moTaTienGio)
             put("danhSachTamThu", buildJsonArray {
                 value.danhSachTamThu.forEach { add(jsonOutput.json.encodeToJsonElement(D_PHIEU_THU.serializer(), it)) }
             })

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.config.ServerType
 import com.kitsoft.quanlysan.config.ShopPreferences
 import com.kitsoft.quanlysan.data.NhanSuRepository
 import com.kitsoft.quanlysan.data.SanRepository
@@ -146,6 +148,7 @@ fun ChiBanHangScreen(
     var isOpeningSaleInFlight by remember { mutableStateOf(false) }
     var phoneSaleTab by remember { mutableStateOf(if (repository.chiBanHangCart.value.isNotEmpty()) 1 else 0) } // 0: Chọn món | 1: Hóa đơn
     var activePrintReceipt by remember { mutableStateOf<ReceiptData?>(null) }
+    var activePrintCopies by remember { mutableStateOf(1) }
 
     // Trạng thái Micro thu âm liên tục gọi món Tiếng Việt
     val voiceState by VoiceOrderPlatform.stateFlow.collectAsState()
@@ -508,12 +511,8 @@ fun ChiBanHangScreen(
         return "$d/$m/${dt.year} $hh:$mm"
     }
 
-    fun buildReceiptGreeting(): String = buildString {
-        append(ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" })
-        if (com.kitsoft.quanlysan.license.LicenseManager.currentStatus.showAds) {
-            append("\n[QC] Phần mềm KitSoft POS (Bản Free)")
-        }
-    }
+    fun buildReceiptGreeting(): String =
+        ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" }
 
     fun buildReceiptWifiNote(): String =
         if (ShopPreferences.wifiName.isNotBlank()) "Wifi: ${ShopPreferences.wifiName} - Pass: ${ShopPreferences.wifiPass}" else ""
@@ -527,15 +526,20 @@ fun ChiBanHangScreen(
         kmName: String,
         total: Long,
         methodLabel: String,
-        cashierName: String
+        cashierName: String,
+        customerPaid: Long = 0L
     ): ReceiptData {
+        val cleanPaid = if (daThuTien && customerPaid > 0L) customerPaid else 0L
+        val cleanChange = if (daThuTien && customerPaid > total) (customerPaid - total) else 0L
+        val activeFmt = ShopPreferences.invoicePaperFormat
         return ReceiptData(
-            tieuDe = if (daThuTien) "HÓA ĐƠN THANH TOÁN" else "PHIẾU TẠM TÍNH",
+            tieuDe = if (daThuTien) "HOÁ ĐƠN THANH TOÁN" else "PHIẾU TẠM TÍNH",
             tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
             diaChi = ShopPreferences.shopAddress,
             sdtHotline = ShopPreferences.shopHotline,
             tenSan = tableName,
-            tenKhach = tableName.ifBlank { "Khách lẻ" },
+            tenKhach = "Khách lẻ",
+            idBan = walkInSan?.idBan ?: 0L,
             idHdon = walkInSan?.idHdonHienTai ?: 0L,
             ngayIn = nowPrintTimestamp(),
             items = entries.map { (mon, qty) ->
@@ -551,19 +555,25 @@ fun ChiBanHangScreen(
             giamGia = discount,
             tenKhuyenMai = kmName,
             tongCong = total,
+            tienKhachDua = cleanPaid,
+            tienThua = cleanChange,
             daTamThu = 0L,
             conPhaiThu = if (daThuTien) 0L else total,
             thuNgan = cashierName,
             hinhThucThanhToan = methodLabel,
             daThuTien = daThuTien,
             ghiChu = buildReceiptWifiNote(),
-            loiChao = buildReceiptGreeting()
+            loiChao = buildReceiptGreeting(),
+            logoPath = ShopPreferences.shopLogoPath,
+            isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
+            paperFormatCode = activeFmt.code
         )
     }
 
     fun buildReceiptFromLastPaid(rec: LastPaidReceiptInfo): ReceiptData {
         val regularItems = rec.items.filter { !it.isKhuyenMaiLine }
         val subtotal = regularItems.sumOf { it.thanhTien }
+        val activeFmt = ShopPreferences.invoicePaperFormat
         return ReceiptData(
             tieuDe = "HÓA ĐƠN THANH TOÁN",
             tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
@@ -592,7 +602,10 @@ fun ChiBanHangScreen(
             hinhThucThanhToan = if (rec.hinhThucTt == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
             daThuTien = true,
             ghiChu = buildReceiptWifiNote(),
-            loiChao = buildReceiptGreeting()
+            loiChao = buildReceiptGreeting(),
+            logoPath = ShopPreferences.shopLogoPath,
+            isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
+            paperFormatCode = activeFmt.code
         )
     }
 
@@ -647,6 +660,8 @@ fun ChiBanHangScreen(
                     onShowFlash("LỖI LƯU ĐƠN", saveRes.exceptionOrNull()?.message ?: "Không thể lưu chi tiết món!")
                     return@launch
                 }
+                val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
+                val shouldOpenLocalPrint = if (isMayQuayClient) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
                 val chotRes = repository.chotTinhTien(targetBan.idBan)
                 if (chotRes.isSuccess) {
                     syncFromServerDetail(targetBan.idBan)
@@ -656,7 +671,9 @@ fun ChiBanHangScreen(
                         khachDuaStr = ""
                         showConfirmPayDialog = true
                     } else {
-                        if (ShopPreferences.usePrinter) {
+                        val tinhTienCopies = if (ShopPreferences.usePrinter && shouldOpenLocalPrint) ShopPreferences.printCopiesTinhTien else 0
+                        if (tinhTienCopies > 0) {
+                            activePrintCopies = tinhTienCopies
                             activePrintReceipt = buildChiBanHangReceipt(
                                 daThuTien = false,
                                 tableName = targetBan.tenBan.ifBlank { "Khách vãng lai" },
@@ -671,7 +688,10 @@ fun ChiBanHangScreen(
                         }
                         onShowFlash(
                             "🧾 ĐÃ TÍNH TIỀN • ${formatMoney(previewTotal)}",
-                            "Đã chốt phiếu tạm tính cho ${targetBan.tenBan}"
+                            if (isMayQuayClient && !shouldOpenLocalPrint)
+                                "Đã gửi lệnh Tính tiền về Máy chủ (${targetBan.tenBan})"
+                            else
+                                "Đã chốt phiếu tạm tính cho ${targetBan.tenBan}"
                         )
                     }
                 } else {
@@ -723,6 +743,7 @@ fun ChiBanHangScreen(
         val appliedKmId = if (discountMoney > 0L && selectedPromo != null) selectedPromo.idKm else 0L
         val appliedKmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else ""
         val methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt"
+        val rawCustomerPaid = khachDuaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
         val paidReceiptSnapshot = buildChiBanHangReceipt(
             daThuTien = true,
             tableName = targetBan.tenBan.ifBlank { "Khách vãng lai" },
@@ -732,7 +753,8 @@ fun ChiBanHangScreen(
             kmName = appliedKmName,
             total = paidTotalSnapshot,
             methodLabel = methodLabel,
-            cashierName = collectorName
+            cashierName = collectorName,
+            customerPaid = rawCustomerPaid
         )
 
         scope.launch {
@@ -754,6 +776,8 @@ fun ChiBanHangScreen(
                     }
                     repository.chotTinhTien(targetBan.idBan)
                 }
+                val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
+                val shouldOpenLocalPrint = if (isMayQuayClient) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
                 val payRes = repository.thanhToanAnToan(
                     idBan = targetBan.idBan,
                     hinhThuc = paymentMethod,
@@ -780,8 +804,15 @@ fun ChiBanHangScreen(
                     repository.refreshKhuyenMai()
                     com.kitsoft.quanlysan.data.KhoRepository.refreshAll()
                     NhanSuRepository.refreshAll(todayStartEpoch(), Long.MAX_VALUE)
-                    if (ShopPreferences.usePrinter) {
-                        activePrintReceipt = paidReceiptSnapshot
+                    val thuTienCopies = if (ShopPreferences.usePrinter && shouldOpenLocalPrint) ShopPreferences.printCopiesThuTien else 0
+                    if (thuTienCopies > 0) {
+                        val resolvedPaidIdHdon = if (paidReceiptSnapshot.idHdon > 0L) {
+                            paidReceiptSnapshot.idHdon
+                        } else {
+                            repository.lastPaidReceipt.value?.idHdon ?: targetBan.idHdonHienTai
+                        }
+                        activePrintCopies = thuTienCopies
+                        activePrintReceipt = paidReceiptSnapshot.copy(idHdon = resolvedPaidIdHdon)
                     }
                     onShowFlash(
                         "ĐÃ THU TIỀN • ${formatMoney(paidTotalSnapshot)}",
@@ -1790,6 +1821,7 @@ fun ChiBanHangScreen(
                     onRequestQuickCollect = { executeChotTinhTien(true) },
                     onRequestCollectMoney = { openConfirmCollectDialog() },
                     onPrintCurrentReceipt = {
+                        activePrintCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
                         activePrintReceipt = buildChiBanHangReceipt(
                             daThuTien = false,
                             tableName = currentName,
@@ -1803,6 +1835,7 @@ fun ChiBanHangScreen(
                         )
                     },
                     onPrintLastPaidReceipt = { rec ->
+                        activePrintCopies = ShopPreferences.printCopiesThuTien.coerceAtLeast(1)
                         activePrintReceipt = buildReceiptFromLastPaid(rec)
                     },
                     hideBottomActionRow = !useTwoColumns,
@@ -1944,6 +1977,7 @@ fun ChiBanHangScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedIconButton(
                                             onClick = {
+                                                activePrintCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
                                                 activePrintReceipt = buildChiBanHangReceipt(
                                                     daThuTien = false,
                                                     tableName = currentName,
@@ -2052,6 +2086,7 @@ fun ChiBanHangScreen(
                     if (priceMap.isNotEmpty()) repository.updateChiBanHangPrices(priceMap)
                 },
                 onPrintLastPaidReceipt = { rec ->
+                    activePrintCopies = ShopPreferences.printCopiesThuTien.coerceAtLeast(1)
                     activePrintReceipt = buildReceiptFromLastPaid(rec)
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth()
@@ -2253,6 +2288,67 @@ fun ChiBanHangScreen(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                        if (ShopPreferences.usePrinter) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "🖨️ Số phiếu in sau thu:",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val curCopies = ShopPreferences.printCopiesThuTien
+                                    Surface(
+                                        onClick = { if (curCopies > 0) ShopPreferences.savePrintCopiesThuTien(curCopies - 1) },
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (curCopies > 0) PosColors.EmeraldBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                                        border = BorderStroke(1.dp, if (curCopies > 0) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Text(
+                                            text = if (curCopies <= 0) "0 (Không in)" else "$curCopies phiếu",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (curCopies > 0) PosColors.EmeraldDark else PosColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { if (curCopies < 5) ShopPreferences.savePrintCopiesThuTien(curCopies + 1) },
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (discountMoney > 0L) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Tạm tính:", fontSize = 12.5.sp, color = PosColors.TextMuted)
@@ -2401,6 +2497,7 @@ fun ChiBanHangScreen(
     if (activePrintReceipt != null) {
         DialogInPhieuPos58(
             receipt = activePrintReceipt!!,
+            initialCopies = activePrintCopies,
             onDismissRequest = { activePrintReceipt = null }
         )
     }

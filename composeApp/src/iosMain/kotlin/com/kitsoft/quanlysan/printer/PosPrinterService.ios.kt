@@ -715,16 +715,41 @@ actual object PosPrinterService {
         deviceAddress: String,
         receipt: ReceiptData,
         printMode: PrintMode,
+        copies: Int,
         onLog: ((String) -> Unit)?
     ): Result<Boolean> {
-        val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+        if (copies <= 0) return Result.success(true)
+        val safeCopies = copies.coerceIn(1, 10)
+        val explicitFmt = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+        val printerName = discoveredMap[deviceAddress.trim()]?.name ?: getLastConnectedPrinterName()
+        val format = when {
+            explicitFmt.isThermalRoll -> explicitFmt
+            com.kitsoft.quanlysan.config.ShopPreferences.invoicePaperFormat.isThermalRoll ->
+                com.kitsoft.quanlysan.config.ShopPreferences.invoicePaperFormat
+            else -> InvoicePaperFormat.suggestFromPrinterName(printerName) ?: InvoicePaperFormat.POS_58
+        }
         val cols = if (format == InvoicePaperFormat.POS_80) CommonEscPosBuilder.COLUMNS_K80 else CommonEscPosBuilder.COLUMNS_K58
         val withAccents = (printMode == PrintMode.TEXT_WITH_ACCENTS)
-        val escPosBytes = CommonEscPosBuilder.buildReceiptTextBytes(
+        val copyReceipts = ReceiptPrintTracker.prepareCopiesAndLog(
             receipt = receipt,
-            withAccents = withAccents,
-            columns = cols
+            copies = safeCopies,
+            hinhThucIn = "${format.code}_BLE",
+            targetLabel = printerName ?: deviceAddress
         )
+        val chunks = copyReceipts.map { copyReceipt ->
+            CommonEscPosBuilder.buildReceiptTextBytes(
+                receipt = copyReceipt,
+                withAccents = withAccents,
+                columns = cols
+            )
+        }
+        val escPosBytes = ByteArray(chunks.sumOf { it.size }).also { combined ->
+            var offset = 0
+            for (b in chunks) {
+                b.copyInto(combined, destinationOffset = offset)
+                offset += b.size
+            }
+        }
         return sendBytesToBlePrinter(
             deviceAddress = deviceAddress,
             payload = escPosBytes,
@@ -735,16 +760,24 @@ actual object PosPrinterService {
     actual suspend fun printQuickTest(
         deviceAddress: String,
         printMode: PrintMode,
+        paperFormat: InvoicePaperFormat,
         onLog: ((String) -> Unit)?
     ): Result<Boolean> {
         val devName = discoveredMap[deviceAddress.trim()]?.name
             ?: getLastConnectedPrinterName()
             ?: "POS Printer"
+        val effectiveFmt = if (paperFormat.isThermalRoll) {
+            paperFormat
+        } else {
+            InvoicePaperFormat.suggestFromPrinterName(devName) ?: InvoicePaperFormat.POS_58
+        }
+        val testCols = if (effectiveFmt == InvoicePaperFormat.POS_80) CommonEscPosBuilder.COLUMNS_K80 else CommonEscPosBuilder.COLUMNS_K58
         val withAccents = (printMode == PrintMode.TEXT_WITH_ACCENTS)
         val testBytes = CommonEscPosBuilder.buildQuickTestBytes(
             deviceName = devName,
             address = deviceAddress,
-            withAccents = withAccents
+            withAccents = withAccents,
+            columns = testCols
         )
         return sendBytesToBlePrinter(
             deviceAddress = deviceAddress,
@@ -755,10 +788,39 @@ actual object PosPrinterService {
 
     actual fun supportsSystemPdfPrint(): Boolean = true
 
-    actual suspend fun printOrExportPdf(receipt: ReceiptData): Result<String> = withContext(Dispatchers.Main) {
+    actual suspend fun printOrExportPdf(receipt: ReceiptData, copies: Int): Result<String> = withContext(Dispatchers.Main) {
         runCatching {
+            if (copies <= 0) return@runCatching "Không in (số lượng phiếu = 0)"
+            val safeCopies = copies.coerceIn(1, 10)
             val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
-            val html = CommonEscPosBuilder.buildReceiptHtml(receipt, format)
+            val copyReceipts = ReceiptPrintTracker.prepareCopiesAndLog(
+                receipt = receipt,
+                copies = safeCopies,
+                hinhThucIn = format.code,
+                targetLabel = "iOS AirPrint/PDF"
+            )
+            val html = if (copyReceipts.size == 1) {
+                CommonEscPosBuilder.buildReceiptHtml(copyReceipts.first(), format)
+            } else {
+                val firstHtml = CommonEscPosBuilder.buildReceiptHtml(copyReceipts.first(), format)
+                val headPart = firstHtml.substringBefore("<body", "")
+                val bodyOpenTag = "<body" + firstHtml.substringAfter("<body", "").substringBefore(">") + ">"
+                buildString {
+                    append(headPart)
+                    append(bodyOpenTag)
+                    copyReceipts.forEachIndexed { i, cp ->
+                        val cpHtml = CommonEscPosBuilder.buildReceiptHtml(cp, format)
+                        val bodyContent = cpHtml.substringAfter("<body", "")
+                            .substringAfter(">", cpHtml)
+                            .substringBeforeLast("</body>", cpHtml)
+                        append(bodyContent)
+                        if (i < copyReceipts.lastIndex) {
+                            append("<div style=\"page-break-after: always;\"></div>")
+                        }
+                    }
+                    append("</body></html>")
+                }
+            }
             val formatter = UIMarkupTextPrintFormatter(markupText = html)
             val info = UIPrintInfo.printInfo()
             val safeCode = receipt.soHoaDonText.ifBlank { receipt.tenSan }.ifBlank { "HoaDon" }
@@ -807,14 +869,19 @@ actual object PosPrinterService {
     actual suspend fun printByPaperFormat(
         receipt: ReceiptData,
         paperFormat: InvoicePaperFormat,
-        printMode: PrintMode
+        printMode: PrintMode,
+        copies: Int
     ): Result<String> {
+        if (copies <= 0) {
+            return Result.success("Không in (số lượng phiếu = 0)")
+        }
+        val safeCopies = copies.coerceIn(1, 10)
         val taggedReceipt = receipt.copy(
             paperFormatCode = paperFormat.code,
-            isTabularInvoiceLayout = !paperFormat.isThermalRoll && receipt.isTabularInvoiceLayout
+            isTabularInvoiceLayout = receipt.isTabularInvoiceLayout || com.kitsoft.quanlysan.config.ShopPreferences.isTabularLayoutPreferred()
         )
         if (!paperFormat.isThermalRoll) {
-            return printOrExportPdf(taggedReceipt)
+            return printOrExportPdf(taggedReceipt, copies = safeCopies)
         }
 
         val savedAddr = getLastConnectedPrinterAddress()
@@ -823,11 +890,12 @@ actual object PosPrinterService {
                 IllegalStateException("Chưa chọn máy in Bluetooth mặc định. Vui lòng chọn máy in để kết nối!")
             )
         }
-        val btRes = printReceipt(savedAddr, taggedReceipt, printMode)
+        val btRes = printReceipt(savedAddr, taggedReceipt, printMode, copies = safeCopies)
         return if (btRes.isSuccess) {
             val savedName = getLastConnectedPrinterName()
             val suffix = if (!savedName.isNullOrBlank()) " ($savedName)" else ""
-            Result.success("Đã in hóa đơn ${paperFormat.badgeLabel}$suffix thành công!")
+            val copyText = if (safeCopies > 1) " • $safeCopies phiếu" else ""
+            Result.success("Đã in hóa đơn ${paperFormat.badgeLabel}$copyText$suffix thành công!")
         } else {
             Result.failure(
                 btRes.exceptionOrNull() ?: Exception("Không kết nối được máy in Bluetooth ${paperFormat.badgeLabel}.")
@@ -866,4 +934,12 @@ actual object PosPrinterService {
             "Đã mở bảng chia sẻ ảnh hóa đơn!"
         }
     }
+
+    actual suspend fun printSilentlyOnLocalHost(
+        receipt: ReceiptData,
+        clientPaperFormatCode: String,
+        copies: Int
+    ): Result<String> = Result.failure(
+        IllegalStateException("Thiết bị iOS không đóng vai trò Máy chủ in nội bộ.")
+    )
 }

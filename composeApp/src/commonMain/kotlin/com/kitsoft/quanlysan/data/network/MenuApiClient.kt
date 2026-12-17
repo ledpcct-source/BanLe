@@ -13,6 +13,7 @@ import com.kitsoft.quanlysan.data.lan.PosLanOfflineCache
 import com.kitsoft.quanlysan.data.lan.PosOfflineException
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
 import com.kitsoft.quanlysan.model.D_FOOD_MON
+import com.kitsoft.quanlysan.model.D_FOOD_MON_CA
 import com.kitsoft.quanlysan.model.D_NHANVIEN
 import com.kitsoft.quanlysan.model.ObjectClientPayload
 import com.kitsoft.quanlysan.security.KitCrypto
@@ -39,7 +40,8 @@ data class ThemSuaMonRequest(
     val loai: String = "Nước uống / Giải khát",
     val ghiChu: String = "",
     val khungGio: Boolean = false,
-    val giaDong: Boolean = false
+    val giaDong: Boolean = false,
+    val danhSachCa: List<D_FOOD_MON_CA> = emptyList()
 )
 
 /**
@@ -237,7 +239,8 @@ class MenuApiClient(
         tenNcc: String = "",
         quanLyTon: Int = 1,
         giaDong: Boolean = false,
-        hinhAnh: String = ""
+        hinhAnh: String = "",
+        danhSachCa: List<D_FOOD_MON_CA> = emptyList()
     ): Result<Boolean> {
         return runCatching {
             val actor = SessionManager.currentUser
@@ -257,6 +260,7 @@ class MenuApiClient(
                     quanLyTon = quanLyTon,
                     giaDong = giaDong,
                     hinhAnh = hinhAnh,
+                    danhSachCa = danhSachCa,
                     actorUsername = actor?.tenDangNhap.orEmpty(),
                     actorName = actor?.tenNhanVien.orEmpty()
                 )
@@ -284,6 +288,9 @@ class MenuApiClient(
                         put("quanLyTon", quanLyTon)
                         put("giaDong", giaDong)
                         put("hinhAnh", hinhAnh)
+                        if (danhSachCa.isNotEmpty()) {
+                            put("danhSachCa", PosJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(D_FOOD_MON_CA.serializer()), danhSachCa))
+                        }
                         put("actorUsername", actor?.tenDangNhap.orEmpty())
                         put("actorName", actor?.tenNhanVien.orEmpty())
                     }
@@ -311,9 +318,13 @@ class MenuApiClient(
                     put("tagNhom", "CAFE")
                     put("TAG_NHOM", "CAFE")
                     put("favourite", 0)
-                    put("khungGio", khungGio)
+                    put("khungGio", if (khungGio) 1 else 0)
+                    put("KHUNG_GIO", if (khungGio) 1 else 0)
                     put("giaDong", if (giaDong) 1 else 0)
                     put("GIA_DONG", if (giaDong) 1 else 0)
+                    if (khungGio && danhSachCa.isNotEmpty()) {
+                        put("danhSachCa", jsonParser.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(D_FOOD_MON_CA.serializer()), danhSachCa))
+                    }
                 }
                 val response = client.put(url) {
                     contentType(ContentType.Application.Json)
@@ -332,7 +343,8 @@ class MenuApiClient(
                             loai = loai,
                             ghiChu = ghiChu,
                             khungGio = khungGio,
-                            giaDong = giaDong
+                            giaDong = giaDong,
+                            danhSachCa = if (khungGio) danhSachCa else emptyList()
                         )
                     )
                 }
@@ -358,7 +370,8 @@ class MenuApiClient(
         tenNcc: String? = null,
         quanLyTon: Int = -1,
         giaDong: Boolean = false,
-        hinhAnh: String? = null
+        hinhAnh: String? = null,
+        danhSachCa: List<D_FOOD_MON_CA>? = null
     ): Result<Boolean> {
         return runCatching {
             val actor = SessionManager.currentUser
@@ -378,6 +391,7 @@ class MenuApiClient(
                     quanLyTon = quanLyTon,
                     giaDong = giaDong,
                     hinhAnh = hinhAnh,
+                    danhSachCa = danhSachCa,
                     actorUsername = actor?.tenDangNhap.orEmpty()
                 )
                 if (ok) PosChangeBus.bump(PosChangeBus.SCOPE_MENU, remote = false)
@@ -401,6 +415,9 @@ class MenuApiClient(
                         put("quanLyTon", quanLyTon)
                         put("giaDong", giaDong)
                         if (hinhAnh != null) put("hinhAnh", hinhAnh)
+                        if (danhSachCa != null) {
+                            put("danhSachCa", PosJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(D_FOOD_MON_CA.serializer()), danhSachCa))
+                        }
                         put("actorUsername", actor?.tenDangNhap.orEmpty())
                     }
                 )
@@ -423,9 +440,15 @@ class MenuApiClient(
                     put("LOAI", loai)
                     put("ghiChu", ghiChu)
                     put("GHI_CHU", ghiChu)
-                    put("khungGio", khungGio)
+                    put("khungGio", if (khungGio) 1 else 0)
+                    put("KHUNG_GIO", if (khungGio) 1 else 0)
                     put("giaDong", if (giaDong) 1 else 0)
                     put("GIA_DONG", if (giaDong) 1 else 0)
+                    if (!khungGio) {
+                        put("danhSachCa", buildJsonArray {})
+                    } else if (danhSachCa != null) {
+                        put("danhSachCa", jsonParser.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(D_FOOD_MON_CA.serializer()), danhSachCa))
+                    }
                 }
                 val response = client.patch(url) {
                     contentType(ContentType.Application.Json)
@@ -445,7 +468,8 @@ class MenuApiClient(
                             loai = loai,
                             ghiChu = ghiChu,
                             khungGio = khungGio,
-                            giaDong = giaDong
+                            giaDong = giaDong,
+                            danhSachCa = if (khungGio) (danhSachCa ?: emptyList()) else emptyList()
                         )
                     )
                 }
@@ -492,18 +516,31 @@ class MenuApiClient(
                     }
                 }
 
-                // 2. Kiểm tra xem món có đang được cài làm món mặc định của sân nào không
+                // 2. Kiểm tra lịch sử hóa đơn / hủy món trên Firebase
+                for (historyPath in listOf("san_the_thao/lich_su_hoa_don", "san_the_thao/hoa_don", "san_the_thao/huy_mon")) {
+                    val rawHist = runCatching {
+                        client.get(AppConfig.Endpoints.firebaseShopPath(historyPath, baseUrl)).bodyAsText().trim()
+                    }.getOrDefault("")
+                    if (rawHist.isNotEmpty() && rawHist != "null") {
+                        val elem = runCatching { jsonParser.parseToJsonElement(rawHist) }.getOrNull()
+                        if (elem != null && isFoodInJsonObject(elem, idFood)) {
+                            throw Exception("Món này đã phát sinh trong lịch sử hóa đơn bán hàng nên tuyệt đối không thể xóa!")
+                        }
+                    }
+                }
+
+                // 3. Kiểm tra xem món có đang được cài làm món mặc định của sân nào không
                 val urlDanhSachSan = AppConfig.Endpoints.firebaseShopPath("san_the_thao/danh_sach_san", baseUrl)
                 val respSan = client.get(urlDanhSachSan)
                 val rawSan = respSan.bodyAsText().trim()
                 if (rawSan.isNotEmpty() && rawSan != "null") {
                     val element = jsonParser.parseToJsonElement(rawSan)
                     if (isFoodDefaultInCourts(element, idFood)) {
-                        throw Exception("Món này đang được cài đặt làm món tính giờ mặc định của sân, không thể xóa!")
+                        throw Exception("Món này đang được cài đặt làm món mặc định của bàn/sân, không thể xóa!")
                     }
                 }
 
-                // 3. Nếu chưa từng sử dụng, tiến hành xóa trên Firebase
+                // 4. Nếu chưa từng sử dụng, tiến hành xóa trên Firebase
                 val urlDel = AppConfig.Endpoints.xoaMonDichVu(idFood, baseUrl)
                 val delResponse = client.delete(urlDel)
                 if (!delResponse.status.isSuccess()) {

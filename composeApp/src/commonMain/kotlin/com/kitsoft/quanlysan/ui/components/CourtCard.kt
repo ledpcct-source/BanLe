@@ -1,9 +1,14 @@
 package com.kitsoft.quanlysan.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.model.MonDichVu
 import com.kitsoft.quanlysan.model.SanModel
 import com.kitsoft.quanlysan.model.TinhTrangSan
 import com.kitsoft.quanlysan.theme.PosColors
@@ -46,6 +52,7 @@ fun floorPlanCardHeight(isCompact: Boolean = false): Dp {
     return base + nameExtra
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CourtCard(
     san: SanModel,
@@ -53,6 +60,8 @@ fun CourtCard(
     onDatSanClick: (SanModel) -> Unit,
     onOrderClick: (SanModel) -> Unit,
     onThanhToanClick: (SanModel) -> Unit,
+    menuList: List<MonDichVu> = emptyList(),
+    onEditSanClick: ((SanModel) -> Unit)? = null,
     isCompact: Boolean = false,
     isReorderMode: Boolean = false,
     isDragging: Boolean = false,
@@ -64,7 +73,11 @@ fun CourtCard(
     val cardHeight = floorPlanCardHeight(isCompact)
     val isDangThue = san.tinhTrang == TinhTrangSan.DANG_THUE
     val isDatTruoc = san.tinhTrang == TinhTrangSan.DAT_TRUOC
-    val isBanMode = ThemePreferences.tenDonVi.equals("Bàn", ignoreCase = true) || san.donGiaGio <= 0L
+    val defaultMon = san.resolveMonMacDinh(menuList)
+    val isHourlyDefault = defaultMon?.isTinhGio == true
+    val isBanTinhGio = isHourlyDefault || san.donGiaGio > 0L
+    val effDonGiaGio = if (isHourlyDefault) defaultMon!!.donGiaGioHienTai() else san.donGiaGio
+    val isBanMode = !isBanTinhGio && ThemePreferences.tenDonVi.equals("Bàn", ignoreCase = true)
 
     val borderColor = when {
         isDragging -> MaterialTheme.colorScheme.primary
@@ -141,10 +154,20 @@ fun CourtCard(
                     )
             )
 
-            // Phần Đầu Thẻ: Avatar số bàn + TÊN BÀN TO RÕ (Quy tắc 1) + Nhãn trạng thái
+            // Phần Đầu Thẻ: Avatar số bàn + TÊN BÀN TO RÕ (Quy tắc 1) + Nhãn trạng thái (Nhấn giữ trên màn hình bán hàng để mở nhanh Sửa bàn cho Quản lý)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (!isReorderMode && onEditSanClick != null) {
+                            Modifier.combinedClickable(
+                                onClick = {
+                                    if (isDangThue) onThanhToanClick(san) else onMoSanClick(san)
+                                },
+                                onLongClick = { onEditSanClick(san) }
+                            )
+                        } else Modifier
+                    )
                     .padding(
                         horizontal = if (simpleMode || isNarrowCard) 8.dp else 12.dp,
                         vertical = if (simpleMode) 6.dp else if (isNarrowCard) 6.dp else 9.dp
@@ -257,9 +280,9 @@ fun CourtCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        san.donGiaGio > 0L -> {
+                        isBanTinhGio && effDonGiaGio > 0L -> {
                             Text(
-                                text = "${formatMoney(san.donGiaGio)}/h",
+                                text = "${formatMoney(effDonGiaGio)}/h",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -376,7 +399,7 @@ fun CourtCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (san.donGiaGio <= 0L) {
+                                if (!isBanTinhGio) {
                                     Text(
                                         text = if (san.isMangVe == 1) "🥡 Sẵn sàng tạo đơn mang đi" else if (AppConfig.isShopMode) "🛍️ Sẵn sàng lên đơn mới" else "☕ Sẵn sàng phục vụ khách",
                                         fontSize = 12.sp,
@@ -387,21 +410,34 @@ fun CourtCard(
                                     )
                                 } else {
                                     Text(
-                                        text = "Giá giờ:",
+                                        text = if (isHourlyDefault) "Giá giờ (theo ca):" else "Giá giờ:",
                                         fontSize = 12.sp,
-                                        color = PosColors.TextMuted
+                                        color = PosColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${formatMoney(san.donGiaGio)}/h",
+                                        text = "${formatMoney(effDonGiaGio)}/h",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
-                            if (san.monMacDinh.isNotBlank()) {
+                            if (isHourlyDefault && defaultMon != null) {
                                 Text(
-                                    text = "🎁 Tặng kèm: ${san.monMacDinh}",
+                                    text = "⏱️ Theo món: ${defaultMon.tenFood}",
+                                    fontSize = 11.sp,
+                                    color = PosColors.EmeraldDark,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (san.monMacDinh.isNotBlank()) {
+                                Text(
+                                    text = "🥤 Mặc định: ${san.monMacDinh}",
                                     fontSize = 11.sp,
                                     color = Color(0xFF7C3AED),
                                     maxLines = 1,
@@ -409,7 +445,7 @@ fun CourtCard(
                                 )
                             } else {
                                 Text(
-                                    text = if (san.soCho > 0 && san.donGiaGio <= 0L && san.isMangVe != 1) "🪑 Sức chứa: ${san.soCho} chỗ • Nhấn mở ngay" else "✨ Chưa có khách • Nhấn mở ngay",
+                                    text = if (san.soCho > 0 && !isBanTinhGio && san.isMangVe != 1) "🪑 Sức chứa: ${san.soCho} chỗ • Nhấn mở ngay" else "✨ Chưa có khách • Nhấn mở ngay",
                                     fontSize = 11.sp,
                                     color = PosColors.TextMuted,
                                     maxLines = 1,
@@ -449,7 +485,37 @@ fun CourtCard(
             ) {
                 val btnTextSize = if (isNarrowCard) 11.sp else 12.sp
                 val btnPad = if (isNarrowCard) PaddingValues(horizontal = 4.dp, vertical = 2.dp) else PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                if (isDangThue) {
+                if (isReorderMode) {
+                    Button(
+                        onClick = { onEditSanClick?.invoke(san) },
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PosColors.Blue.copy(alpha = 0.14f),
+                            contentColor = PosColors.Blue
+                        ),
+                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.35f)),
+                        elevation = flatBtnElevation,
+                        contentPadding = btnPad,
+                        modifier = Modifier.weight(1f).height(btnHeight)
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isNarrowCard) "Sửa" else "Sửa thông tin",
+                            fontSize = btnTextSize,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = "Kéo thả đổi vị trí",
+                        tint = PosColors.Blue.copy(alpha = 0.75f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else if (isDangThue) {
                     Button(
                         onClick = { onOrderClick(san) },
                         shape = RoundedCornerShape(9.dp),
@@ -466,7 +532,7 @@ fun CourtCard(
                             text = when {
                                 isNarrowCard -> if (AppConfig.isShopMode) "+ Hàng" else "+ Món"
                                 AppConfig.isShopMode -> "+ Chọn hàng"
-                                san.donGiaGio <= 0L -> "+ Gọi món"
+                                !isBanTinhGio -> "+ Gọi món"
                                 else -> "+ Nước/DV"
                             },
                             fontSize = btnTextSize,

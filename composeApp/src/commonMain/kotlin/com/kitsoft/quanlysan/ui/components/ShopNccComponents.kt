@@ -1,6 +1,8 @@
 package com.kitsoft.quanlysan.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -479,12 +481,12 @@ fun NccTabContent(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KpiMetricCard(
                 title = "Nhà cung cấp",
                 value = "${active.size} đối tác",
-                subtitle = "Tổng nhập: ${formatMoney(tongNhap)}",
+                subtitle = "Nhập: ${formatMoney(tongNhap)}",
                 accentColor = PosColors.Blue,
                 icon = Icons.Default.Business,
                 onClick = { filter = 0 },
@@ -493,7 +495,7 @@ fun NccTabContent(
             KpiMetricCard(
                 title = "Công nợ phải trả",
                 value = formatMoney(tongNo),
-                subtitle = "$soDangNo NCC đang nợ",
+                subtitle = "$soDangNo đang nợ",
                 accentColor = if (tongNo > 0) PosColors.Rose else PosColors.Emerald,
                 icon = Icons.Default.AccountBalanceWallet,
                 onClick = { filter = 1 },
@@ -501,26 +503,31 @@ fun NccTabContent(
             )
         }
 
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PosSearchField(
                 value = search,
                 onValueChange = { search = it },
                 placeholder = "Tìm tên NCC, SĐT, người liên hệ, địa chỉ...",
+                height = 38.dp,
                 modifier = Modifier.weight(1f)
             )
             if (canNhapKho) {
                 Button(
                     onClick = { showAdd = true },
                     colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                    shape = RoundedCornerShape(11.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.height(46.dp)
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(38.dp)
                 ) {
-                    Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(17.dp))
-                    if (!windowInfo.isPhone) {
-                        Spacer(Modifier.width(4.dp))
-                        Text("Thêm NCC", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    }
+                    Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (windowInfo.isCompactScreen) "Thêm" else "Thêm NCC",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -538,98 +545,145 @@ fun NccTabContent(
         if (filtered.isEmpty()) {
             EmptyStateView(
                 title = if (nccList.isEmpty()) "Chưa có nhà cung cấp" else "Không có NCC phù hợp",
-                subtitle = "Thêm nhà cung cấp để chọn khi nhập hàng và theo dõi công nợ phải trả.",
+                subtitle = "",
                 emoji = "🏭",
                 actionLabel = if (canNhapKho) "+ Thêm nhà cung cấp" else null,
                 onActionClick = if (canNhapKho) ({ showAdd = true }) else null
             )
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
+            val isCompact = windowInfo.isCompactScreen
+            PosDataTableCard(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                headerContent = {
+                    if (isCompact) {
+                        PosTableHeaderCell("Nhà cung cấp / SĐT", Modifier.weight(1.4f))
+                        PosTableHeaderCell("Còn nợ", Modifier.weight(0.85f), TextAlign.End)
+                        PosTableHeaderCell("", Modifier.width(86.dp), TextAlign.End)
+                    } else {
+                        PosTableHeaderCell("#", Modifier.width(34.dp))
+                        PosTableHeaderCell("Nhà cung cấp", Modifier.weight(1.4f))
+                        PosTableHeaderCell("Liên hệ / SĐT", Modifier.weight(1.05f))
+                        PosTableHeaderCell("Hình thức", Modifier.width(108.dp), TextAlign.Center)
+                        PosTableHeaderCell("Phiếu", Modifier.width(58.dp), TextAlign.End)
+                        PosTableHeaderCell("Tổng nhập", Modifier.width(104.dp), TextAlign.End)
+                        PosTableHeaderCell("Còn nợ", Modifier.width(104.dp), TextAlign.End)
+                        PosTableHeaderCell("Thao tác", Modifier.width(142.dp), TextAlign.End)
+                    }
+                }
             ) {
-                items(filtered, key = { it.idNcc }) { n ->
-                    PosCard(
-                        onClick = { lichSuTarget = n },
-                        borderColor = if (n.conNo > 0L) PosColors.Rose.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(filtered.size, key = { filtered[it].idNcc }) { idx ->
+                        val n = filtered[idx]
+                        val rowBg = if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f) else Color.Transparent
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(rowBg)
+                                .clickable { lichSuTarget = n }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isCompact) {
+                                Column(modifier = Modifier.weight(1.4f).padding(end = 6.dp)) {
+                                    Text(n.tenNcc, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val sub = listOfNotNull(n.dienThoai.takeIf { it.isNotBlank() }, n.nguoiLienHe.takeIf { it.isNotBlank() }).joinToString(" • ")
+                                    if (sub.isNotEmpty()) {
+                                        Text(sub, fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                PosTableBodyCell(
+                                    text = formatMoney(n.conNo),
+                                    modifier = Modifier.weight(0.85f),
+                                    align = TextAlign.End,
+                                    bold = true,
+                                    color = if (n.conNo > 0L) PosColors.Rose else PosColors.EmeraldDark
+                                )
+                                Row(modifier = Modifier.width(86.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                    if (canNhapKho && n.conNo > 0L) {
+                                        Surface(
+                                            onClick = { traNoTarget = n },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = PosColors.Emerald.copy(alpha = 0.14f)
+                                        ) {
+                                            Text("Trả", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                        }
+                                    }
+                                    if (canNhapKho) {
+                                        IconButton(onClick = { editTarget = n }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Sửa", tint = PosColors.Blue, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            } else {
                                 IconButton(
                                     onClick = { scope.launch { KhoRepository.togglePinNcc(n.idNcc, n.isPin != 1) } },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.width(34.dp).size(24.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PushPin,
                                         contentDescription = "Ghim",
-                                        tint = if (n.isPin == 1) PosColors.Amber else PosColors.TextMuted.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(18.dp)
+                                        tint = if (n.isPin == 1) PosColors.Amber else PosColors.TextMuted.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    EntityNameText(text = n.tenNcc, compact = true, maxLines = 1)
-                                    Text(
-                                        text = buildString {
-                                            append(n.maNcc)
-                                            if (n.nguoiLienHe.isNotBlank()) append(" • 👤 ${n.nguoiLienHe}")
-                                            if (n.dienThoai.isNotBlank()) append(" • 📞 ${n.dienThoai}")
-                                        },
-                                        fontSize = 11.5.sp,
-                                        color = PosColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Column(modifier = Modifier.weight(1.4f).padding(end = 6.dp)) {
+                                    Text(n.tenNcc, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (n.diaChi.isNotBlank()) {
+                                        Text(n.diaChi, fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
-                                StatusPill(
-                                    text = "${n.hinhThuc.icon} ${n.hinhThuc.label}",
-                                    color = Color(n.hinhThuc.colorHex)
+                                PosTableBodyCell(
+                                    text = listOfNotNull(n.dienThoai.takeIf { it.isNotBlank() }, n.nguoiLienHe.takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "—" },
+                                    modifier = Modifier.weight(1.05f),
+                                    color = PosColors.TextSecondary
                                 )
-                            }
-                            if (n.diaChi.isNotBlank()) {
-                                Text("📍 ${n.diaChi}", fontSize = 11.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)) {
+                                Box(modifier = Modifier.width(108.dp), contentAlignment = Alignment.Center) {
+                                    StatusPill("${n.hinhThuc.icon} ${n.hinhThuc.label}", Color(n.hinhThuc.colorHex), fontSize = 10f)
+                                }
+                                PosTableBodyCell("${n.soPhieuNhap}", Modifier.width(58.dp), TextAlign.End)
+                                PosTableBodyCell(formatMoney(n.tongNhap), Modifier.width(104.dp), TextAlign.End)
+                                PosTableBodyCell(
+                                    text = formatMoney(n.conNo),
+                                    modifier = Modifier.width(104.dp),
+                                    align = TextAlign.End,
+                                    bold = true,
+                                    color = if (n.conNo > 0L) PosColors.Rose else PosColors.EmeraldDark
+                                )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier.width(142.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    NccStat("Phiếu nhập", "${n.soPhieuNhap}")
-                                    NccStat("Mặt hàng", "${n.soMatHang}")
-                                    NccStat("Tổng nhập", formatMoney(n.tongNhap))
-                                    NccStat("Còn nợ", formatMoney(n.conNo), if (n.conNo > 0) PosColors.Rose else PosColors.EmeraldDark)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (n.lanNhapCuoi.isNotBlank()) "Nhập gần nhất: ${n.lanNhapCuoi}" else "Hạn TT: ${n.hanThanhToan.ifBlank { "—" }}",
-                                    fontSize = 11.sp,
-                                    color = PosColors.TextMuted,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (canNhapKho) {
-                                    IconButton(onClick = { editTarget = n }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Sửa", tint = PosColors.Blue, modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { deleteTarget = n }, modifier = Modifier.size(32.dp)) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa", tint = PosColors.Rose, modifier = Modifier.size(18.dp))
-                                    }
-                                    if (n.conNo > 0L) {
-                                        Button(
+                                    if (canNhapKho && n.conNo > 0L) {
+                                        Surface(
                                             onClick = { traNoTarget = n },
-                                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) { Text("💸 Trả nợ", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = PosColors.Emerald.copy(alpha = 0.14f),
+                                            border = BorderStroke(0.8.dp, PosColors.Emerald.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = "Trả nợ",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PosColors.EmeraldDark,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    if (canNhapKho) {
+                                        IconButton(onClick = { editTarget = n }, modifier = Modifier.size(26.dp)) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Sửa", tint = PosColors.Blue, modifier = Modifier.size(15.dp))
+                                        }
+                                        IconButton(onClick = { deleteTarget = n }, modifier = Modifier.size(26.dp)) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa", tint = PosColors.Rose, modifier = Modifier.size(15.dp))
+                                        }
                                     }
                                 }
                             }
                         }
+                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     }
                 }
             }

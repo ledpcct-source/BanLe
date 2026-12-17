@@ -34,6 +34,8 @@
 -keep class org.sqlite.** { *; }
 -keep class io.ktor.** { *; }
 -keep class com.google.zxing.** { *; }
+-keep class com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
 -dontwarn sun.misc.Unsafe
 -dontwarn java.lang.invoke.**
 -dontwarn io.ktor.**

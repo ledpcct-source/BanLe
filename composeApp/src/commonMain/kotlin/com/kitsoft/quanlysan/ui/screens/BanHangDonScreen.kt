@@ -70,6 +70,7 @@ import com.kitsoft.quanlysan.printer.ReceiptItem
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.ui.components.DialogChonMayInBluetooth
+import com.kitsoft.quanlysan.ui.components.HoaDonPrintTrackingTableCard
 import com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation
 import com.kitsoft.quanlysan.ui.components.RecentPriceHistory
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
@@ -546,6 +547,7 @@ fun BanHangDonScreen(
     var showProUpgradeDialog by remember { mutableStateOf(false) }
     var pendingBtPickerReceipt by remember { mutableStateOf<ReceiptData?>(null) }
     var pendingBtPickerFormat by remember { mutableStateOf(InvoicePaperFormat.POS_58) }
+    var pendingBtPickerCopies by remember { mutableStateOf(1) }
     var pendingBtPickerError by remember { mutableStateOf<String?>(null) }
     var paymentMethod by remember { mutableStateOf("TIEN_MAT") }
     var todayInvoiceCountBadge by remember { mutableStateOf(0) }
@@ -788,10 +790,9 @@ fun BanHangDonScreen(
             hinhThucThanhToan = methodLabel,
             daThuTien = daThu,
             ghiChu = if (diaChiKhach.isNotBlank()) "ĐC khách: ${diaChiKhach.trim()}" else "",
-            loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" } +
-                if (LicenseManager.currentStatus.showAds) "\n[QC] Phần mềm KitSoft POS (Bản Free)" else "",
+            loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
             logoPath = logoPath,
-            isTabularInvoiceLayout = !paperFormat.isThermalRoll,
+            isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
             paperFormatCode = paperFormat.code
         )
     }
@@ -1325,13 +1326,40 @@ fun BanHangDonScreen(
         return true
     }
 
-    fun dispatchPrintNonBlocking(receipt: ReceiptData, format: InvoicePaperFormat) {
+    fun dispatchPrintNonBlocking(receipt: ReceiptData, format: InvoicePaperFormat, copies: Int = 1) {
+        if (copies <= 0) return
+        val safeCopies = copies.coerceIn(1, 5)
+        val taggedReceipt = receipt.copy(
+            paperFormatCode = format.code,
+            isTabularInvoiceLayout = receipt.isTabularInvoiceLayout || ShopPreferences.isTabularLayoutPreferred()
+        )
+
+        // Khi đang là Máy con (MAY_QUAY): nếu chưa chọn mà có Bluetooth sẵn thì hỏi 1 lần để ghi nhớ; nếu chọn Máy chủ thì lệnh Thu tiền / Tính tiền đã tự kích hoạt in trên Máy chủ
+        if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.MAY_QUAY) {
+            val shouldPrintLocally = ShopPreferences.resolveShouldPrintLocallyOnClient()
+            if (!ShopPreferences.hasChosenClientPrintTarget && shouldPrintLocally) {
+                pendingBtPickerFormat = format
+                pendingBtPickerCopies = safeCopies
+                pendingBtPickerError = null
+                pendingBtPickerReceipt = taggedReceipt
+                return
+            }
+            if (!shouldPrintLocally) {
+                if (!taggedReceipt.daThuTien && taggedReceipt.idBan > 0L) {
+                    scope.launch {
+                        com.kitsoft.quanlysan.data.lan.PosLanClient.sendTinhTienCommandToHost(taggedReceipt.idBan)
+                            .onSuccess { msg -> onShowFlash("🖥️ ĐÃ GỬI TÍNH TIỀN", msg) }
+                            .onFailure { err -> onShowFlash("⚠ LỖI KẾT NỐI MÁY CHỦ", err.message ?: "Không gửi được lệnh về Máy chủ") }
+                    }
+                } else {
+                    onShowFlash("🖥️ ĐÃ CHUYỂN VỀ MÁY CHỦ", "Máy chủ sẽ tự động in theo số lượng phiếu cài đặt (> 0).")
+                }
+                return
+            }
+        }
+
         val isMobileThermal = format.isThermalRoll && !com.kitsoft.quanlysan.data.lan.LanHostPlatform.canHostServer
         if (isMobileThermal) {
-            val taggedReceipt = receipt.copy(
-                paperFormatCode = format.code,
-                isTabularInvoiceLayout = false
-            )
             val savedPrinterAddr = PosPrinterService.getLastConnectedPrinterAddress()
             val canAutoPrintDefault = !savedPrinterAddr.isNullOrBlank() &&
                 PosPrinterService.hasBluetoothPermission() &&
@@ -1340,6 +1368,7 @@ fun BanHangDonScreen(
             if (!canAutoPrintDefault) {
                 // Lần đầu chưa có máy in mặc định hoặc chưa bật/cấp quyền Bluetooth -> mở hộp thoại hỏi quyền & chọn máy in
                 pendingBtPickerFormat = format
+                pendingBtPickerCopies = safeCopies
                 pendingBtPickerError = null
                 pendingBtPickerReceipt = taggedReceipt
                 return
@@ -1350,13 +1379,16 @@ fun BanHangDonScreen(
                 val btRes = PosPrinterService.printReceipt(
                     deviceAddress = savedPrinterAddr!!,
                     receipt = taggedReceipt,
-                    printMode = ShopPreferences.thermalPrintMode
+                    printMode = ShopPreferences.thermalPrintMode,
+                    copies = safeCopies
                 )
                 btRes.onSuccess {
-                    onShowFlash("🖨️ ${format.badgeLabel.uppercase()}", "Đã tự động in qua máy in Bluetooth mặc định!")
+                    val copyLabel = if (safeCopies > 1) " ($safeCopies phiếu)" else ""
+                    onShowFlash("🖨️ ${format.badgeLabel.uppercase()}$copyLabel", "Đã tự động in qua máy in Bluetooth mặc định!")
                 }.onFailure { err ->
                     // Nếu máy in mặc định đang tắt nguồn hoặc đổi máy in khác -> mở hộp thoại chọn lại để không mất phiếu in
                     pendingBtPickerFormat = format
+                    pendingBtPickerCopies = safeCopies
                     pendingBtPickerError = err.message
                     pendingBtPickerReceipt = taggedReceipt
                 }
@@ -1368,7 +1400,8 @@ fun BanHangDonScreen(
             val res = PosPrinterService.printByPaperFormat(
                 receipt = receipt,
                 paperFormat = format,
-                printMode = ShopPreferences.thermalPrintMode
+                printMode = ShopPreferences.thermalPrintMode,
+                copies = safeCopies
             )
             res.onSuccess { msg ->
                 onShowFlash("🖨️ ${format.badgeLabel.uppercase()}", msg)
@@ -2734,9 +2767,14 @@ fun BanHangDonScreen(
                     }
                 }
             },
-            onConfirmCheckout = { shouldPrint, chosenFormat ->
+            onConfirmCheckout = { chosenCopies, chosenFormat ->
+                val safeCopies = chosenCopies.coerceIn(0, 5)
                 if (savedHdonId > 0L) {
                     // Trường hợp đang xem lại hóa đơn đã thu tiền -> In lại ngay không cộng trùng doanh thu
+                    if (safeCopies <= 0) {
+                        showCheckoutDialog = false
+                        return@DialogTinhTienBanHangDon
+                    }
                     ShopPreferences.saveInvoicePaperFormat(chosenFormat, markChosenOnce = true)
                     val receiptSnap = buildCurrentReceiptData(
                         daThu = true,
@@ -2745,7 +2783,7 @@ fun BanHangDonScreen(
                     )
                     // Đóng hộp thoại Compose TRƯỚC khi gọi In để chống xung đột cửa sổ modal trên Windows/Android
                     showCheckoutDialog = false
-                    dispatchPrintNonBlocking(receiptSnap, chosenFormat)
+                    dispatchPrintNonBlocking(receiptSnap, chosenFormat, safeCopies)
                     return@DialogTinhTienBanHangDon
                 }
 
@@ -2760,11 +2798,11 @@ fun BanHangDonScreen(
                         res.onSuccess {
                             val savedCode = soHoaDon.ifBlank { "0001" }
                             val savedTotal = totalAmount
-                            ShopPreferences.updateCheckoutPrintChecked(shouldPrint)
-                            if (shouldPrint) {
+                            ShopPreferences.savePrintCopiesThuTien(safeCopies)
+                            if (safeCopies > 0) {
                                 ShopPreferences.saveInvoicePaperFormat(chosenFormat, markChosenOnce = true)
                             }
-                            val receiptSnap = if (shouldPrint) {
+                            val receiptSnap = if (safeCopies > 0) {
                                 buildCurrentReceiptData(
                                     daThu = true,
                                     methodCode = paymentMethod,
@@ -2778,12 +2816,12 @@ fun BanHangDonScreen(
                             lastVoiceRowUid = null
                             persistDraftNow()
 
-                            if (receiptSnap != null) {
-                                dispatchPrintNonBlocking(receiptSnap, chosenFormat)
+                            if (receiptSnap != null && safeCopies > 0) {
+                                dispatchPrintNonBlocking(receiptSnap, chosenFormat, safeCopies)
                             } else {
                                 onShowFlash(
                                     "ĐÃ TÍNH TIỀN HĐ #$savedCode",
-                                    "Đã ghi nhận ${formatMoney(savedTotal)} • Đọc món tiếp theo sẽ tự tạo hóa đơn mới!"
+                                    "Đã ghi nhận ${formatMoney(savedTotal)} (không in phiếu) • Đọc món tiếp theo sẽ tự tạo hóa đơn mới!"
                                 )
                             }
                         }.onFailure { err ->
@@ -2830,7 +2868,7 @@ fun BanHangDonScreen(
             },
             onReprintReceipt = { rec ->
                 showTongHopDialog = false
-                dispatchPrintNonBlocking(rec, ShopPreferences.invoicePaperFormat)
+                dispatchPrintNonBlocking(rec, ShopPreferences.invoicePaperFormat, ShopPreferences.printCopiesThuTien.coerceAtLeast(1))
             },
             onShareReceiptImage = { rec ->
                 scope.launch {
@@ -2876,6 +2914,7 @@ fun BanHangDonScreen(
         DialogChonMayInBluetooth(
             paperFormat = pendingBtPickerFormat,
             pendingReceipt = pendingBtPickerReceipt,
+            copies = pendingBtPickerCopies,
             initialErrorMessage = pendingBtPickerError,
             onDismiss = {
                 pendingBtPickerReceipt = null
@@ -3203,16 +3242,19 @@ private fun DialogTinhTienBanHangDon(
     onPaymentMethodChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onShareBillImage: () -> Unit,
-    onConfirmCheckout: (shouldPrint: Boolean, chosenFormat: InvoicePaperFormat) -> Unit
+    onConfirmCheckout: (copies: Int, chosenFormat: InvoicePaperFormat) -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val maxDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(320.dp)
 
-    var printChecked by remember(alreadySaved) {
-        mutableStateOf(if (alreadySaved) true else ShopPreferences.checkoutPrintChecked)
+    var selectedCopies by remember(alreadySaved) {
+        mutableStateOf(
+            if (alreadySaved) ShopPreferences.printCopiesThuTien.coerceAtLeast(1)
+            else if (ShopPreferences.usePrinter) ShopPreferences.printCopiesThuTien
+            else 0
+        )
     }
     var selectedPaperFormat by remember { mutableStateOf(ShopPreferences.invoicePaperFormat) }
-    val showFirstTimeFormatPicker = !ShopPreferences.hasChosenPaperFormatOnce && printChecked
 
     Dialog(
         onDismissRequest = { if (!isProcessing) onDismiss() },
@@ -3310,13 +3352,13 @@ private fun DialogTinhTienBanHangDon(
                     }
                 }
 
-                // Tích chọn "In hóa đơn" + chỉ hiển thị dải chọn khổ giấy ở lần đầu tiên
+                // Cấu hình số lượng phiếu in (0 = Không in) + chọn khổ giấy trước khi bấm in
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
                     border = BorderStroke(
                         1.dp,
-                        if (printChecked) BtnPrintBlue.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                        if (selectedCopies > 0) BtnPrintBlue.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -3325,42 +3367,23 @@ private fun DialogTinhTienBanHangDon(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (!alreadySaved) {
-                                        Modifier.clickable {
-                                            printChecked = !printChecked
-                                            ShopPreferences.updateCheckoutPrintChecked(printChecked)
-                                        }
-                                    } else Modifier
-                                ),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
                             ) {
-                                if (!alreadySaved) {
-                                    Checkbox(
-                                        checked = printChecked,
-                                        onCheckedChange = {
-                                            printChecked = it
-                                            ShopPreferences.updateCheckoutPrintChecked(it)
-                                        }
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Print,
-                                        contentDescription = null,
-                                        tint = BtnPrintBlue,
-                                        modifier = Modifier.padding(end = 8.dp).size(20.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Print,
+                                    contentDescription = null,
+                                    tint = if (selectedCopies > 0) BtnPrintBlue else PosColors.Slate,
+                                    modifier = Modifier.padding(end = 8.dp).size(19.dp)
+                                )
                                 Text(
-                                    text = "In hóa đơn",
-                                    fontSize = 14.sp,
+                                    text = "Số phiếu in:",
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -3368,16 +3391,62 @@ private fun DialogTinhTienBanHangDon(
                                 )
                             }
 
-                            if (ShopPreferences.hasChosenPaperFormatOnce) {
-                                StatusPill(
-                                    text = selectedPaperFormat.badgeLabel,
-                                    color = if (printChecked) BtnPrintBlue else PosColors.Slate,
-                                    filled = printChecked
-                                )
+                            val minCopies = if (alreadySaved) 1 else 0
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        if (selectedCopies > minCopies) {
+                                            selectedCopies -= 1
+                                            if (!alreadySaved) ShopPreferences.savePrintCopiesThuTien(selectedCopies)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selectedCopies > 0) BtnPrintBlue.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (selectedCopies > 0) BtnPrintBlue else MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Text(
+                                        text = if (selectedCopies <= 0) "0 (Không in)" else "$selectedCopies phiếu",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (selectedCopies > 0) BtnPrintBlue else PosColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        if (selectedCopies < 5) {
+                                            selectedCopies += 1
+                                            if (!alreadySaved) ShopPreferences.savePrintCopiesThuTien(selectedCopies)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    }
+                                }
                             }
                         }
 
-                        AnimatedVisibility(visible = showFirstTimeFormatPicker) {
+                        AnimatedVisibility(visible = selectedCopies > 0) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -3387,13 +3456,16 @@ private fun DialogTinhTienBanHangDon(
                                         InvoiceOptionChip(
                                             label = fmt.shortLabel,
                                             selected = selectedPaperFormat == fmt,
-                                            onClick = { selectedPaperFormat = fmt },
+                                            onClick = {
+                                                selectedPaperFormat = fmt
+                                                ShopPreferences.saveInvoicePaperFormat(fmt, markChosenOnce = true)
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
                                 Text(
-                                    text = "${selectedPaperFormat.fullTitle} • Sẽ tự nhớ cho các lần sau (đổi lại trong Cài đặt)",
+                                    text = selectedPaperFormat.fullTitle,
                                     fontSize = 11.sp,
                                     color = PosColors.TextSecondary,
                                     maxLines = 1,
@@ -3443,10 +3515,10 @@ private fun DialogTinhTienBanHangDon(
                         Text("Hủy", maxLines = 1, softWrap = false)
                     }
                     Button(
-                        onClick = { onConfirmCheckout(printChecked, selectedPaperFormat) },
+                        onClick = { onConfirmCheckout(selectedCopies, selectedPaperFormat) },
                         enabled = !isProcessing,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (printChecked) BtnPrintBlue else BtnSaveTeal
+                            containerColor = if (selectedCopies > 0) BtnPrintBlue else BtnSaveTeal
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1.45f).height(46.dp)
@@ -3459,21 +3531,24 @@ private fun DialogTinhTienBanHangDon(
                             )
                         } else {
                             Icon(
-                                imageVector = if (printChecked) Icons.Default.Print else Icons.Default.Payments,
+                                imageVector = if (selectedCopies > 0) Icons.Default.Print else Icons.Default.Payments,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    alreadySaved -> "In hóa đơn"
-                                    printChecked -> "Tính Tiền & In"
+                                    alreadySaved && selectedCopies > 1 -> "In $selectedCopies phiếu (${selectedPaperFormat.shortLabel})"
+                                    alreadySaved -> "In ${selectedPaperFormat.badgeLabel}"
+                                    selectedCopies > 1 -> "Tính Tiền & In ${selectedCopies}p (${selectedPaperFormat.shortLabel})"
+                                    selectedCopies == 1 -> "Tính Tiền & In (${selectedPaperFormat.shortLabel})"
                                     else -> "Tính Tiền"
                                 },
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -3503,8 +3578,9 @@ private fun DialogTongHopBanHangDon(
     val maxDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp)
 
     var rangeIdx by remember { mutableStateOf(0) } // 0: Hôm nay, 1: 7 ngày, 2: 30 ngày, 3: Tất cả
-    var subTab by remember { mutableStateOf(0) }   // 0: Danh sách Hóa đơn, 1: Tổng hợp Mặt hàng
+    var subTab by remember { mutableStateOf(0) }   // 0: Danh sách Hóa đơn, 1: Tổng hợp Mặt hàng, 2: Theo dõi in
     var report by remember { mutableStateOf(DoanhThuKhuyenMaiReport()) }
+    var printLogs by remember { mutableStateOf<List<HoaDonPrintLogRow>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
     val metaByHdon = remember(report.danhSachHoaDon) {
@@ -3528,6 +3604,9 @@ private fun DialogTongHopBanHangDon(
         val (fromMs, toMs) = computeRange(rangeIdx)
         repository.getDoanhThuVaKhuyenMaiReport(fromMs, toMs).onSuccess { rep ->
             report = rep
+        }
+        repository.getLichSuInHoaDon(idHdon = 0L, fromEpochMs = fromMs, toEpochMs = toMs, limit = 300).onSuccess { logs ->
+            printLogs = logs
         }
         isLoading = false
     }
@@ -3667,18 +3746,24 @@ private fun DialogTongHopBanHangDon(
                         }
                     }
 
-                    // Chuyển chế độ xem: Theo Hóa đơn vs Tổng hợp theo Hàng hóa
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    // Chuyển chế độ xem: Theo Hóa đơn vs Tổng hợp theo Hàng hóa vs Theo dõi in
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         InvoiceOptionChip(
-                            label = "🧾 Hóa đơn đã lưu (${report.danhSachHoaDon.size})",
+                            label = "🧾 Hóa đơn (${report.danhSachHoaDon.size})",
                             selected = subTab == 0,
                             onClick = { subTab = 0 },
                             modifier = Modifier.weight(1f)
                         )
                         InvoiceOptionChip(
-                            label = "📦 Tổng hợp mặt hàng (${productSummaries.size})",
+                            label = "📦 Mặt hàng (${productSummaries.size})",
                             selected = subTab == 1,
                             onClick = { subTab = 1 },
+                            modifier = Modifier.weight(1f)
+                        )
+                        InvoiceOptionChip(
+                            label = "🖨️ Theo dõi in (${printLogs.size})",
+                            selected = subTab == 2,
+                            onClick = { subTab = 2 },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -3687,6 +3772,8 @@ private fun DialogTongHopBanHangDon(
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(modifier = Modifier.size(28.dp))
                         }
+                    } else if (subTab == 2) {
+                        HoaDonPrintTrackingTableCard(printLogs = printLogs)
                     } else if (subTab == 0) {
                         if (report.danhSachHoaDon.isEmpty()) {
                             EmptySummaryPlaceholder("Chưa có hóa đơn nào được lưu trong khoảng thời gian này.")
@@ -3740,6 +3827,7 @@ private fun DialogTongHopBanHangDon(
                                                     append(" • ")
                                                     append(if (inv.hinhThucTt == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt")
                                                     if (inv.nguoiThuTien.isNotBlank()) append(" • NV: ${inv.nguoiThuTien}")
+                                                    if (inv.soLanIn > 0) append(" • 🖨️ ${inv.soLanIn} lần (${inv.lanInCuoiLuc})")
                                                 },
                                                 fontSize = 11.5.sp,
                                                 color = PosColors.TextSecondary,
@@ -3778,7 +3866,7 @@ private fun DialogTongHopBanHangDon(
                                                     hinhThucThanhToan = if (inv.hinhThucTt == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
                                                     thuNgan = inv.nguoiThuTien,
                                                     logoPath = logoPath,
-                                                    isTabularInvoiceLayout = !fmt.isThermalRoll,
+                                                    isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
                                                     paperFormatCode = fmt.code
                                                 )
                                             }

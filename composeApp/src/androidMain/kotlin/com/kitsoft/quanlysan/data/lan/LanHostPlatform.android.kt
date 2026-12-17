@@ -151,7 +151,14 @@ actual object LanHostPlatform {
         }
         try {
             val options = GmsBarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .setBarcodeFormats(
+                    Barcode.FORMAT_QR_CODE,
+                    Barcode.FORMAT_CODE_128,
+                    Barcode.FORMAT_CODE_39,
+                    Barcode.FORMAT_CODE_93,
+                    Barcode.FORMAT_DATA_MATRIX,
+                    Barcode.FORMAT_AZTEC
+                )
                 .enableAutoZoom()
                 .build()
             val scanner = GmsBarcodeScanning.getClient(activity, options)

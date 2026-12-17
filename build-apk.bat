@@ -16,7 +16,23 @@ set "APK_OUT=%DIST_ROOT%\QuanLySanCafePOS-Release.apk"
 set "APK_OUT_LEGACY=%DIST_ROOT%\QuanLySanCafePOS-Debug.apk"
 set "ADB_EXE=%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe"
 set "APK_FOUND="
+set "NO_PROMPT=0"
+set "PROD_GRADLE_ARG="
+set "BUILD_FLAVOR_DESC=Theo bien AppConfig.IS_PRODUCTION_BUILD trong ma nguon"
 
+for %%A in (%*) do (
+    if /I "%%~A"=="--no-prompt" set "NO_PROMPT=1"
+    if /I "%%~A"=="--prod" (
+        set "PROD_GRADLE_ARG=-PproductionBuild=true"
+        set "BUILD_FLAVOR_DESC=PRODUCTION (Chi che do cuc don gian - Ban hang don)"
+    )
+    if /I "%%~A"=="--test" (
+        set "PROD_GRADLE_ARG=-PproductionBuild=false"
+        set "BUILD_FLAVOR_DESC=TEST (Mo du 4 che do van hanh de kiem thu)"
+    )
+)
+
+echo [CHE DO BUILD] %BUILD_FLAVOR_DESC%
 echo [1/4] Dang bien dich, lam roi ma R8/ProGuard va ky file APK Public Release (:composeApp:assembleRelease)...
 echo.
 if exist "%ROOT_DIR%composeApp\build" (
@@ -27,7 +43,7 @@ if exist "%APK_SRC_DEFAULT%" del /f /q "%APK_SRC_DEFAULT%" >nul 2>&1
 if exist "%APK_SRC_ALT%" del /f /q "%APK_SRC_ALT%" >nul 2>&1
 if exist "%APK_OUT%" del /f /q "%APK_OUT%" >nul 2>&1
 
-call "%ROOT_DIR%gradlew.bat" :composeApp:assembleRelease "-Pkotlin.daemon.jvmargs=-Xmx3584M" --no-parallel --console=plain
+call "%ROOT_DIR%gradlew.bat" :composeApp:assembleRelease %PROD_GRADLE_ARG% "-Pkotlin.daemon.jvmargs=-Xmx3584M" --no-parallel --console=plain
 if %ERRORLEVEL% equ 0 if exist "%APK_SRC_DEFAULT%" (
     set "APK_FOUND=%APK_SRC_DEFAULT%"
     goto :copy_apk
@@ -47,14 +63,14 @@ echo     layout.buildDirectory.set^(file^("${projectDir}/build_apk"^)^)
 echo }
 ) > "%INIT_FILE%"
 
-call "%ROOT_DIR%gradlew.bat" :composeApp:assembleRelease -I "%INIT_FILE%" -PskipVersionBump=true "-Pkotlin.daemon.jvmargs=-Xmx3584M" --no-parallel --console=plain
+call "%ROOT_DIR%gradlew.bat" :composeApp:assembleRelease -I "%INIT_FILE%" -PskipVersionBump=true %PROD_GRADLE_ARG% "-Pkotlin.daemon.jvmargs=-Xmx3584M" --no-parallel --console=plain
 set "GRADLE_ERR=%ERRORLEVEL%"
 if exist "%INIT_FILE%" del /f /q "%INIT_FILE%" >nul 2>&1
 
 if not "%GRADLE_ERR%"=="0" (
     echo.
     echo [LOI] Build APK that bai! Vui long kiem tra log loi phia tren.
-    if /I not "%~1"=="--no-prompt" pause
+    if "%NO_PROMPT%"=="0" pause
     exit /b 1
 )
 
@@ -62,7 +78,7 @@ if exist "%APK_SRC_ALT%" (
     set "APK_FOUND=%APK_SRC_ALT%"
 ) else (
     echo [LOI] Khong tim thay file APK sau khi build!
-    if /I not "%~1"=="--no-prompt" pause
+    if "%NO_PROMPT%"=="0" pause
     exit /b 1
 )
 
@@ -90,7 +106,7 @@ copy /Y "%APK_FOUND%" "%APK_OUT%" >nul
 copy /Y "%APK_FOUND%" "%APK_OUT_LEGACY%" >nul
 if %ERRORLEVEL% neq 0 (
     echo [LOI] Khong sao chep duoc file APK sang %APK_VER_OUT%
-    if /I not "%~1"=="--no-prompt" pause
+    if "%NO_PROMPT%"=="0" pause
     exit /b 1
 )
 
@@ -100,7 +116,7 @@ if %ERRORLEVEL% neq 0 (
     echo [LOI] File APK bi hong cau truc ZIP/EOCD! Dang xoa file loi...
     del /f /q "%APK_VER_OUT%" >nul 2>&1
     del /f /q "%APK_OUT%" >nul 2>&1
-    if /I not "%~1"=="--no-prompt" pause
+    if "%NO_PROMPT%"=="0" pause
     exit /b 1
 )
 
@@ -118,7 +134,7 @@ if defined APKSIGNER_BAT (
         echo [LOI] Kiem tra chu ky APK ^(apksigner^) that bai! Dang xoa file loi...
         del /f /q "%APK_VER_OUT%" >nul 2>&1
         del /f /q "%APK_OUT%" >nul 2>&1
-        if /I not "%~1"=="--no-prompt" pause
+        if "%NO_PROMPT%"=="0" pause
         exit /b 1
     )
     echo [OK] Chu ky APK ^(apksigner verify^) hop le!
@@ -132,7 +148,7 @@ echo   - File APK ban moi nhat: %APK_OUT%
 echo ====================================================================
 echo.
 
-if /I "%~1"=="--no-prompt" goto :eof
+if "%NO_PROMPT%"=="1" goto :eof
 
 if exist "%ADB_EXE%" (
     echo [4/4] Kiem tra dien thoai Android cam cap USB ^(ADB^)...

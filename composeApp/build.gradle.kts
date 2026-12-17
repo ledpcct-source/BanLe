@@ -56,13 +56,23 @@ if (isApkPackagingTask && !project.hasProperty("skipVersionBump")) {
 val appVersionName = "$verMajor.$verMinor.$verPatch"
 val appVersionCode = verCode
 
+val prodBuildProp = providers.gradleProperty("productionBuild")
+    .map { it.trim().lowercase() }
+    .orNull
+val hasProdBuildOverride = prodBuildProp == "true" || prodBuildProp == "false"
+val prodBuildOverrideValue = prodBuildProp == "true"
+
 val generatedVersionDir = layout.buildDirectory.dir("generated/version/commonMain/kotlin")
 val generateAppBuildVersion by tasks.registering {
     val outDir = generatedVersionDir
     val vName = appVersionName
     val vCode = appVersionCode
+    val hasOverride = hasProdBuildOverride
+    val overrideVal = prodBuildOverrideValue
     inputs.property("versionName", vName)
     inputs.property("versionCode", vCode)
+    inputs.property("hasProdOverride", hasOverride)
+    inputs.property("prodOverrideVal", overrideVal)
     outputs.dir(outDir)
     doLast {
         val pkgDir = outDir.get().asFile.resolve("com/kitsoft/quanlysan")
@@ -74,6 +84,8 @@ val generateAppBuildVersion by tasks.registering {
             object AppBuildVersion {
                 const val VERSION_NAME: String = "$vName"
                 const val VERSION_CODE: Long = ${vCode}L
+                const val HAS_PRODUCTION_OVERRIDE: Boolean = $hasOverride
+                const val PRODUCTION_OVERRIDE_VALUE: Boolean = $overrideVal
             }
             """.trimIndent() + "\n"
         )
@@ -169,6 +181,8 @@ kotlin {
             implementation(libs.ktor.server.cio)
             // Sinh mã QR để điện thoại quét kết nối
             implementation(libs.zxing.core)
+            // Giao tiếp trực tiếp Bluetooth RFCOMM (Winsock AF_BTH & BluetoothApis) cho máy in nhiệt POS 58/80 trên Windows
+            implementation(libs.jna)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
@@ -251,8 +265,10 @@ android {
         }
         getByName("release") {
             val fixedCfg = signingConfigs.findByName("kitsoftFixed")
-            if (fixedCfg?.storeFile?.exists() == true) {
-                signingConfig = fixedCfg
+            signingConfig = if (fixedCfg?.storeFile?.exists() == true) {
+                fixedCfg
+            } else {
+                signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true

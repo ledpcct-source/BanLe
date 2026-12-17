@@ -148,4 +148,20 @@ object PosLanClient {
         AppDiagnosticLogger.connection("Kết nối Máy quầy hợp lệ", "${info.name} ($host:$port)")
         info
     }
+
+    /** Gửi lệnh chốt Tính tiền từ Máy con về Máy chủ (Máy chủ tự động in nếu số lượng phiếu > 0) */
+    suspend fun sendTinhTienCommandToHost(idBan: Long): Result<String> = runCatching {
+        require(idBan > 0L) { "Đã lưu lựa chọn In trên Máy chủ cho các đơn tiếp theo!" }
+        val actor = SessionManager.currentUser
+        call(
+            method = "chotTinhTien",
+            args = kotlinx.serialization.json.buildJsonObject {
+                put("idBan", kotlinx.serialization.json.JsonPrimitive(idBan))
+                put("actorUsername", kotlinx.serialization.json.JsonPrimitive(actor?.tenDangNhap.orEmpty()))
+                put("actorName", kotlinx.serialization.json.JsonPrimitive(actor?.tenNhanVien.orEmpty()))
+                put("skipHostAutoPrint", kotlinx.serialization.json.JsonPrimitive(false))
+            }
+        )
+        "Đã gửi lệnh Tính tiền về Máy chủ (Máy chủ tự in khi số lượng phiếu > 0)!"
+    }
 }

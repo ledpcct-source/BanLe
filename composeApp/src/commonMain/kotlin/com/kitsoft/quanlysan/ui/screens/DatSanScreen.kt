@@ -37,6 +37,7 @@ fun DatSanScreen(
     val windowInfo = LocalWindowSizeInfo.current
     val datSanList by repository.datSanList.collectAsState()
     val sanList by repository.sanList.collectAsState()
+    val menuList by repository.menuList.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var showPickSanSheet by remember { mutableStateOf(false) }
@@ -267,6 +268,7 @@ fun DatSanScreen(
     if (sanForQuickBook != null) {
         BottomSheetMoSan(
             san = sanForQuickBook,
+            menuList = menuList,
             onDismiss = { sanForQuickBook = null },
             onConfirmMoSan = { idBan, tenKhach, sdt, gioVao ->
                 repository.moSan(idBan, tenKhach, sdt, gioVao)

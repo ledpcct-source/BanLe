@@ -71,6 +71,8 @@ fun ThanhToanScreen(
     var orderList by remember(san.idBan) { mutableStateOf(orders) }
     var tienGioServer by remember(san.idBan) { mutableStateOf<Long?>(null) }
     var soPhutChoiServer by remember(san.idBan) { mutableStateOf<Long?>(null) }
+    var tenMonTinhGioServer by remember(san.idBan) { mutableStateOf("") }
+    var moTaTienGioServer by remember(san.idBan) { mutableStateOf("") }
     var daTamThuServer by remember(san.idBan) { mutableStateOf(san.daTamThu) }
     var danhSachTamThu by remember(san.idBan) { mutableStateOf<List<D_PHIEU_THU>>(emptyList()) }
     var daChotTinhTien by remember(san.idBan) { mutableStateOf(san.daChotTinhTien == 1) }
@@ -105,8 +107,10 @@ fun ThanhToanScreen(
         debugResponseText = repo.lastSanDebugResponse
         res.onSuccess { data ->
             orderList = data.chiTietMon
-            if (data.tienGio > 0) tienGioServer = data.tienGio
+            tienGioServer = data.tienGio
             if (data.soPhutChoi > 0) soPhutChoiServer = data.soPhutChoi
+            tenMonTinhGioServer = data.tenMonTinhGio
+            moTaTienGioServer = data.moTaTienGio
             daTamThuServer = data.daTamThu
             danhSachTamThu = data.danhSachTamThu
             daChotTinhTien = data.daChotTinhTien == 1
@@ -271,7 +275,16 @@ fun ThanhToanScreen(
         }
     }
 
-    val tienGio = tienGioServer ?: if (san.donGiaGio <= 0L) 0L else san.donGiaGio
+    val defaultHourlyMon = remember(san, menuList) { san.resolveMonMacDinh(menuList)?.takeIf { it.isTinhGio } }
+    val activeHourlyMonLabel = remember(tenMonTinhGioServer, defaultHourlyMon) {
+        tenMonTinhGioServer.ifBlank { defaultHourlyMon?.tenFood.orEmpty() }
+    }
+    val isHourlyTable = defaultHourlyMon != null || tenMonTinhGioServer.isNotBlank() || san.donGiaGio > 0L || (tienGioServer ?: 0L) > 0L
+    val tienGio = tienGioServer ?: when {
+        defaultHourlyMon != null -> defaultHourlyMon.donGiaGioHienTai()
+        san.donGiaGio <= 0L -> 0L
+        else -> san.donGiaGio
+    }
     val tienDichVuGoc = regularItems.sumOf { it.thanhTien }
     val giamGiaTuDong = kmSplitItems.sumOf { -it.thanhTien }.coerceAtLeast(0L)
     val tongTruocGiam = tienGio + tienDichVuGoc
@@ -291,9 +304,13 @@ fun ThanhToanScreen(
     var hinhThucThanhToan by remember { mutableStateOf("TIEN_MAT") }
     var isConfirmed by remember { mutableStateOf(quickMode) }
     var showPrintDialog by remember { mutableStateOf(false) }
+    var printDialogCopies by remember { mutableStateOf(1) }
     var paidReceiptToPreview by remember { mutableStateOf<ReceiptData?>(null) }
+    var paidPrintCopies by remember { mutableStateOf(1) }
     var isPaying by remember { mutableStateOf(false) }
     val usePrinter = ShopPreferences.usePrinter
+    val autoTinhTienCopies = if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
+    val autoThuTienCopies = if (usePrinter) ShopPreferences.printCopiesThuTien else 0
 
     val unitTitle = ThemePreferences.tenDonVi
     val unitLower = ThemePreferences.tenDonViThuong
@@ -318,18 +335,21 @@ fun ThanhToanScreen(
             "Wifi: ${ShopPreferences.wifiName} - Pass: ${ShopPreferences.wifiPass}"
         } else ""
 
+        val printNow = nowPrintTimestamp()
+        val activeFmt = ShopPreferences.invoicePaperFormat
         return ReceiptData(
-            tieuDe = if (daThuTien) "HÓA ĐƠN THANH TOÁN" else "PHIẾU TẠM TÍNH",
+            tieuDe = if (daThuTien) "HOÁ ĐƠN THANH TOÁN" else "PHIẾU TẠM TÍNH",
             tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
             diaChi = ShopPreferences.shopAddress,
             sdtHotline = ShopPreferences.shopHotline,
             tenSan = san.tenBan,
             tenKhach = san.khachDangThue.ifBlank { "Khách lẻ" },
             sdtKhach = san.sdtKhach,
+            idBan = san.idBan,
             idHdon = san.idHdonHienTai,
-            ngayIn = nowPrintTimestamp(),
+            ngayIn = printNow,
             gioVao = san.tgBatDau,
-            gioRa = "",
+            gioRa = if (daThuTien && san.tgBatDau.isNotBlank()) printNow else "",
             thoiLuongChoi = thoiGianHienThi,
             tienGio = tienGio,
             items = regularItems.map {
@@ -351,12 +371,10 @@ fun ThanhToanScreen(
             hinhThucThanhToan = if (hinhThucThanhToan == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
             daThuTien = daThuTien,
             ghiChu = wifiNote,
-            loiChao = buildString {
-                append(ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" })
-                if (com.kitsoft.quanlysan.license.LicenseManager.currentStatus.showAds) {
-                    append("\n[QC] Phần mềm KitSoft POS (Bản Free)")
-                }
-            }
+            loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
+            logoPath = ShopPreferences.shopLogoPath,
+            isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
+            paperFormatCode = activeFmt.code
         )
     }
 
@@ -365,7 +383,7 @@ fun ThanhToanScreen(
     val pendingOutboxCount = if (isMayQuay) PosOutbox.items.size else 0
     val canProceedCheckout = canThuTien && daChotTinhTien && isConfirmed && isMayQuayOnline && !isPaying
 
-    fun handleChotTinhTienVaIn() {
+    fun handleChotTinhTienVaIn(forceManualPrint: Boolean = false) {
         if (!canTinhTien) {
             checkoutError = if (usePrinter) {
                 "Tài khoản của bạn không có quyền Tính tiền / In tạm tính!"
@@ -385,12 +403,24 @@ fun ThanhToanScreen(
             return
         }
         checkoutError = null
+        val shouldOpenLocalPrint = if (isMayQuay) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
         coroutineScope.launch {
             if (repository != null) {
                 repository.chotTinhTien(san.idBan).onSuccess {
                     daChotTinhTien = true
                     nguoiTinhTien = SessionManager.currentUser?.tenNhanVien.orEmpty()
-                    checkoutSuccessNote = "Đã chốt Tính tiền (${formatMoney(conPhaiThu)})! Khách kiểm đơn xong bấm Thu tiền (nếu sai/dư món bấm Hủy để ghi lý do)."
+                    checkoutSuccessNote = if (isMayQuay && !shouldOpenLocalPrint) {
+                        when {
+                            !ShopPreferences.usePrinter ->
+                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ (Máy chủ đang tắt máy in)."
+                            ShopPreferences.printCopiesTinhTien <= 0 ->
+                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ (Số phiếu Tính tiền trên Máy chủ = 0 nên không tự in)."
+                            else ->
+                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ! Máy chủ sẽ tự in ${ShopPreferences.printCopiesTinhTien} phiếu."
+                        }
+                    } else {
+                        "Đã chốt Tính tiền (${formatMoney(conPhaiThu)})! Khách kiểm đơn xong bấm Thu tiền (nếu sai/dư món bấm Hủy để ghi lý do)."
+                    }
                 }.onFailure { err ->
                     checkoutError = err.message ?: "Không thể chốt Tính tiền!"
                 }
@@ -398,7 +428,18 @@ fun ThanhToanScreen(
                 daChotTinhTien = true
             }
             onInTamTinh?.invoke()
-            if (usePrinter) {
+            val copiesToUse = if (forceManualPrint) {
+                ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
+            } else {
+                if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
+            }
+            val shouldOpenDialogNow = if (isMayQuay) {
+                shouldOpenLocalPrint || (forceManualPrint && (!usePrinter || ShopPreferences.printCopiesTinhTien <= 0))
+            } else {
+                forceManualPrint || true
+            }
+            if (shouldOpenDialogNow && usePrinter && copiesToUse > 0) {
+                printDialogCopies = copiesToUse
                 showPrintDialog = true
             }
         }
@@ -417,8 +458,11 @@ fun ThanhToanScreen(
             return
         }
         val paidReceiptSnapshot = buildThanhToanReceipt(daThuTien = true)
+        val shouldOpenLocalPrint = if (isMayQuay) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
+        val copiesOnCollect = if (usePrinter && shouldOpenLocalPrint) ShopPreferences.printCopiesThuTien else 0
         if (repository == null) {
-            if (usePrinter) {
+            if (copiesOnCollect > 0) {
+                paidPrintCopies = copiesOnCollect
                 paidReceiptToPreview = paidReceiptSnapshot
             } else {
                 onConfirmThanhToan(san.idBan)
@@ -439,7 +483,8 @@ fun ThanhToanScreen(
             isPaying = false
             res.onSuccess {
                 repository.refreshKhuyenMai()
-                if (usePrinter) {
+                if (copiesOnCollect > 0) {
+                    paidPrintCopies = copiesOnCollect
                     paidReceiptToPreview = paidReceiptSnapshot
                 } else {
                     onConfirmThanhToan(san.idBan)
@@ -513,13 +558,17 @@ fun ThanhToanScreen(
             }
         }
 
-        // Khối 1: Thông tin giờ phục vụ / tiền giờ sân
+        // Khối 1: Thông tin giờ phục vụ / tiền giờ sân (tự động ưu tiên món tính giờ theo ca nếu có)
         SectionCard(
-            title = if (san.donGiaGio <= 0L) "Thông tin phục vụ $unitLower" else "Tiền giờ $unitLower (${san.loaiSan.tenHienThi})",
-            icon = if (san.donGiaGio <= 0L) "☕" else "⏱️",
+            title = when {
+                activeHourlyMonLabel.isNotBlank() -> "Tiền giờ theo ca ($activeHourlyMonLabel)"
+                !isHourlyTable -> "Thông tin phục vụ $unitLower"
+                else -> "Tiền giờ $unitLower (${san.loaiSan.tenHienThi})"
+            },
+            icon = if (!isHourlyTable) "☕" else "⏱️",
             trailingContent = {
                 Text(
-                    text = if (san.donGiaGio <= 0L && tienGio <= 0L) "Không tính giờ" else formatMoney(tienGio),
+                    text = if (!isHourlyTable && tienGio <= 0L) "Không tính giờ" else formatMoney(tienGio),
                     style = PosText.moneyValue,
                     color = PosColors.EmeraldDark
                 )
@@ -527,7 +576,7 @@ fun ThanhToanScreen(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = if (san.donGiaGio <= 0L) "Thời gian ngồi:" else "Thời lượng đã chơi:",
+                    text = if (!isHourlyTable) "Thời gian ngồi:" else "Thời lượng đã chơi:",
                     fontSize = 13.sp,
                     color = PosColors.TextSecondary
                 )
@@ -535,15 +584,26 @@ fun ThanhToanScreen(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = if (san.donGiaGio <= 0L) "Chế độ tính phí:" else "Đơn giá giờ:",
+                    text = when {
+                        activeHourlyMonLabel.isNotBlank() -> "Tính theo món mặc định:"
+                        !isHourlyTable -> "Chế độ tính phí:"
+                        else -> "Đơn giá giờ:"
+                    },
                     fontSize = 13.sp,
                     color = PosColors.TextSecondary
                 )
                 Text(
-                    text = if (san.donGiaGio <= 0L) "Chỉ tính tiền món gọi" else "${formatMoney(san.donGiaGio)} / giờ",
+                    text = when {
+                        moTaTienGioServer.isNotBlank() -> moTaTienGioServer
+                        defaultHourlyMon != null -> "${formatMoney(defaultHourlyMon.donGiaGioHienTai())} / giờ (theo ca)"
+                        !isHourlyTable -> "Chỉ tính tiền món gọi"
+                        else -> "${formatMoney(san.donGiaGio)} / giờ"
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    color = PosColors.TextSecondary
+                    color = if (activeHourlyMonLabel.isNotBlank()) PosColors.EmeraldDark else PosColors.TextSecondary,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.padding(start = 12.dp)
                 )
             }
             if (san.sdtKhach.isNotBlank()) {
@@ -1071,9 +1131,13 @@ fun ThanhToanScreen(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (tienGio > 0L || san.donGiaGio > 0L) {
+                if (tienGio > 0L || isHourlyTable) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Tiền giờ $unitLower:", fontSize = 13.sp, color = PosColors.TextSecondary)
+                        Text(
+                            text = if (activeHourlyMonLabel.isNotBlank()) "Tiền giờ (theo ca):" else "Tiền giờ $unitLower:",
+                            fontSize = 13.sp,
+                            color = PosColors.TextSecondary
+                        )
                         Text(formatMoney(tienGio), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
@@ -1278,6 +1342,111 @@ fun ThanhToanScreen(
             }
         }
 
+        // Cấu hình nhanh số lượng phiếu in khi Tính tiền và Thu tiền (0 = Không in)
+        if (usePrinter) {
+            PosCard(
+                containerColor = MaterialTheme.colorScheme.surface,
+                borderWidth = 0.dp,
+                elevation = 3.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "🖨️ Số phiếu in tự động (0 = Không in)",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        @Composable
+                        fun MiniCopyBox(
+                            label: String,
+                            copies: Int,
+                            onUpdate: (Int) -> Unit,
+                            modifier: Modifier = Modifier
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = modifier
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 4.dp)
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { if (copies > 0) onUpdate(copies - 1) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                            }
+                                        }
+                                        Text(
+                                            text = "$copies",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (copies > 0) PosColors.EmeraldDark else PosColors.TextMuted,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 3.dp)
+                                        )
+                                        Surface(
+                                            onClick = { if (copies < 5) onUpdate(copies + 1) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        MiniCopyBox(
+                            label = "Tính tiền",
+                            copies = ShopPreferences.printCopiesTinhTien,
+                            onUpdate = { ShopPreferences.savePrintCopiesTinhTien(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        MiniCopyBox(
+                            label = "Thu tiền",
+                            copies = ShopPreferences.printCopiesThuTien,
+                            onUpdate = { ShopPreferences.savePrintCopiesThuTien(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
         // Khối 5: Dấu tích xác nhận tránh bấm nhầm (Material Card nền sạch có shadow)
         if (!quickMode) PosCard(
             onClick = { isConfirmed = !isConfirmed },
@@ -1325,23 +1494,33 @@ fun ThanhToanScreen(
             ) {
                 if (!daChotTinhTien) {
                     Button(
-                        onClick = { handleChotTinhTienVaIn() },
+                        onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
                         enabled = canTinhTien,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
                         modifier = Modifier.weight(0.95f).height(50.dp)
                     ) {
                         Icon(
-                            imageVector = if (usePrinter) Icons.Default.Print else Icons.Default.ReceiptLong,
+                            imageVector = if (autoTinhTienCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (usePrinter) "🧾 Tính tiền & In" else "🧾 Tính tiền", fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = when {
+                                autoTinhTienCopies <= 0 -> "🧾 Tính tiền"
+                                autoTinhTienCopies == 1 -> "🧾 Tính tiền & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                else -> "🧾 Tính tiền & In ${autoTinhTienCopies}p (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { handleChotTinhTienVaIn() },
+                        onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
                         enabled = canTinhTien,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, PosColors.Blue),
@@ -1354,7 +1533,12 @@ fun ThanhToanScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (usePrinter) "In phiếu" else "Đã tính tiền", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "Đã tính tiền",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -1465,7 +1649,7 @@ fun ThanhToanScreen(
                 }
                 if (canTinhTien && usePrinter) {
                     Surface(
-                        onClick = { handleChotTinhTienVaIn() },
+                        onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1556,24 +1740,35 @@ fun ThanhToanScreen(
                     ) {
                         if (!daChotTinhTien) {
                             Button(
-                                onClick = { handleChotTinhTienVaIn() },
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
                                 enabled = canTinhTien,
                                 shape = RoundedCornerShape(11.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
                                 modifier = Modifier.fillMaxWidth().height(44.dp)
                             ) {
-                                Text(if (usePrinter) "🧾 Tính tiền & In" else "🧾 Tính tiền", fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = if (autoTinhTienCopies > 0) "🧾 Tính tiền & In (${ShopPreferences.invoicePaperFormat.shortLabel})" else "🧾 Tính tiền",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
                             }
                         } else {
                             OutlinedButton(
-                                onClick = { handleChotTinhTienVaIn() },
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
                                 enabled = canTinhTien,
                                 shape = RoundedCornerShape(11.dp),
                                 border = BorderStroke(1.dp, PosColors.Blue),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
                                 modifier = Modifier.fillMaxWidth().height(40.dp)
                             ) {
-                                Text(if (usePrinter) "In phiếu" else "✓ Đã tính tiền", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "✓ Đã tính tiền",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -1612,7 +1807,7 @@ fun ThanhToanScreen(
                     ) {
                         if (!daChotTinhTien) {
                             Button(
-                                onClick = { handleChotTinhTienVaIn() },
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
                                 enabled = canTinhTien,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
@@ -1620,16 +1815,22 @@ fun ThanhToanScreen(
                                 modifier = Modifier.height(48.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (usePrinter) Icons.Default.Print else Icons.Default.ReceiptLong,
+                                    imageVector = if (autoTinhTienCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Tính tiền", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = if (autoTinhTienCopies > 0 && !windowInfo.isNarrowPhone) "Tính tiền (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Tính tiền",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         } else {
                             OutlinedButton(
-                                onClick = { handleChotTinhTienVaIn() },
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
                                 enabled = canTinhTien,
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, PosColors.Blue),
@@ -1643,7 +1844,13 @@ fun ThanhToanScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (usePrinter) "In phiếu" else "Đã tính", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "Đã tính",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -1992,12 +2199,14 @@ fun ThanhToanScreen(
     }
 
     if (showPrintDialog) {
-        val receiptToPrint = remember(san, regularItems, tienGio, tienDichVuGoc, giamGia, tongThanhToan, daTamThu, conPhaiThu, hinhThucThanhToan) {
+        val activePaperFmt = ShopPreferences.invoicePaperFormat
+        val receiptToPrint = remember(san, regularItems, tienGio, tienDichVuGoc, giamGia, tongThanhToan, daTamThu, conPhaiThu, hinhThucThanhToan, activePaperFmt) {
             buildThanhToanReceipt(daThuTien = false)
         }
 
         DialogInPhieuPos58(
             receipt = receiptToPrint,
+            initialCopies = printDialogCopies,
             onDismissRequest = { showPrintDialog = false }
         )
     }
@@ -2005,6 +2214,7 @@ fun ThanhToanScreen(
     if (paidReceiptToPreview != null) {
         DialogInPhieuPos58(
             receipt = paidReceiptToPreview!!,
+            initialCopies = paidPrintCopies,
             onDismissRequest = {
                 paidReceiptToPreview = null
                 onConfirmThanhToan(san.idBan)

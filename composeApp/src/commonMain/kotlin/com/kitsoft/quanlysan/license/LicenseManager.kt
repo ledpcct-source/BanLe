@@ -713,8 +713,7 @@ object LicenseManager {
         }
         if (st.maxPaidInvoicesPerDay > 0 && st.todayPaidInvoices >= st.maxPaidInvoicesPerDay) {
             throw IllegalStateException(
-                "🔒 ĐÃ ĐẠT GIỚI HẠN BẢN FREE (${st.maxPaidInvoicesPerDay}/${st.maxPaidInvoicesPerDay} hóa đơn hôm nay)! " +
-                    "Vui lòng đăng ký Bản Pro để bán hàng không giới hạn."
+                "🔒 Tài khoản hiện chưa đồng bộ gói sử dụng đang hoạt động hoặc đã hết thời hạn. Vui lòng kiểm tra & đồng bộ tài khoản!"
             )
         }
     }

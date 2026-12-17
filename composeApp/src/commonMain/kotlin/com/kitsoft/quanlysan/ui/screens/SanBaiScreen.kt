@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -65,6 +66,7 @@ fun SanBaiScreen(
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val sans by repository.sanList.collectAsState()
+    val menuList by repository.menuList.collectAsState()
     val currentOrders by repository.currentOrders.collectAsState()
     val isLoading by repository.isLoading.collectAsState()
     val lastError by repository.lastError.collectAsState()
@@ -84,6 +86,7 @@ fun SanBaiScreen(
     var floorLayoutVersion by remember { mutableStateOf(0) }
 
     var showDialogThemSan by remember { mutableStateOf(false) }
+    var sanDangSua by remember { mutableStateOf<SanModel?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showZonePickerDialog by remember { mutableStateOf(false) }
     var showAddHallwayDialog by remember { mutableStateOf(false) }
@@ -593,48 +596,51 @@ fun SanBaiScreen(
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
-
-            // Nút Thiết kế hành lang & kéo thả vị trí bàn
-            Surface(
-                onClick = {
-                    val nextMode = !isReorderMode
-                    if (nextMode) {
-                        selectedLoaiSan = LoaiSan.TAT_CA
-                        selectedTinhTrang = "TAT_CA"
-                        searchQuery = ""
-                    } else {
-                        draggedSlotKey = null
-                        dragOffset = Offset.Zero
-                        persistFloorSlots(orderedSlots)
-                        onShowFlash("ĐÃ LƯU SƠ ĐỒ", "Sơ đồ $unitLower & hành lang khu vực \"$currentZoneDisplayName\" đã được lưu!")
-                    }
-                    isReorderMode = nextMode
-                },
-                shape = RoundedCornerShape(20.dp),
-                color = if (isReorderMode) PosColors.Blue else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isReorderMode) PosColors.Blue else MaterialTheme.colorScheme.outlineVariant
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            // Nút Chế độ "Sửa sơ đồ" chuẩn POS công nghiệp (Sửa thông tin bàn, kéo thả vị trí & thiết kế hành lang — chỉ dành cho Quản lý)
+            if (isAdmin) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = {
+                        val nextMode = !isReorderMode
+                        if (nextMode) {
+                            selectedLoaiSan = LoaiSan.TAT_CA
+                            selectedTinhTrang = "TAT_CA"
+                            searchQuery = ""
+                        } else {
+                            draggedSlotKey = null
+                            dragOffset = Offset.Zero
+                            persistFloorSlots(orderedSlots)
+                            onShowFlash("ĐÃ LƯU SƠ ĐỒ", "Sơ đồ $unitLower & hành lang khu vực \"$currentZoneDisplayName\" đã được lưu!")
+                        }
+                        isReorderMode = nextMode
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isReorderMode) PosColors.Blue else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isReorderMode) PosColors.Blue else MaterialTheme.colorScheme.outlineVariant
+                    )
                 ) {
-                    Icon(
-                        imageVector = if (isReorderMode) Icons.Default.Check else Icons.Default.DesignServices,
-                        contentDescription = null,
-                        tint = if (isReorderMode) Color.White else PosColors.Blue,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (isReorderMode) "Lưu sơ đồ" else if (windowInfo.isPhone) "Hành lang" else "Thiết kế hành lang",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isReorderMode) Color.White else PosColors.Blue
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isReorderMode) Icons.Default.Check else Icons.Default.Edit,
+                            contentDescription = null,
+                            tint = if (isReorderMode) Color.White else PosColors.Blue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isReorderMode) "Lưu sơ đồ" else "Sửa sơ đồ",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isReorderMode) Color.White else PosColors.Blue,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -651,7 +657,7 @@ fun SanBaiScreen(
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
-                        text = "🧱 Thiết kế hành lang & sơ đồ ($currentZoneDisplayName): Nhấn giữ kéo thả thẻ $unitLower hoặc khối hành lang tới vị trí mong muốn.",
+                        text = "✏️ Chế độ Sửa sơ đồ ($currentZoneDisplayName): Chạm vào thẻ $unitLower để sửa thông tin/giá/món mặc định, hoặc kéo thả để đổi vị trí & hành lang.",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = PosColors.Blue
@@ -806,6 +812,8 @@ fun SanBaiScreen(
                 } else if (san != null) {
                     CourtCard(
                         san = san,
+                        menuList = menuList,
+                        onEditSanClick = if (isAdmin) ({ sanDangSua = it }) else null,
                         isCompact = isCompactCard,
                         isReorderMode = isReorderMode,
                         isDragging = isBeingDragged,
@@ -815,7 +823,7 @@ fun SanBaiScreen(
                                 onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được cấp quyền mở ${unitLower}!")
                                 return@CourtCard
                             }
-                            val isQuickFoodTable = (target.isMangVe == 1 || target.donGiaGio <= 0L) &&
+                            val isQuickFoodTable = (target.isMangVe == 1 || !target.isBanTinhGio(menuList)) &&
                                 target.tinhTrang == TinhTrangSan.TRONG
                             if (isQuickFoodTable) {
                                 coroutineScope.launch {
@@ -889,6 +897,15 @@ fun SanBaiScreen(
                     }
                     Box(
                         modifier = dragOverlayModifier
+                            .pointerInput(slot.slotKey, isReorderMode) {
+                                detectTapGestures(
+                                    onTap = {
+                                        if (!slot.isHallway && isAdmin) {
+                                            tableMapById[slot.idBan]?.let { sanDangSua = it }
+                                        }
+                                    }
+                                )
+                            }
                             .pointerInput(slot.slotKey, isReorderMode) {
                                 detectDragGestures(
                                     onDragStart = {
@@ -1109,9 +1126,26 @@ fun SanBaiScreen(
         )
     }
 
+    if (sanDangSua != null) {
+        DialogThemSan(
+            repository = repository,
+            sanToEdit = sanDangSua,
+            onDismissRequest = { sanDangSua = null },
+            onSanUpdated = { tenSan ->
+                sanDangSua = null
+                onShowFlash("ĐÃ CẬP NHẬT", "Đã lưu thay đổi thông tin $tenSan!")
+            },
+            onSanDeleted = { tenSan ->
+                sanDangSua = null
+                onShowFlash("ĐÃ XÓA ${unitTitle.uppercase()}", "Đã xóa $tenSan khỏi sơ đồ!")
+            }
+        )
+    }
+
     if (selectedSanForMoSan != null) {
         BottomSheetMoSan(
             san = selectedSanForMoSan,
+            menuList = menuList,
             onDismiss = { selectedSanForMoSan = null },
             onConfirmMoSan = { idBan, tenKhach, sdt, gioVao ->
                 repository.moSan(idBan, tenKhach, sdt, gioVao)

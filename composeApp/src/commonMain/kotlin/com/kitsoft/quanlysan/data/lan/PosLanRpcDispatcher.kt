@@ -10,8 +10,15 @@ import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
 import com.kitsoft.quanlysan.utils.SystemLogEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -27,6 +34,157 @@ object PosLanRpcDispatcher {
     private val dedupMutex = Mutex()
     private val recentResponses = LinkedHashMap<String, PosRpcResponse>(256)
     private const val MAX_DEDUP_ENTRIES = 500
+    private val hostAutoPrintScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + AppDiagnosticLogger.coroutineExceptionHandler("HostAutoPrint")
+    )
+
+    private fun hostNowPrintTimestamp(): String {
+        val dt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+        val d = dt.dayOfMonth.toString().padStart(2, '0')
+        val m = dt.monthNumber.toString().padStart(2, '0')
+        val hh = dt.hour.toString().padStart(2, '0')
+        val mm = dt.minute.toString().padStart(2, '0')
+        return "$d/$m/${dt.year} $hh:$mm"
+    }
+
+    private fun triggerHostAutoPrintOnTinhTien(idBan: Long, cashierName: String, copies: Int) {
+        if (idBan <= 0L || copies <= 0) return
+        hostAutoPrintScope.launch {
+            runCatching {
+                val detail = LocalSqliteService.getChiTietSan(idBan)
+                val regularItems = detail.chiTietMon.filter { !it.isKhuyenMaiLine }
+                if (regularItems.isEmpty() && detail.tienGio <= 0L) return@runCatching
+
+                val sanInfo = detail.san
+                val phut = detail.soPhutChoi
+                val durationLabel = if (phut > 0L) "${phut / 60}h ${phut % 60}m" else sanInfo?.thoiGianDaChoi.orEmpty()
+                val wifiNote = if (ShopPreferences.wifiName.isNotBlank()) {
+                    "Wifi: ${ShopPreferences.wifiName} - Pass: ${ShopPreferences.wifiPass}"
+                } else ""
+                val activeFmt = ShopPreferences.invoicePaperFormat
+                val receipt = com.kitsoft.quanlysan.printer.ReceiptData(
+                    tieuDe = "PHIẾU TẠM TÍNH",
+                    tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
+                    diaChi = ShopPreferences.shopAddress,
+                    sdtHotline = ShopPreferences.shopHotline,
+                    tenSan = sanInfo?.tenBan.orEmpty(),
+                    tenKhach = sanInfo?.khachDangThue?.ifBlank { "Khách lẻ" } ?: "Khách lẻ",
+                    sdtKhach = sanInfo?.sdtKhach.orEmpty(),
+                    idBan = idBan,
+                    idHdon = sanInfo?.idHdonHienTai ?: 0L,
+                    ngayIn = hostNowPrintTimestamp(),
+                    gioVao = sanInfo?.tgBatDau.orEmpty(),
+                    thoiLuongChoi = durationLabel,
+                    tienGio = detail.tienGio,
+                    items = regularItems.map {
+                        com.kitsoft.quanlysan.printer.ReceiptItem(
+                            tenFood = it.tenFood,
+                            dviTinh = it.dviTinh,
+                            soLuong = it.soLuongInt,
+                            donGia = it.donGia,
+                            thanhTien = it.thanhTien
+                        )
+                    },
+                    tongTienMon = detail.tienDichVuGoc,
+                    giamGia = detail.giamGiaKm,
+                    tenKhuyenMai = detail.tenKhuyenMai,
+                    tongCong = detail.tongTien,
+                    daTamThu = detail.daTamThu,
+                    conPhaiThu = detail.conPhaiThu,
+                    thuNgan = cashierName.ifBlank { detail.nguoiTinhTien },
+                    hinhThucThanhToan = "Tiền mặt",
+                    daThuTien = false,
+                    ghiChu = wifiNote,
+                    loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
+                    logoPath = ShopPreferences.shopLogoPath,
+                    isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
+                    paperFormatCode = activeFmt.code
+                )
+                val printMsg = com.kitsoft.quanlysan.printer.PosPrinterService.printSilentlyOnLocalHost(
+                    receipt = receipt,
+                    clientPaperFormatCode = activeFmt.code,
+                    copies = copies
+                ).getOrThrow()
+                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Tự in Phiếu tạm tính bàn #$idBan ($copies phiếu): $printMsg")
+            }.onFailure { err ->
+                AppDiagnosticLogger.warn("HOST_AUTO_PRINT", "Chưa tự in được Phiếu tạm tính bàn #$idBan trên Máy chủ: ${err.message}", err)
+            }
+        }
+    }
+
+    private fun triggerHostAutoPrintOnThuTien(
+        idBan: Long,
+        prePayDetail: ChiTietSanResponse?,
+        fallbackCashier: String,
+        fallbackMethod: String,
+        copies: Int
+    ) {
+        if (idBan <= 0L || copies <= 0) return
+        hostAutoPrintScope.launch {
+            runCatching {
+                val paidInfo = LocalSqliteService.getLastPaidReceipt(idBan) ?: return@runCatching
+                val regularItems = paidInfo.items.filter { !it.isKhuyenMaiLine }
+                val tienGio = prePayDetail?.tienGio ?: 0L
+                if (regularItems.isEmpty() && tienGio <= 0L) return@runCatching
+
+                val phut = prePayDetail?.soPhutChoi ?: 0L
+                val durationLabel = if (phut > 0L) "${phut / 60}h ${phut % 60}m" else prePayDetail?.san?.thoiGianDaChoi.orEmpty()
+                val wifiNote = if (ShopPreferences.wifiName.isNotBlank()) {
+                    "Wifi: ${ShopPreferences.wifiName} - Pass: ${ShopPreferences.wifiPass}"
+                } else ""
+                val printNow = hostNowPrintTimestamp()
+                val activeFmt = ShopPreferences.invoicePaperFormat
+                val methodCode = paidInfo.hinhThucTt.ifBlank { fallbackMethod }
+                val receipt = com.kitsoft.quanlysan.printer.ReceiptData(
+                    tieuDe = "HOÁ ĐƠN THANH TOÁN",
+                    tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
+                    diaChi = ShopPreferences.shopAddress,
+                    sdtHotline = ShopPreferences.shopHotline,
+                    tenSan = paidInfo.tenBan.ifBlank { prePayDetail?.san?.tenBan.orEmpty() },
+                    tenKhach = prePayDetail?.san?.khachDangThue?.ifBlank { "Khách lẻ" } ?: "Khách lẻ",
+                    sdtKhach = prePayDetail?.san?.sdtKhach.orEmpty(),
+                    idBan = idBan,
+                    idHdon = paidInfo.idHdon,
+                    ngayIn = "${paidInfo.ngayDat} ${paidInfo.gioKetThuc}".trim().ifBlank { printNow },
+                    gioVao = prePayDetail?.san?.tgBatDau.orEmpty(),
+                    gioRa = if (!prePayDetail?.san?.tgBatDau.isNullOrBlank()) printNow else "",
+                    thoiLuongChoi = durationLabel,
+                    tienGio = tienGio,
+                    items = regularItems.map { item ->
+                        com.kitsoft.quanlysan.printer.ReceiptItem(
+                            tenFood = item.tenFood,
+                            dviTinh = item.dviTinh,
+                            soLuong = item.soLuong.toInt().coerceAtLeast(1),
+                            donGia = item.donGia,
+                            thanhTien = item.thanhTien
+                        )
+                    },
+                    tongTienMon = regularItems.sumOf { it.thanhTien },
+                    giamGia = paidInfo.giamGia,
+                    tenKhuyenMai = paidInfo.tenKhuyenMai,
+                    tongCong = paidInfo.tongTien,
+                    daTamThu = 0L,
+                    conPhaiThu = 0L,
+                    thuNgan = paidInfo.nguoiThuTien.ifBlank { fallbackCashier },
+                    hinhThucThanhToan = if (methodCode == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
+                    daThuTien = true,
+                    ghiChu = wifiNote,
+                    loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
+                    logoPath = ShopPreferences.shopLogoPath,
+                    isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
+                    paperFormatCode = activeFmt.code
+                )
+                val printMsg = com.kitsoft.quanlysan.printer.PosPrinterService.printSilentlyOnLocalHost(
+                    receipt = receipt,
+                    clientPaperFormatCode = activeFmt.code,
+                    copies = copies
+                ).getOrThrow()
+                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Tự in Hóa đơn thanh toán bàn #$idBan ($copies phiếu): $printMsg")
+            }.onFailure { err ->
+                AppDiagnosticLogger.warn("HOST_AUTO_PRINT", "Chưa tự in được Hóa đơn thanh toán bàn #$idBan trên Máy chủ: ${err.message}", err)
+            }
+        }
+    }
 
     private fun JsonObject.str(key: String, default: String = ""): String =
         this[key]?.jsonPrimitive?.contentOrNull ?: default
@@ -114,6 +272,10 @@ object PosLanRpcDispatcher {
                         put("shopName", ShopPreferences.shopName)
                         put("cheDo", com.kitsoft.quanlysan.config.OperatingMode.cheDo.code)
                         put("flags", com.kitsoft.quanlysan.config.OperatingMode.encodeFlags())
+                        put("usePrinter", ShopPreferences.usePrinter)
+                        put("printCopiesTinhTien", ShopPreferences.printCopiesTinhTien)
+                        put("printCopiesThuTien", ShopPreferences.printCopiesThuTien)
+                        put("paperFormat", ShopPreferences.invoicePaperFormat.code)
                     }
                 }
 
@@ -241,6 +403,38 @@ object PosLanRpcDispatcher {
                         stt = a.int("stt"),
                         isMangVe = a.int("isMangVe"),
                         ghiChu = a.str("ghiChu")
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_SAN
+                    JsonPrimitive(ok)
+                }
+
+                "suaSan" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_DANH_MUC)
+                    val ok = LocalSqliteService.suaSan(
+                        idBan = a.lng("idBan"),
+                        tenBan = a.str("tenBan"),
+                        loaiSan = a.str("loaiSan", "CAFE"),
+                        kichThuoc = a.str("kichThuoc"),
+                        soCho = a.int("soCho", 4),
+                        donGiaGio = a.lng("donGiaGio"),
+                        idMonMdinh = a.lng("idMonMdinh"),
+                        tenMonMdinh = a.str("tenMonMdinh"),
+                        tenKvuc = a.str("tenKvuc"),
+                        viTri = a.str("viTri"),
+                        stt = a.int("stt"),
+                        isMangVe = a.int("isMangVe"),
+                        ghiChu = a.str("ghiChu"),
+                        actorUsername = actor
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_SAN
+                    JsonPrimitive(ok)
+                }
+
+                "xoaSan" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_DANH_MUC)
+                    val ok = LocalSqliteService.xoaSan(
+                        idBan = a.lng("idBan"),
+                        actorUsername = actor
                     )
                     mutatedScope = PosChangeBus.SCOPE_SAN
                     JsonPrimitive(ok)
@@ -465,28 +659,82 @@ object PosLanRpcDispatcher {
                 }
 
                 "chotTinhTien" -> {
+                    val idBan = a.lng("idBan")
+                    val actorName = a.str("actorName")
+                    val skipHostPrint = a.bool("skipHostAutoPrint", false)
                     val ok = LocalSqliteService.chotTinhTien(
-                        idBan = a.lng("idBan"),
+                        idBan = idBan,
                         actorUsername = actor,
-                        actorName = a.str("actorName")
+                        actorName = actorName
                     )
                     mutatedScope = PosChangeBus.SCOPE_SAN
+                    // Máy chủ nhận lệnh Tính tiền từ Máy con: nếu số lượng phiếu in > 0 và Máy con không tự in Bluetooth thì Máy chủ tự in
+                    if (ok) {
+                        when {
+                            skipHostPrint -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Máy con đã chọn in Bluetooth tại chỗ")
+                            }
+                            !ShopPreferences.usePrinter -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Máy chủ đang tắt máy in")
+                            }
+                            ShopPreferences.printCopiesTinhTien <= 0 -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Số phiếu khi Tính tiền trên Máy chủ = 0")
+                            }
+                            else -> {
+                                triggerHostAutoPrintOnTinhTien(
+                                    idBan = idBan,
+                                    cashierName = actorName.ifBlank { actor },
+                                    copies = ShopPreferences.printCopiesTinhTien
+                                )
+                            }
+                        }
+                    }
                     JsonPrimitive(ok)
                 }
 
                 "traSan" -> {
+                    val idBan = a.lng("idBan")
+                    val hinhThuc = a.str("hinhThuc", "TIEN_MAT")
+                    val actorName = a.str("actorName")
+                    val skipHostPrint = a.bool("skipHostAutoPrint", false)
+                    val shouldAutoPrintPaid = !skipHostPrint && ShopPreferences.usePrinter && ShopPreferences.printCopiesThuTien > 0
+                    val prePayDetail = if (shouldAutoPrintPaid) {
+                        runCatching { LocalSqliteService.getChiTietSan(idBan) }.getOrNull()
+                    } else null
                     val ok = LocalSqliteService.traSan(
-                        idBan = a.lng("idBan"),
-                        hinhThuc = a.str("hinhThuc", "TIEN_MAT"),
+                        idBan = idBan,
+                        hinhThuc = hinhThuc,
                         actorId = a.lng("actorId"),
                         actorUsername = actor,
-                        actorName = a.str("actorName"),
+                        actorName = actorName,
                         ghiChu = a.str("ghiChu"),
                         giamGia = a.lng("giamGia", 0L),
                         tenKhuyenMai = a.str("tenKhuyenMai"),
                         idKm = a.lng("idKm", 0L)
                     )
                     mutatedScope = PosChangeBus.SCOPE_ALL // Vừa trả bàn, ghi sổ thu, vừa trừ kho
+                    if (ok) {
+                        when {
+                            skipHostPrint -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Thu tiền bàn #$idBan: Máy con đã chọn in Bluetooth tại chỗ")
+                            }
+                            !ShopPreferences.usePrinter -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Thu tiền bàn #$idBan: Máy chủ đang tắt máy in")
+                            }
+                            ShopPreferences.printCopiesThuTien <= 0 -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Thu tiền bàn #$idBan: Số phiếu khi Thu tiền trên Máy chủ = 0")
+                            }
+                            else -> {
+                                triggerHostAutoPrintOnThuTien(
+                                    idBan = idBan,
+                                    prePayDetail = prePayDetail,
+                                    fallbackCashier = actorName.ifBlank { actor },
+                                    fallbackMethod = hinhThuc,
+                                    copies = ShopPreferences.printCopiesThuTien
+                                )
+                            }
+                        }
+                    }
                     JsonPrimitive(ok)
                 }
 
@@ -528,6 +776,9 @@ object PosLanRpcDispatcher {
                 }
 
                 "themMonDichVu" -> {
+                    val caList = (a["danhSachCa"] as? JsonArray)?.let {
+                        runCatching { PosJson.decodeFromJsonElement(ListSerializer(D_FOOD_MON_CA.serializer()), it) }.getOrNull()
+                    } ?: emptyList()
                     val ok = LocalSqliteService.themMonDichVu(
                         maFood = a.str("maFood"),
                         tenFood = a.str("tenFood"),
@@ -543,6 +794,7 @@ object PosLanRpcDispatcher {
                         quanLyTon = a.int("quanLyTon", 1),
                         giaDong = a.bool("giaDong"),
                         hinhAnh = a.str("hinhAnh"),
+                        danhSachCa = caList,
                         actorUsername = actor,
                         actorName = a.str("actorName")
                     )
@@ -551,6 +803,11 @@ object PosLanRpcDispatcher {
                 }
 
                 "suaMonDichVu" -> {
+                    val caList = if (a.containsKey("danhSachCa")) {
+                        (a["danhSachCa"] as? JsonArray)?.let {
+                            runCatching { PosJson.decodeFromJsonElement(ListSerializer(D_FOOD_MON_CA.serializer()), it) }.getOrNull()
+                        } ?: emptyList()
+                    } else null
                     val ok = LocalSqliteService.suaMonDichVu(
                         idFood = a.lng("idFood"),
                         maFood = a.str("maFood"),
@@ -566,6 +823,7 @@ object PosLanRpcDispatcher {
                         quanLyTon = a.int("quanLyTon", -1),
                         giaDong = a.bool("giaDong"),
                         hinhAnh = if (a.containsKey("hinhAnh")) a.str("hinhAnh") else null,
+                        danhSachCa = caList,
                         actorUsername = actor
                     )
                     mutatedScope = PosChangeBus.SCOPE_MENU
@@ -689,6 +947,31 @@ object PosLanRpcDispatcher {
                         toEpochMs = a.lng("toEpochMs", Long.MAX_VALUE)
                     )
                     PosJson.encodeToJsonElement(ThongKeHuyMonReport.serializer(), report)
+                }
+
+                "recordHoaDonPrintBatch" -> {
+                    val logs = LocalSqliteService.recordHoaDonPrintBatch(
+                        idHdon = a.lng("idHdon", 0L),
+                        idBan = a.lng("idBan", 0L),
+                        copies = a.int("copies", 1),
+                        loaiPhieu = a.str("loaiPhieu", "TAM_TINH"),
+                        hinhThucIn = a.str("hinhThucIn"),
+                        soBanMayIn = a.str("soBanMayIn"),
+                        actorUsername = actor,
+                        actorName = a.str("actorName")
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_ALL
+                    PosJson.encodeToJsonElement(ListSerializer(HoaDonPrintLogRow.serializer()), logs)
+                }
+
+                "getLichSuInHoaDon" -> {
+                    val logs = LocalSqliteService.getLichSuInHoaDon(
+                        idHdon = a.lng("idHdon", 0L),
+                        fromEpochMs = a.lng("fromEpochMs", 0L),
+                        toEpochMs = a.lng("toEpochMs", Long.MAX_VALUE),
+                        limit = a.int("limit", 300)
+                    )
+                    PosJson.encodeToJsonElement(ListSerializer(HoaDonPrintLogRow.serializer()), logs)
                 }
 
                 // ==================== KHO VẬT LIỆU & ĐỊNH LƯỢNG ====================
@@ -1064,6 +1347,31 @@ object PosLanRpcDispatcher {
                     )
                     mutatedScope = PosChangeBus.SCOPE_ALL
                     JsonPrimitive(ok)
+                }
+
+                "printReceiptOnHost" -> {
+                    val receiptJson = a.str("receiptJson")
+                    require(receiptJson.isNotBlank()) { "Thiếu dữ liệu hóa đơn cần in!" }
+                    val rawReceipt = PosJson.decodeFromString(
+                        com.kitsoft.quanlysan.printer.ReceiptData.serializer(),
+                        receiptJson
+                    )
+                    val enrichedReceipt = rawReceipt.copy(
+                        tenQuan = rawReceipt.tenQuan.ifBlank { ShopPreferences.shopName },
+                        diaChi = rawReceipt.diaChi.ifBlank { ShopPreferences.shopAddress },
+                        sdtHotline = rawReceipt.sdtHotline.ifBlank { ShopPreferences.shopHotline },
+                        logoPath = rawReceipt.logoPath.ifBlank { ShopPreferences.shopLogoPath }
+                    )
+                    val copies = a.int("copies", 1).coerceIn(1, 5)
+                    val clientFmtCode = a.str("paperFormatCode")
+                    val msg = com.kitsoft.quanlysan.printer.PosPrinterService
+                        .printSilentlyOnLocalHost(
+                            receipt = enrichedReceipt,
+                            clientPaperFormatCode = clientFmtCode,
+                            copies = copies
+                        )
+                        .getOrThrow()
+                    JsonPrimitive(msg)
                 }
 
                 else -> throw IllegalArgumentException("Phương thức không được hỗ trợ: ${req.m}")

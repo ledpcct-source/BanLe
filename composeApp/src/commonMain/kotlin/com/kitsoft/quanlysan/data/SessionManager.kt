@@ -85,6 +85,7 @@ object SessionManager {
         isLoggedIn = false
         apiToken = null
         updateLanSessionToken("")
+        com.kitsoft.quanlysan.license.LicenseCloudService.setAutoLoginEnabled(false)
     }
 
     fun loadFromStorage() {

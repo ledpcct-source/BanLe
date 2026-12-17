@@ -21,3 +21,8 @@ Mọi màn hình, hộp thoại và thành phần giao diện trong `BanLe` ph�
 - Mọi nút bấm, chip và badge dùng `maxLines = 1, softWrap = false` (hoặc `overflow = TextOverflow.Ellipsis`), không để chữ nhảy xuống nhiều dòng trên điện thoại / điện thoại gập.
 - Mọi hộp thoại (`Dialog`) trên di động giới hạn chiều cao tối đa **95% màn hình** (`windowInfo.heightDp * 0.95f`) và cuộn được, ưu tiên xếp dọc khi màn hình hẹp.
 - Ở chế độ Production (`AppConfig.IS_PRODUCTION_MODE = true`), ẩn toàn bộ giao diện xem log / debug.
+
+## 4. Quy chuẩn Bảng quản lý, Thanh tìm kiếm & Thẻ tổng quan cho "Bán Lẹ" (Compact Table, Unified Toolbar & Slim KPI)
+- **Hiển thị dạng Bảng dữ liệu (`PosDataTableCard`)**: Các phân hệ quản lý danh sách và số liệu (như *Tồn kho*, *Phiếu xuất/nhập*, *Báo cáo*, *Theo dõi in*...) bắt buộc hiển thị theo **dạng bảng (Data Table)** có thanh tiêu đề cột cố định, đường kẻ phân dòng mảnh và nền dòng xen kẽ nhẹ để hiển thị được nhiều dòng trên một khung nhìn, thay vì dùng các Card to nhiều tầng tốn diện tích.
+- **Ô tìm kiếm nằm cùng hàng với các nút chức năng chính**: Thanh tìm kiếm (`PosSearchField` gọn `38.dp`) phải đặt **cùng một hàng ngang** với các nút thao tác chính (như `+ Thêm`, `Nhập`, `Xuất`), không tách ô tìm kiếm chiếm riêng một dòng độc lập bên dưới thanh công cụ.
+- **Card tổng quan (KPI) nhỏ gọn, vừa tầm nhìn**: Thẻ thống kê tổng quan (`KpiMetricCard`) thiết kế mỏng gọn (padding `7–10.dp`, icon nhỏ `20–22.dp`, giá trị chính `14–16.sp` trên 1 dòng), bỏ các câu subtitle giải thích dài dòng để nhường tối đa không gian hiển thị cho bảng dữ liệu bên dưới.

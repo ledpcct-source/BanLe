@@ -145,8 +145,13 @@ actual object PosPrinterService {
         deviceAddress: String,
         receipt: ReceiptData,
         printMode: PrintMode,
+        copies: Int,
         onLog: ((String) -> Unit)?
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (copies <= 0) {
+            return@withContext Result.success(true)
+        }
+        val safeCopies = copies.coerceIn(1, 10)
         var socket: BluetoothSocket? = null
         val timedOut = AtomicBoolean(false)
         fun log(msg: String) {
@@ -155,14 +160,16 @@ actual object PosPrinterService {
             onLog?.invoke(formatted)
         }
 
-        val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
-        val thermalCols = if (format == InvoicePaperFormat.POS_80) EscPosTextBuilder.COLUMNS_K80 else EscPosTextBuilder.COLUMNS_K58
-        val thermalWidthPx = if (format == InvoicePaperFormat.POS_80) ReceiptCanvasRenderer.WIDTH_K80 else ReceiptCanvasRenderer.WIDTH_K58
+        val explicitFormat = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+        val rawFormat = when {
+            explicitFormat.isThermalRoll -> explicitFormat
+            com.kitsoft.quanlysan.config.ShopPreferences.invoicePaperFormat.isThermalRoll ->
+                com.kitsoft.quanlysan.config.ShopPreferences.invoicePaperFormat
+            else -> InvoicePaperFormat.POS_58
+        }
 
         var watchdogFuture: java.util.concurrent.ScheduledFuture<*>? = null
         try {
-            log("Bắt đầu xử lý in tới máy in MAC: $deviceAddress (${format.badgeLabel} • ${printMode.shortLabel})")
-
             if (!hasBluetoothPermission()) {
                 requestBluetoothPermission()
                 return@withContext Result.failure(IllegalStateException("Vui lòng cho phép quyền Bluetooth để kết nối máy in nhiệt!"))
@@ -178,7 +185,15 @@ actual object PosPrinterService {
             try { adapter.cancelDiscovery() } catch (_: Exception) {}
 
             val device: BluetoothDevice = adapter.getRemoteDevice(deviceAddress)
-            val devName = try { device.name ?: format.badgeLabel } catch (_: Exception) { format.badgeLabel }
+            val devName = try { device.name ?: rawFormat.badgeLabel } catch (_: Exception) { rawFormat.badgeLabel }
+            val suggestedByPrinter = InvoicePaperFormat.suggestFromPrinterName(devName)
+            val effectiveFormat = when {
+                suggestedByPrinter == InvoicePaperFormat.POS_80 && rawFormat == InvoicePaperFormat.POS_80 -> InvoicePaperFormat.POS_80
+                suggestedByPrinter == InvoicePaperFormat.POS_80 && !explicitFormat.isThermalRoll -> InvoicePaperFormat.POS_80
+                else -> rawFormat
+            }
+            val thermalCols = if (effectiveFormat == InvoicePaperFormat.POS_80) EscPosTextBuilder.COLUMNS_K80 else EscPosTextBuilder.COLUMNS_K58
+            log("Bắt đầu xử lý in tới máy in MAC: $deviceAddress (${effectiveFormat.badgeLabel} • $thermalCols cột • ${printMode.shortLabel})")
             val createdSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
             socket = createdSocket
 
@@ -194,48 +209,40 @@ actual object PosPrinterService {
             log("✅ Kết nối Bluetooth thành công tới $devName!")
             val outputStream: OutputStream = createdSocket.outputStream
 
-            // Giới hạn tối đa 15 giây cho bước truyền dữ liệu tránh kẹt buffer vô hạn
+            // Giới hạn tối đa 15 giây mỗi bản cho bước truyền dữ liệu tránh kẹt buffer vô hạn
             watchdogFuture = btWatchdogScheduler.schedule({
                 timedOut.set(true)
                 runCatching { createdSocket.close() }
-            }, 15_000L, TimeUnit.MILLISECONDS)
+            }, 15_000L * safeCopies, TimeUnit.MILLISECONDS)
 
-            when (printMode) {
-                PrintMode.TEXT_WITH_ACCENTS, PrintMode.TEXT_NO_ACCENTS -> {
-                    val withAccents = (printMode == PrintMode.TEXT_WITH_ACCENTS)
-                    val textBytes = EscPosTextBuilder.buildReceiptTextBytes(
-                        receipt = receipt,
-                        withAccents = withAccents,
-                        columns = thermalCols
-                    )
-                    val chunkSize = 256
-                    var offset = 0
-                    while (offset < textBytes.size) {
-                        val count = minOf(chunkSize, textBytes.size - offset)
-                        outputStream.write(textBytes, offset, count)
-                        outputStream.flush()
-                        offset += count
-                        Thread.sleep(10)
-                    }
+            // Truyền lệnh ESC/POS văn bản trực tiếp (in liên tiếp safeCopies phiếu trên cùng 1 phiên Bluetooth RFCOMM)
+            val copyReceipts = ReceiptPrintTracker.prepareCopiesAndLog(
+                receipt = receipt,
+                copies = safeCopies,
+                hinhThucIn = "${effectiveFormat.code}_BT",
+                targetLabel = devName
+            )
+            val withAccents = (printMode == PrintMode.TEXT_WITH_ACCENTS)
+            val chunkSize = 256
+            for (copyIdx in copyReceipts.indices) {
+                if (copyReceipts.size > 1) {
+                    log("🖨️ Đang in phiếu ${copyIdx + 1}/${copyReceipts.size}...")
                 }
-
-                PrintMode.IMAGE_CANVAS -> {
-                    val bitmap = ReceiptCanvasRenderer.renderReceiptBitmap(receipt, widthPx = thermalWidthPx)
-                    val stripes = ReceiptCanvasRenderer.convertBitmapToEscPosBytes(bitmap, stripeHeight = 24)
-                    try { bitmap.recycle() } catch (_: Exception) {}
-
-                    outputStream.write(byteArrayOf(0x1B, 0x40))
-                    outputStream.write(byteArrayOf(0x1B, 0x61, 0x01))
+                val textBytes = EscPosTextBuilder.buildReceiptTextBytes(
+                    receipt = copyReceipts[copyIdx],
+                    withAccents = withAccents,
+                    columns = thermalCols
+                )
+                var offset = 0
+                while (offset < textBytes.size) {
+                    val count = minOf(chunkSize, textBytes.size - offset)
+                    outputStream.write(textBytes, offset, count)
                     outputStream.flush()
-
-                    for (stripe in stripes) {
-                        outputStream.write(stripe)
-                        outputStream.flush()
-                        Thread.sleep(35)
-                    }
-
-                    outputStream.write(byteArrayOf(0x1B, 0x64, 0x04))
-                    outputStream.flush()
+                    offset += count
+                    Thread.sleep(10)
+                }
+                if (copyIdx < copyReceipts.lastIndex) {
+                    Thread.sleep(320)
                 }
             }
 
@@ -263,6 +270,7 @@ actual object PosPrinterService {
     actual suspend fun printQuickTest(
         deviceAddress: String,
         printMode: PrintMode,
+        paperFormat: InvoicePaperFormat,
         onLog: ((String) -> Unit)?
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         var socket: BluetoothSocket? = null
@@ -301,7 +309,12 @@ actual object PosPrinterService {
 
             val outputStream: OutputStream = createdSocket.outputStream
             val withAccents = (printMode != PrintMode.TEXT_NO_ACCENTS)
-            val testBytes = EscPosTextBuilder.buildQuickTestBytes(devName, deviceAddress, withAccents = withAccents)
+            val effectiveFormat = when {
+                paperFormat.isThermalRoll -> paperFormat
+                else -> InvoicePaperFormat.suggestFromPrinterName(devName) ?: InvoicePaperFormat.POS_58
+            }
+            val testCols = if (effectiveFormat == InvoicePaperFormat.POS_80) EscPosTextBuilder.COLUMNS_K80 else EscPosTextBuilder.COLUMNS_K58
+            val testBytes = EscPosTextBuilder.buildQuickTestBytes(devName, deviceAddress, withAccents = withAccents, columns = testCols)
 
             outputStream.write(testBytes)
             outputStream.flush()
@@ -326,11 +339,22 @@ actual object PosPrinterService {
 
     actual fun supportsSystemPdfPrint(): Boolean = true
 
-    actual suspend fun printOrExportPdf(receipt: ReceiptData): Result<String> {
+    actual suspend fun printOrExportPdf(receipt: ReceiptData, copies: Int): Result<String> {
+        if (copies <= 0) {
+            return Result.success("Không in (số lượng phiếu = 0)")
+        }
+        val safeCopies = copies.coerceIn(1, 10)
         // Giải mã trước ảnh Logo ở luồng IO để tuyệt đối không đọc ổ cứng trên Main Thread
         val preloadedLogo = withContext(Dispatchers.IO) {
             ReceiptCanvasRenderer.decodeLogoSafely(receipt.logoPath)
         }
+        val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
+        val stampedCopies = ReceiptPrintTracker.prepareCopiesAndLog(
+            receipt = receipt,
+            copies = safeCopies,
+            hinhThucIn = format.code,
+            targetLabel = "Android Print/PDF"
+        )
 
         return withContext(Dispatchers.Main) {
             val act = MainActivity.currentActivity?.get()
@@ -339,14 +363,14 @@ actual object PosPrinterService {
                 ?: return@withContext Result.failure(IllegalStateException("Thiết bị không hỗ trợ dịch vụ In / PDF hệ thống."))
 
             runCatching {
-                val format = InvoicePaperFormat.fromCode(receipt.paperFormatCode)
                 val safeName = receipt.soHoaDonText.ifBlank { receipt.tenSan }
                     .replace(Regex("[^a-zA-Z0-9_-]"), "_")
                     .ifBlank { "HoaDon" }
                 val jobName = "KitSoft_${format.code}_$safeName"
-                val effectiveReceipt = if (receipt.ngayIn.isBlank()) {
-                    receipt.copy(ngayIn = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date()))
-                } else receipt
+                val nowFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+                val effectiveCopies = stampedCopies.map { cp ->
+                    if (cp.ngayIn.isBlank()) cp.copy(ngayIn = nowFmt) else cp
+                }
 
                 val adapter = object : PrintDocumentAdapter() {
                     private var currentAttrs: PrintAttributes? = null
@@ -365,7 +389,7 @@ actual object PosPrinterService {
                         }
                         val info = PrintDocumentInfo.Builder("$jobName.pdf")
                             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                            .setPageCount(1)
+                            .setPageCount(effectiveCopies.size)
                             .build()
                         callback.onLayoutFinished(info, newAttributes != oldAttributes)
                     }
@@ -391,39 +415,45 @@ actual object PosPrinterService {
                                     return@execute
                                 }
                                 doc = PrintedPdfDocument(act, attrs)
-                                val page = doc.startPage(0)
-                                val canvas = page.canvas
-                                val pageW = page.info.pageWidth.toFloat()
-                                val pageH = page.info.pageHeight.toFloat()
+                                for (copyIdx in effectiveCopies.indices) {
+                                    val copyReceipt = effectiveCopies[copyIdx]
+                                    val page = doc.startPage(copyIdx)
+                                    val canvas = page.canvas
+                                    val pageW = page.info.pageWidth.toFloat()
+                                    val pageH = page.info.pageHeight.toFloat()
 
-                                if (!format.isThermalRoll && effectiveReceipt.isTabularInvoiceLayout) {
-                                    ReceiptCanvasRenderer.drawTabularInvoiceA4OnCanvas(
-                                        canvas = canvas,
-                                        pageWidth = pageW,
-                                        pageHeight = pageH,
-                                        receipt = effectiveReceipt,
-                                        preloadedLogo = preloadedLogo,
-                                        isCompactA5 = (format == InvoicePaperFormat.A5)
-                                    )
-                                } else {
-                                    val margin = 20f
-                                    val receiptW = ReceiptCanvasRenderer.WIDTH_K58.toFloat()
-                                    val receiptH = ReceiptCanvasRenderer.estimateReceiptHeight(effectiveReceipt).toFloat()
-                                    val targetCap = if (format == InvoicePaperFormat.POS_80) 380f else 280f
+                                    if (copyReceipt.isTabularInvoiceLayout) {
+                                        ReceiptCanvasRenderer.drawTabularInvoiceA4OnCanvas(
+                                            canvas = canvas,
+                                            pageWidth = pageW,
+                                            pageHeight = pageH,
+                                            receipt = copyReceipt,
+                                            preloadedLogo = preloadedLogo,
+                                            isCompactA5 = (format == InvoicePaperFormat.A5),
+                                            isCompactRoll = format.isThermalRoll
+                                        )
+                                    } else {
+                                        val isPos80 = (format == InvoicePaperFormat.POS_80)
+                                        val margin = if (isPos80) 10f else 18f
+                                        val thermalBaseW = if (isPos80) ReceiptCanvasRenderer.WIDTH_K80 else ReceiptCanvasRenderer.WIDTH_K58
+                                        val receiptW = thermalBaseW.toFloat()
+                                        val receiptH = ReceiptCanvasRenderer.estimateReceiptHeight(copyReceipt, widthPx = thermalBaseW).toFloat()
+                                        val targetCap = if (isPos80) 560f else 225f
 
-                                    val maxTargetW = (pageW - margin * 2f).coerceAtMost(targetCap)
-                                    val maxTargetH = (pageH - margin * 2f).coerceAtLeast(100f)
-                                    val scale = minOf(maxTargetW / receiptW, maxTargetH / receiptH)
-                                    val offsetX = (pageW - receiptW * scale) / 2f
+                                        val maxTargetW = (pageW - margin * 2f).coerceAtMost(targetCap)
+                                        val maxTargetH = (pageH - margin * 2f).coerceAtLeast(100f)
+                                        val scale = minOf(maxTargetW / receiptW, maxTargetH / receiptH)
+                                        val offsetX = (pageW - receiptW * scale) / 2f
 
-                                    canvas.save()
-                                    canvas.translate(offsetX, margin)
-                                    canvas.scale(scale, scale)
-                                    ReceiptCanvasRenderer.drawReceiptOnCanvas(canvas, effectiveReceipt)
-                                    canvas.restore()
+                                        canvas.save()
+                                        canvas.translate(offsetX, margin)
+                                        canvas.scale(scale, scale)
+                                        ReceiptCanvasRenderer.drawReceiptOnCanvas(canvas, copyReceipt, widthPx = thermalBaseW)
+                                        canvas.restore()
+                                    }
+
+                                    doc.finishPage(page)
                                 }
-
-                                doc.finishPage(page)
                                 FileOutputStream(destination.fileDescriptor).use { out ->
                                     doc.writeTo(out)
                                 }
@@ -461,14 +491,19 @@ actual object PosPrinterService {
     actual suspend fun printByPaperFormat(
         receipt: ReceiptData,
         paperFormat: InvoicePaperFormat,
-        printMode: PrintMode
+        printMode: PrintMode,
+        copies: Int
     ): Result<String> {
+        if (copies <= 0) {
+            return Result.success("Không in (số lượng phiếu = 0)")
+        }
+        val safeCopies = copies.coerceIn(1, 10)
         val taggedReceipt = receipt.copy(
             paperFormatCode = paperFormat.code,
-            isTabularInvoiceLayout = !paperFormat.isThermalRoll && receipt.isTabularInvoiceLayout
+            isTabularInvoiceLayout = receipt.isTabularInvoiceLayout || com.kitsoft.quanlysan.config.ShopPreferences.isTabularLayoutPreferred()
         )
         if (!paperFormat.isThermalRoll) {
-            return printOrExportPdf(taggedReceipt)
+            return printOrExportPdf(taggedReceipt, copies = safeCopies)
         }
 
         // Khổ nhiệt POS 58mm / POS 80mm: ưu tiên máy in Bluetooth đã ghép đôi; nếu chưa có thì chuyển sang dịch vụ In hệ thống (Wi-Fi / USB / PDF)
@@ -477,15 +512,16 @@ actual object PosPrinterService {
         val targetMac = paired.firstOrNull { it.address == lastMac }?.address ?: paired.firstOrNull()?.address
 
         return if (!targetMac.isNullOrBlank() && hasBluetoothPermission() && isBluetoothEnabled()) {
-            val btRes = printReceipt(targetMac, taggedReceipt, printMode)
+            val btRes = printReceipt(targetMac, taggedReceipt, printMode, copies = safeCopies)
             if (btRes.isSuccess) {
-                Result.success("Đã in hóa đơn ${paperFormat.badgeLabel} thành công!")
+                val copyLabel = if (safeCopies > 1) " ($safeCopies phiếu)" else ""
+                Result.success("Đã in hóa đơn ${paperFormat.badgeLabel}$copyLabel thành công!")
             } else {
                 Result.failure(btRes.exceptionOrNull() ?: Exception("Không kết nối được máy in ${paperFormat.badgeLabel}"))
             }
         } else {
             // Mở trình in hệ thống Android (hỗ trợ máy in LAN/Wi-Fi/USB OTG hoặc lưu PDF khổ bill nhiệt) mà không làm kẹt đơn
-            printOrExportPdf(taggedReceipt)
+            printOrExportPdf(taggedReceipt, copies = safeCopies)
         }
     }
 
@@ -537,5 +573,24 @@ actual object PosPrinterService {
             }
             "Đã mở bảng chia sẻ ảnh hóa đơn!"
         }
+    }
+
+    actual suspend fun printSilentlyOnLocalHost(
+        receipt: ReceiptData,
+        clientPaperFormatCode: String,
+        copies: Int
+    ): Result<String> {
+        val fmt = if (clientPaperFormatCode.isNotBlank()) InvoicePaperFormat.fromCode(clientPaperFormatCode)
+        else com.kitsoft.quanlysan.config.ShopPreferences.invoicePaperFormat
+        val addr = getLastConnectedPrinterAddress().orEmpty()
+        if (addr.isBlank() || !hasBluetoothPermission() || !isBluetoothEnabled()) {
+            return Result.failure(IllegalStateException("Thiết bị chưa kết nối máy in Bluetooth!"))
+        }
+        return printReceipt(
+            deviceAddress = addr,
+            receipt = receipt.copy(paperFormatCode = fmt.code),
+            printMode = com.kitsoft.quanlysan.config.ShopPreferences.thermalPrintMode,
+            copies = copies.coerceIn(1, 5)
+        ).map { "Đã in hóa đơn ${fmt.badgeLabel} thành công!" }
     }
 }

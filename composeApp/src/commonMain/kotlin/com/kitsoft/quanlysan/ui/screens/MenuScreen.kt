@@ -339,8 +339,8 @@ fun MenuScreen(
             title = { Text("Xác nhận xóa món", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Bạn có chắc chắn muốn xóa món '${targetMon.tenFood}' khỏi thực đơn không?\n\n" +
-                        "Hệ thống sẽ kiểm tra ràng buộc hóa đơn trước khi xóa."
+                    "Bạn có chắc chắn muốn xóa món '${targetMon.tenFood}' khỏi danh mục không?\n\n" +
+                        "⛔ Ràng buộc an toàn: Món đã từng phát sinh trong hóa đơn, lịch sử bán hàng, phiếu kho hoặc đang gán làm món mặc định của bàn sẽ tuyệt đối không được phép xóa."
                 )
             },
             confirmButton = {
@@ -649,6 +649,9 @@ private fun MonRow(
             } else {
                 append(if (soTp > 0) " • ĐL: $soTp NVL" else " • Chưa ĐL")
             }
+        }
+        if (item.isTinhGio) {
+            append(if (item.danhSachCa.isNotEmpty()) " • ⏱️ ${item.danhSachCa.size} ca" else " • ⏱️ Tính giờ")
         }
         if (item.isGiaDong) append(" • Giá động")
     }

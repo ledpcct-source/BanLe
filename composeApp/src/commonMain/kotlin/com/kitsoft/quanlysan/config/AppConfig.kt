@@ -24,28 +24,63 @@ enum class BusinessModel(
     val icon: String,
     val unitTitle: String,
     val unitLower: String,
-    val description: String
+    val description: String,
+    val isRetailShop: Boolean,
+    val presetJsonFile: String
 ) {
     CAFE_QUAN_AN(
-        "Quán Cà phê / Quán ăn",
-        "☕",
-        "Bàn",
-        "bàn",
-        "Gọi món tại bàn & Mang về nhanh chóng, trừ kho theo định lượng (0đ/h)"
+        title = "Quán Cà phê / Giải khát",
+        icon = "☕",
+        unitTitle = "Bàn",
+        unitLower = "bàn",
+        description = "Gọi món tại bàn & Mang về, trừ kho nguyên liệu theo định lượng (0đ/h)",
+        isRetailShop = false,
+        presetJsonFile = "ca_phe.json"
+    ),
+    SHOP_QUAN_AO(
+        title = "Shop Quần áo / Thời trang",
+        icon = "👕",
+        unitTitle = "Đơn",
+        unitLower = "đơn",
+        description = "Bán lẻ tại quầy, phòng thử đồ, đơn Ship COD & quản lý tồn kho áo quần, phụ kiện",
+        isRetailShop = true,
+        presetJsonFile = "shop_quan_ao.json"
+    ),
+    VUA_TRAI_CAY(
+        title = "Vựa Trái cây / Nông sản",
+        icon = "🍎",
+        unitTitle = "Đơn",
+        unitLower = "đơn",
+        description = "Cân ký bán lẻ, đóng giỏ quà giá linh hoạt & quản lý xuất nhập tồn trái cây",
+        isRetailShop = true,
+        presetJsonFile = "vua_trai_cay.json"
+    ),
+    CUA_HANG_MAY_TINH(
+        title = "Cửa hàng Máy tính / Linh kiện",
+        icon = "💻",
+        unitTitle = "Đơn",
+        unitLower = "đơn",
+        description = "Bán lẻ linh kiện, Build PC, dịch vụ kỹ thuật & quản lý hạn bảo hành theo tháng",
+        isRetailShop = true,
+        presetJsonFile = "cua_hang_may_tinh.json"
     ),
     SAN_THE_THAO(
-        "Sân thể thao / Bida",
-        "🏟️",
-        "Sân",
-        "sân",
-        "Tính tiền giờ tự động + Gọi nước uống & phụ kiện"
+        title = "Sân thể thao / Bida",
+        icon = "🏟️",
+        unitTitle = "Sân",
+        unitLower = "sân",
+        description = "Tính tiền giờ tự động (hỗ trợ giá theo ca) + Gọi nước uống & phụ kiện",
+        isRetailShop = false,
+        presetJsonFile = "san_the_thao.json"
     ),
     SHOP_BAN_HANG(
-        "Shop / Cửa hàng bán lẻ",
-        "🛍️",
-        "Đơn",
-        "đơn",
-        "Quản lý Xuất - Nhập - Tồn trực tiếp theo mặt hàng đã bán (không định lượng, khóa bán khi hết hàng)"
+        title = "Shop / Cửa hàng bán lẻ",
+        icon = "🛍️",
+        unitTitle = "Đơn",
+        unitLower = "đơn",
+        description = "Quản lý Xuất - Nhập - Tồn trực tiếp theo mặt hàng bán lẻ tổng hợp",
+        isRetailShop = true,
+        presetJsonFile = "shop_ban_hang.json"
     )
 }
 
@@ -104,7 +139,7 @@ object AppConfig {
     var businessModel: BusinessModel by mutableStateOf(BusinessModel.CAFE_QUAN_AN)
 
     val isShopMode: Boolean
-        get() = businessModel == BusinessModel.SHOP_BAN_HANG
+        get() = businessModel.isRetailShop
 
     // Cấu hình máy chủ nội bộ (LAN)
     var lanProtocol: String by mutableStateOf("http")
@@ -119,10 +154,23 @@ object AppConfig {
     var firebaseAuth: String by mutableStateOf("")
 
     /**
-     * Cờ chế độ Production (đặt `true` khi xuất bản cho người dùng cuối để tắt toàn bộ giao diện xem Log / Debug).
-     * Chỉ đặt `false` khi Dev cần bật chẩn đoán và xem nhật ký kỹ thuật trực tiếp trên UI.
+     * BIẾN DUY NHẤT ĐẶT CHẾ ĐỘ BUILD PRODUCTION HAY BUILD TEST:
+     * - Đặt `true` khi Build Production (phát hành Store / TestFlight chính thức):
+     *   + Chỉ cho phép duy nhất chế độ cực đơn giản "Bán hàng đơn (Phiếu Hóa Đơn)" (`BAN_HANG_DON`).
+     *   + Ẩn hộp thoại chọn chế độ, khóa chuyển sang chế độ khác và ẩn toàn bộ giao diện xem Log / Debug.
+     * - Đặt `false` khi tạm Build APK / Bản Test nội bộ:
+     *   + Mở đầy đủ cả 4 chế độ vận hành (Bán hàng đơn, Chỉ bán hàng, Đơn giản, Chuyên nghiệp) để chọn và test.
+     *
+     * Có thể đổi trực tiếp biến `IS_PRODUCTION_BUILD` tại đây, hoặc ghi đè lúc build Gradle bằng `-PproductionBuild=true` / `-PproductionBuild=false`.
      */
-    const val IS_PRODUCTION_MODE: Boolean = true
+    const val IS_PRODUCTION_BUILD: Boolean = false
+
+    val IS_PRODUCTION_MODE: Boolean
+        get() = if (com.kitsoft.quanlysan.AppBuildVersion.HAS_PRODUCTION_OVERRIDE) {
+            com.kitsoft.quanlysan.AppBuildVersion.PRODUCTION_OVERRIDE_VALUE
+        } else {
+            IS_PRODUCTION_BUILD
+        }
 
     // Cấu hình ghi Logcat / Debug (Đặt false khi xuất xưởng Production)
     var isDebugLog: Boolean
@@ -312,6 +360,14 @@ object AppConfig {
         fun themSan(base: String = baseUrl): String =
             if (serverType == ServerType.FIREBASE) firebaseShopPath("san_the_thao/danh_sach_san", base)
             else "$base/api/san/them-san"
+
+        fun suaSan(idBan: Long, base: String = baseUrl): String =
+            if (serverType == ServerType.FIREBASE) firebaseShopPath("san_the_thao/danh_sach_san/$idBan", base)
+            else "$base/api/san/$idBan/sua-san"
+
+        fun xoaSan(idBan: Long, base: String = baseUrl): String =
+            if (serverType == ServerType.FIREBASE) firebaseShopPath("san_the_thao/danh_sach_san/$idBan", base)
+            else "$base/api/san/$idBan/xoa-san"
 
         fun monDichVu(base: String = baseUrl): String =
             if (serverType == ServerType.FIREBASE) firebaseShopPath("san_the_thao/mon_dich_vu", base)

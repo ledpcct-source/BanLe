@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Copy file này vào: iosApp/ExportOptions.plist
+  Lưu ý:
+  - uploadSymbols = false giúp giảm hàng chục MB dSYM của Kotlin/Native, tăng tốc export & upload TestFlight tối đa.
+  - stripSwiftSymbols = true giúp gọn dung lượng file .ipa.
+  - Trên GitHub Actions, workflow sẽ tự sinh bản động từ Secrets dựa trên đúng cấu trúc này.
+-->
+<plist version="1.0">
+<dict>
+	<key>destination</key>
+	<string>export</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>teamID</key>
+	<string>YOUR_TEAM_ID</string>
+	<key>uploadSymbols</key>
+	<false/>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>com.yourcompany.yourapp</key>
+		<string>YourApp AppStore Profile</string>
+	</dict>
+</dict>
+</plist>

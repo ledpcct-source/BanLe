@@ -171,6 +171,15 @@ class SanRepository(
         return apiClient.getThongKeHuyMonReport(fromEpochMs, toEpochMs)
     }
 
+    suspend fun getLichSuInHoaDon(
+        idHdon: Long = 0L,
+        fromEpochMs: Long = 0L,
+        toEpochMs: Long = Long.MAX_VALUE,
+        limit: Int = 300
+    ): Result<List<HoaDonPrintLogRow>> {
+        return apiClient.getLichSuInHoaDon(idHdon, fromEpochMs, toEpochMs, limit)
+    }
+
     companion object {
         private const val KEY_CBH_DRAFT_CART = "KS_CBH_DRAFT_CART_V1"
         private const val KEY_CBH_DRAFT_PRICES = "KS_CBH_DRAFT_PRICES_V1"
@@ -427,7 +436,8 @@ class SanRepository(
         tenNcc: String = "",
         quanLyTon: Int = 1,
         giaDong: Boolean = false,
-        hinhAnh: String = ""
+        hinhAnh: String = "",
+        danhSachCa: List<D_FOOD_MON_CA> = emptyList()
     ): Result<Boolean> {
         val res = menuApiClient.themMonDichVu(
             maFood = maFood,
@@ -443,7 +453,8 @@ class SanRepository(
             tenNcc = tenNcc,
             quanLyTon = quanLyTon,
             giaDong = giaDong,
-            hinhAnh = hinhAnh
+            hinhAnh = hinhAnh,
+            danhSachCa = danhSachCa
         )
         if (res.isSuccess) {
             refreshMenu()
@@ -469,7 +480,8 @@ class SanRepository(
         tenNcc: String? = null,
         quanLyTon: Int = -1,
         giaDong: Boolean = false,
-        hinhAnh: String? = null
+        hinhAnh: String? = null,
+        danhSachCa: List<D_FOOD_MON_CA>? = null
     ): Result<Boolean> {
         val res = menuApiClient.suaMonDichVu(
             idFood = idFood,
@@ -485,7 +497,8 @@ class SanRepository(
             tenNcc = tenNcc,
             quanLyTon = quanLyTon,
             giaDong = giaDong,
-            hinhAnh = hinhAnh
+            hinhAnh = hinhAnh,
+            danhSachCa = danhSachCa
         )
         if (res.isSuccess) {
             refreshMenu()
@@ -498,6 +511,10 @@ class SanRepository(
      * Xóa món / dịch vụ khỏi thực đơn (có kiểm tra ràng buộc xem món đã được sử dụng chưa)
      */
     suspend fun xoaMonDichVu(idFood: Long): Result<Boolean> {
+        if ((_chiBanHangCart.value[idFood] ?: 0) > 0) {
+            val ten = _menuList.value.firstOrNull { it.idFood == idFood }?.tenFood ?: "Món #$idFood"
+            return Result.failure(Exception("Món [$ten] đang nằm trong đơn bán hàng chưa chốt, tuyệt đối không thể xóa!"))
+        }
         val res = menuApiClient.xoaMonDichVu(idFood)
         if (res.isSuccess) {
             refreshMenu()
@@ -536,6 +553,50 @@ class SanRepository(
             isMangVe = isMangVe,
             ghiChu = ghiChu
         )
+        if (res.isSuccess) {
+            refreshData()
+        }
+        return res
+    }
+
+    suspend fun suaSan(
+        idBan: Long,
+        tenBan: String,
+        loaiSan: String,
+        kichThuoc: String = "",
+        soCho: Int = 4,
+        donGiaGio: Long = 0,
+        idMonMdinh: Long = 0,
+        tenMonMdinh: String = "",
+        tenKvuc: String = "",
+        viTri: String = "",
+        stt: Int = 0,
+        isMangVe: Int = 0,
+        ghiChu: String = ""
+    ): Result<Boolean> {
+        val res = apiClient.suaSan(
+            idBan = idBan,
+            tenBan = tenBan,
+            loaiSan = loaiSan,
+            kichThuoc = kichThuoc,
+            soCho = soCho,
+            donGiaGio = donGiaGio,
+            idMonMdinh = idMonMdinh,
+            tenMonMdinh = tenMonMdinh,
+            tenKvuc = tenKvuc,
+            viTri = viTri,
+            stt = stt,
+            isMangVe = isMangVe,
+            ghiChu = ghiChu
+        )
+        if (res.isSuccess) {
+            refreshData()
+        }
+        return res
+    }
+
+    suspend fun xoaSan(idBan: Long): Result<Boolean> {
+        val res = apiClient.xoaSan(idBan)
         if (res.isSuccess) {
             refreshData()
         }
@@ -842,8 +903,11 @@ class SanRepository(
 
     fun moSan(idBan: Long, tenKhach: String, sdt: String, tgVao: String) {
         val tempHdonId = Clock.System.now().toEpochMilliseconds()
+        val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
             if (san.idBan == idBan) {
+                val defaultMon = san.resolveMonMacDinh(menus)
+                val normalDefault = defaultMon?.takeIf { !it.isTinhGio }
                 san.copy(
                     tinhTrangStr = "DANG_THUE",
                     idHdonHienTai = tempHdonId,
@@ -851,7 +915,8 @@ class SanRepository(
                     sdtKhach = sdt,
                     tgBatDau = tgVao.ifBlank { "Vừa vào" },
                     thoiGianDaChoi = "0h 01m",
-                    tongTienTamTinh = san.donGiaGio
+                    soLuongMon = if (normalDefault != null) 1 else 0,
+                    tongTienTamTinh = san.effectiveDonGiaGioHienTai(menus) + (normalDefault?.donGia ?: 0L)
                 )
             } else san
         }
@@ -869,8 +934,11 @@ class SanRepository(
 
     suspend fun moSanSync(idBan: Long, tenKhach: String, sdt: String, tgVao: String): Result<Long> {
         val tempHdonId = Clock.System.now().toEpochMilliseconds()
+        val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
             if (san.idBan == idBan) {
+                val defaultMon = san.resolveMonMacDinh(menus)
+                val normalDefault = defaultMon?.takeIf { !it.isTinhGio }
                 san.copy(
                     tinhTrangStr = "DANG_THUE",
                     idHdonHienTai = tempHdonId,
@@ -878,7 +946,8 @@ class SanRepository(
                     sdtKhach = sdt,
                     tgBatDau = tgVao.ifBlank { "Vừa vào" },
                     thoiGianDaChoi = "0h 01m",
-                    tongTienTamTinh = san.donGiaGio
+                    soLuongMon = if (normalDefault != null) 1 else 0,
+                    tongTienTamTinh = san.effectiveDonGiaGioHienTai(menus) + (normalDefault?.donGia ?: 0L)
                 )
             } else san
         }
@@ -1082,13 +1151,14 @@ class SanRepository(
 
         // Cập nhật lại số lượng món trên sân
         val targetSan = _sanList.value.firstOrNull { it.idBan == idBan }
+        val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
             if (san.idBan == idBan) {
                 val totalMon = list.sumOf { it.soLuong }.toInt()
                 val totalTienMon = list.sumOf { it.thanhTien }
                 san.copy(
                     soLuongMon = totalMon,
-                    tongTienTamTinh = san.donGiaGio + totalTienMon
+                    tongTienTamTinh = san.effectiveDonGiaGioHienTai(menus) + totalTienMon
                 )
             } else san
         }
@@ -1255,7 +1325,7 @@ class SanRepository(
             if (san.idBan == idBan) {
                 san.copy(
                     soLuongMon = totalMon,
-                    tongTienTamTinh = san.donGiaGio + totalTienMon,
+                    tongTienTamTinh = san.effectiveDonGiaGioHienTai(menuList) + totalTienMon,
                     idHdonHienTai = idHdon
                 )
             } else san

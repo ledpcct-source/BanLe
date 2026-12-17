@@ -99,7 +99,7 @@ fun UpgradeModelAndKhoQuickCard(
                 ) {
                     Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Đổi Mô hình (Shop ↔ Cafe/Sân)", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("Đổi Loại hình & Dữ liệu mẫu", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
@@ -160,9 +160,10 @@ fun DialogChuyenDoiMoHinhKinhDoanh(
     val currentModel = AppConfig.businessModel
     var targetModel by remember {
         mutableStateOf(
-            if (currentModel == BusinessModel.SHOP_BAN_HANG) BusinessModel.CAFE_QUAN_AN else BusinessModel.SHOP_BAN_HANG
+            if (currentModel.isRetailShop) BusinessModel.CAFE_QUAN_AN else BusinessModel.SHOP_QUAN_AO
         )
     }
+    var loadSamplePresetJson by remember { mutableStateOf(true) }
     var mapShopStock by remember { mutableStateOf(true) }
     var tablesCountStr by remember { mutableStateOf("10") }
     var hourlyPriceStr by remember { mutableStateOf("60000") }
@@ -222,37 +223,52 @@ fun DialogChuyenDoiMoHinhKinhDoanh(
                     }
                 }
 
-                if (targetModel != BusinessModel.SHOP_BAN_HANG) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { loadSamplePresetJson = !loadSamplePresetJson },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = loadSamplePresetJson, onCheckedChange = { loadSamplePresetJson = it })
+                    Text(
+                        text = "Nạp danh sách ${targetModel.unitLower}, mặt hàng & giá mẫu từ file JSON (${targetModel.presetJsonFile})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (!targetModel.isRetailShop) {
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { mapShopStock = !mapShopStock },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(checked = mapShopStock, onCheckedChange = { mapShopStock = it })
                         Text(
-                            text = "Tự động chuyển tồn kho hàng sẵn có sang Vật tư & Định lượng 1-1 (giúp nước đóng chai, bánh gói tiếp tục trừ tồn kho)",
+                            text = "Tự động chuyển tồn kho hàng sẵn có sang Vật tư & Định lượng 1-1",
                             fontSize = 12.sp,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = tablesCountStr,
-                            onValueChange = { tablesCountStr = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Số ${targetModel.unitLower} khởi tạo (nếu chưa có)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (targetModel == BusinessModel.SAN_THE_THAO) {
+                    if (!loadSamplePresetJson) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedTextField(
-                                value = hourlyPriceStr,
-                                onValueChange = { hourlyPriceStr = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Giá giờ mặc định (đ/h)") },
+                                value = tablesCountStr,
+                                onValueChange = { tablesCountStr = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("Số ${targetModel.unitLower} khởi tạo (nếu chưa có)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (targetModel == BusinessModel.SAN_THE_THAO) {
+                                OutlinedTextField(
+                                    value = hourlyPriceStr,
+                                    onValueChange = { hourlyPriceStr = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Giá giờ mặc định (đ/h)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
@@ -287,7 +303,8 @@ fun DialogChuyenDoiMoHinhKinhDoanh(
                                 targetModel = targetModel,
                                 mapShopStockToVatTu = mapShopStock,
                                 createTablesCount = tablesCountStr.toIntOrNull() ?: 8,
-                                defaultHourlyPrice = hourlyPriceStr.toLongOrNull() ?: 60_000L
+                                defaultHourlyPrice = hourlyPriceStr.toLongOrNull() ?: 60_000L,
+                                loadSamplePresetFromJson = loadSamplePresetJson
                             )
                             AppConfig.updateBusinessModel(targetModel)
                             ThemePreferences.saveLayoutAndUnit(

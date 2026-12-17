@@ -35,8 +35,10 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.Clock
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -134,6 +136,20 @@ object ServerConfigSync {
                 val modeCode = cfgObj["cheDo"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val flagsRaw = cfgObj["flags"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (modeCode.isNotBlank()) OperatingMode.applyFromServer(modeCode, flagsRaw)
+                val isClientUsingHostPrinter = AppConfig.serverType == ServerType.MAY_QUAY &&
+                    (!ShopPreferences.hasChosenClientPrintTarget ||
+                        ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.HOST_SERVER)
+                if (isClientUsingHostPrinter) {
+                    cfgObj["usePrinter"]?.jsonPrimitive?.booleanOrNull?.let { ShopPreferences.updateUsePrinter(it) }
+                    cfgObj["printCopiesTinhTien"]?.jsonPrimitive?.intOrNull?.let { ShopPreferences.savePrintCopiesTinhTien(it) }
+                    cfgObj["printCopiesThuTien"]?.jsonPrimitive?.intOrNull?.let { ShopPreferences.savePrintCopiesThuTien(it) }
+                    cfgObj["paperFormat"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { code ->
+                        ShopPreferences.saveInvoicePaperFormat(
+                            com.kitsoft.quanlysan.printer.InvoicePaperFormat.fromCode(code),
+                            markChosenOnce = false
+                        )
+                    }
+                }
             }
         }.onFailure { err ->
             AppDiagnosticLogger.error("SERVER_CONFIG_SYNC", "Lỗi áp dụng cấu hình nhận từ Máy quầy", err)
@@ -165,6 +181,11 @@ object ServerConfigSync {
         repository: SanRepository? = null,
         timeoutMs: Long = DEFAULT_MODE_SWITCH_TIMEOUT_MS
     ): Result<CheDoVanHanh> {
+        if (OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE && mode != CheDoVanHanh.BAN_HANG_DON) {
+            val msg = "Bản Production chỉ hỗ trợ chế độ ${CheDoVanHanh.BAN_HANG_DON.title}."
+            _lastSwitchError.value = msg
+            return Result.failure(IllegalStateException(msg))
+        }
         if (!canChangeModeOnThisDevice) {
             val msg = "Điện thoại đang đi theo cấu hình của Máy quầy. Vui lòng đổi chế độ trực tiếp trên Máy quầy."
             _lastSwitchError.value = msg
@@ -446,6 +467,9 @@ object ServerConfigSync {
                     withTimeoutOrNull(4_000L) {
                         runCatching { repository.refreshData() }
                     }
+                }
+                withTimeoutOrNull(3_000L) {
+                    runCatching { KhoRepository.refreshAll() }
                 }
 
                 PosChangeBus.bump(PosChangeBus.SCOPE_CONFIG, remote = false)

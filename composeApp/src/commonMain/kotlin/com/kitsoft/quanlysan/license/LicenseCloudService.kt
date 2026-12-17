@@ -35,7 +35,17 @@ data class CloudAccountAuthNode(
     val verifierHex: String = "",
     val encryptedProfile: String = "",
     val adminPwdResetGen: Int = 0,
+    val mustChangePassword: Boolean = false,
+    val prevChangeTokenHex: String = "",
     val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@Serializable
+data class CloudAccountChangeTokenNode(
+    val v: Int = 2,
+    val tokenHex: String = "",
+    val prevTokenHex: String = "",
     val updatedAt: Long = 0L
 )
 
@@ -43,7 +53,9 @@ data class CloudAccountAuthNode(
 data class EncryptedAccountProfileData(
     val identifierDisplay: String = "",
     val shopName: String = "",
-    val contactPhone: String = ""
+    val contactPhone: String = "",
+    val businessModelCode: String = "",
+    val businessModelTitle: String = ""
 )
 
 @Serializable
@@ -83,8 +95,12 @@ data class LocalLoggedInAccountState(
     val accountSlotId: String = "",
     val shopName: String = "",
     val contactPhone: String = "",
+    val assignedBusinessCode: String = "",
+    val assignedBusinessTitle: String = "",
     val cachedVerifierHex: String = "",
     val cachedLeaseProofKeyHex: String = "",
+    val mustChangePassword: Boolean = false,
+    val autoLoginEnabled: Boolean = false,
     val hasSubmittedProRequest: Boolean = false,
     val preferredPlan: String = "YEARLY",
     val activeRemoteDeviceLabel: String = "",
@@ -113,6 +129,7 @@ sealed class AccountAuthSyncOutcome {
 object LicenseCloudService {
     private const val KEY_LOCAL_ACCOUNT_V2 = "KS_LOGGED_ACCOUNT_STATE_V2"
     private const val NODE_ACCOUNTS = "pos_accounts"
+    private const val NODE_ACCOUNT_TOKENS = "pos_account_tokens"
     private const val NODE_LEASES = "pos_account_leases"
     private const val NODE_REQUESTS = "pos_lic_requests"
     private const val NODE_VAULT = "pos_lic_vault"
@@ -169,6 +186,16 @@ object LicenseCloudService {
         saveLocalAccountState(null)
     }
 
+    fun setAutoLoginEnabled(enabled: Boolean) {
+        val cur = _accountStateFlow.value ?: return
+        saveLocalAccountState(cur.copy(autoLoginEnabled = enabled))
+    }
+
+    fun dismissMustChangePasswordLocally() {
+        val cur = _accountStateFlow.value ?: return
+        saveLocalAccountState(cur.copy(mustChangePassword = false))
+    }
+
     private fun buildHttpClient(): HttpClient = HttpClient {
         install(ContentNegotiation) { json(cloudJson) }
         install(HttpTimeout) {
@@ -184,6 +211,7 @@ object LicenseCloudService {
         val displayId: String,
         val accountSlotId: String,
         val verifierHex: String,
+        val pwdChangeTokenHex: String,
         val profileAesKey32: ByteArray,
         val leaseProofKey32: ByteArray,
         val leaseProofKeyHex: String
@@ -200,6 +228,7 @@ object LicenseCloudService {
         val masterKey = LicensePlatform.derivePbkdf2HmacSha256(cleanPwd, salt, iterations = 60_000)
 
         val verifierHex = bytesToHex(LicensePlatform.sha256("KS_PWD_VERIFY_V2|".encodeToByteArray() + masterKey))
+        val pwdChangeTokenHex = bytesToHex(LicensePlatform.sha256("KS_PWD_CHANGE_TOK_V2|".encodeToByteArray() + masterKey))
         val profileKey32 = LicensePlatform.sha256("KS_PROF_AES_V2|".encodeToByteArray() + masterKey)
         val leaseProofKey32 = LicensePlatform.sha256("KS_LEASE_PROOF_V2|".encodeToByteArray() + masterKey)
         return DerivedAccountSecrets(
@@ -207,6 +236,7 @@ object LicenseCloudService {
             displayId = LicenseManager.formatAccountDisplay(norm),
             accountSlotId = slotId,
             verifierHex = verifierHex,
+            pwdChangeTokenHex = pwdChangeTokenHex,
             profileAesKey32 = profileKey32,
             leaseProofKey32 = leaseProofKey32,
             leaseProofKeyHex = bytesToHex(leaseProofKey32)
@@ -315,10 +345,12 @@ object LicenseCloudService {
                     if (ShopPreferences.hasCustomShopName) ShopPreferences.shopName.trim() else ""
                 }
                 var resolvedPhone = if (secrets.normalizedId.startsWith("phone:")) secrets.displayId else ShopPreferences.shopHotline.trim()
+                var resolvedBizCode = ""
+                var resolvedBizTitle = ""
 
                 if (existingNode == null || existingNode.verifierHex.isBlank()) {
                     if (!isRegisterMode) {
-                        throw IllegalArgumentException("Tài khoản '${secrets.displayId}' chưa được đăng ký! Hãy chuyển sang mục 'Tạo tài khoản' để tạo mới.")
+                        throw IllegalArgumentException("Tài khoản '${secrets.displayId}' chưa tồn tại hoặc chưa được kích hoạt. Vui lòng kiểm tra lại Số điện thoại / Email!")
                     }
                     val profile = EncryptedAccountProfileData(
                         identifierDisplay = secrets.displayId,
@@ -361,6 +393,12 @@ object LicenseCloudService {
                         if (decProf.contactPhone.isNotBlank()) {
                             resolvedPhone = decProf.contactPhone
                         }
+                        if (decProf.businessModelCode.isNotBlank()) {
+                            resolvedBizCode = decProf.businessModelCode.trim().uppercase()
+                        }
+                        if (decProf.businessModelTitle.isNotBlank()) {
+                            resolvedBizTitle = decProf.businessModelTitle.trim()
+                        }
                     }
                 }
 
@@ -372,21 +410,192 @@ object LicenseCloudService {
                     )
                 }
 
+                val prevLocal = _accountStateFlow.value?.takeIf { it.accountSlotId == secrets.accountSlotId }
                 val savedLocal = LocalLoggedInAccountState(
                     normalizedIdentifier = secrets.normalizedId,
                     displayIdentifier = secrets.displayId,
                     accountSlotId = secrets.accountSlotId,
                     shopName = resolvedShopName,
                     contactPhone = resolvedPhone,
+                    assignedBusinessCode = resolvedBizCode.ifBlank { prevLocal?.assignedBusinessCode.orEmpty() },
+                    assignedBusinessTitle = resolvedBizTitle.ifBlank { prevLocal?.assignedBusinessTitle.orEmpty() },
                     cachedVerifierHex = secrets.verifierHex,
                     cachedLeaseProofKeyHex = secrets.leaseProofKeyHex,
-                    hasSubmittedProRequest = _accountStateFlow.value?.takeIf { it.accountSlotId == secrets.accountSlotId }?.hasSubmittedProRequest ?: false,
+                    mustChangePassword = existingNode?.mustChangePassword ?: false,
+                    autoLoginEnabled = prevLocal?.autoLoginEnabled ?: false,
+                    hasSubmittedProRequest = prevLocal?.hasSubmittedProRequest ?: false,
                     loggedInAt = nowMs
                 )
                 saveLocalAccountState(savedLocal)
 
+                // Khởi tạo token đổi mật khẩu nếu tài khoản cũ chưa có nhánh pos_account_tokens
+                runCatching {
+                    val initTok = CloudAccountChangeTokenNode(v = 2, tokenHex = secrets.pwdChangeTokenHex, updatedAt = nowMs)
+                    client.put("$root/$NODE_ACCOUNT_TOKENS/${secrets.accountSlotId}.json") {
+                        contentType(ContentType.Application.Json)
+                        setBody(cloudJson.encodeToString(CloudAccountChangeTokenNode.serializer(), initTok))
+                    }
+                }
+
                 // Kiểm tra chứng chỉ Pro & Slot thiết bị đang hoạt động của Tài khoản
                 evaluateAndSyncLeaseInternal(client, root, savedLocal, secrets.leaseProofKey32, allowAutoTransferIfOccupied = false)
+            } finally {
+                runCatching { client.close() }
+            }
+        }
+    }
+
+    /**
+     * Đăng nhập B2B dành cho tài khoản đã được cấp từ hệ thống Quản trị (tuân thủ App Store & Google Play).
+     */
+    suspend fun loginB2bAccount(
+        rawIdentifier: String,
+        password: String,
+        rememberAutoLogin: Boolean = true
+    ): Result<AccountAuthSyncOutcome> = withContext(Dispatchers.Default) {
+        authenticateOrRegisterAccount(
+            rawIdentifier = rawIdentifier,
+            password = password,
+            shopNameInput = "",
+            isRegisterMode = false
+        ).mapCatching { outcome ->
+            when (outcome) {
+                is AccountAuthSyncOutcome.LoggedInFreeTier -> {
+                    logoutCloudAccount()
+                    throw IllegalStateException("Tài khoản '${outcome.displayIdentifier}' hiện chưa có gói sử dụng đang hoạt động hoặc đã hết thời hạn.")
+                }
+                is AccountAuthSyncOutcome.ActivatedProOnThisDevice -> {
+                    setAutoLoginEnabled(rememberAutoLogin)
+                    outcome
+                }
+                is AccountAuthSyncOutcome.NeedsDeviceTransferConfirmation -> {
+                    setAutoLoginEnabled(rememberAutoLogin)
+                    outcome
+                }
+            }
+        }
+    }
+
+    /**
+     * Đổi mật khẩu tài khoản trực tiếp trong ứng dụng (lần đầu sau khi nhận mật khẩu cấp phát hoặc đổi định kỳ).
+     */
+    suspend fun changeAccountPassword(
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> = withContext(Dispatchers.Default) {
+        runCatching {
+            val acc = _accountStateFlow.value
+                ?: throw IllegalStateException("Chưa có tài khoản đang đăng nhập!")
+            val cleanOld = currentPassword.trim()
+            val cleanNew = newPassword.trim()
+            require(cleanOld.length >= 6) { "Mật khẩu hiện tại phải từ 6 ký tự trở lên!" }
+            require(cleanNew.length >= 6) { "Mật khẩu mới phải từ 6 ký tự trở lên!" }
+            require(cleanNew != cleanOld) { "Mật khẩu mới phải khác mật khẩu hiện tại!" }
+
+            val oldSecrets = deriveSecrets(acc.displayIdentifier, cleanOld)
+            val newSecrets = deriveSecrets(acc.displayIdentifier, cleanNew)
+            val slotId = oldSecrets.accountSlotId
+            val root = resolveFirebaseRootUrl()
+            val accountUrl = "$root/$NODE_ACCOUNTS/$slotId.json"
+            val tokenUrl = "$root/$NODE_ACCOUNT_TOKENS/$slotId.json"
+            val nowMs = Clock.System.now().toEpochMilliseconds()
+
+            val client = buildHttpClient()
+            try {
+                val getResp = client.get(accountUrl)
+                if (!getResp.status.isSuccess()) {
+                    throw IllegalStateException("Không kết nối được máy chủ tài khoản (HTTP ${getResp.status.value}). Vui lòng kiểm tra mạng!")
+                }
+                val body = getResp.bodyAsText().trim()
+                val existingNode = if (body.isNotBlank() && body != "null") {
+                    runCatching { cloudJson.decodeFromString(CloudAccountAuthNode.serializer(), body) }.getOrNull()
+                } else null
+                if (existingNode == null || existingNode.verifierHex.isBlank()) {
+                    throw IllegalStateException("Không tìm thấy hồ sơ tài khoản trên máy chủ!")
+                }
+                if (!existingNode.verifierHex.equals(oldSecrets.verifierHex, ignoreCase = true)) {
+                    throw IllegalArgumentException("Mật khẩu hiện tại không chính xác!")
+                }
+
+                val oldProfile = decryptProfile(existingNode.encryptedProfile, oldSecrets.profileAesKey32, slotId)
+                val profileToSave = EncryptedAccountProfileData(
+                    identifierDisplay = oldProfile?.identifierDisplay?.ifBlank { acc.displayIdentifier } ?: acc.displayIdentifier,
+                    shopName = oldProfile?.shopName?.ifBlank { acc.shopName } ?: acc.shopName,
+                    contactPhone = oldProfile?.contactPhone?.ifBlank { acc.contactPhone } ?: acc.contactPhone,
+                    businessModelCode = oldProfile?.businessModelCode?.ifBlank { acc.assignedBusinessCode } ?: acc.assignedBusinessCode,
+                    businessModelTitle = oldProfile?.businessModelTitle?.ifBlank { acc.assignedBusinessTitle } ?: acc.assignedBusinessTitle
+                )
+
+                // Bước 1: Đảm bảo nhánh pos_account_tokens tồn tại cho các tài khoản tạo trước đó
+                runCatching {
+                    val initTok = CloudAccountChangeTokenNode(v = 2, tokenHex = oldSecrets.pwdChangeTokenHex, updatedAt = nowMs)
+                    client.put(tokenUrl) {
+                        contentType(ContentType.Application.Json)
+                        setBody(cloudJson.encodeToString(CloudAccountChangeTokenNode.serializer(), initTok))
+                    }
+                }
+
+                // Bước 2: Cập nhật verifierHex + encryptedProfile + tắt cờ mustChangePassword trên pos_accounts
+                val updatedNode = existingNode.copy(
+                    v = 2,
+                    verifierHex = newSecrets.verifierHex,
+                    encryptedProfile = encryptProfile(profileToSave, newSecrets.profileAesKey32, slotId),
+                    mustChangePassword = false,
+                    prevChangeTokenHex = oldSecrets.pwdChangeTokenHex,
+                    updatedAt = nowMs
+                )
+                val putAccResp = client.put(accountUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody(cloudJson.encodeToString(CloudAccountAuthNode.serializer(), updatedNode))
+                }
+                if (!putAccResp.status.isSuccess()) {
+                    throw IllegalStateException("Máy chủ từ chối cập nhật mật khẩu mới (HTTP ${putAccResp.status.value}).")
+                }
+
+                // Bước 3: Xoay khóa token đổi mật khẩu sang mật khẩu mới
+                val rotatedTok = CloudAccountChangeTokenNode(
+                    v = 2,
+                    tokenHex = newSecrets.pwdChangeTokenHex,
+                    prevTokenHex = oldSecrets.pwdChangeTokenHex,
+                    updatedAt = nowMs
+                )
+                client.put(tokenUrl) {
+                    contentType(ContentType.Application.Json)
+                    setBody(cloudJson.encodeToString(CloudAccountChangeTokenNode.serializer(), rotatedTok))
+                }
+
+                // Cập nhật lại ownerProofHex cho phiên thiết bị hiện tại
+                runCatching {
+                    val leaseUrl = "$root/$NODE_LEASES/$slotId.json"
+                    val leaseResp = client.get(leaseUrl)
+                    val leaseText = if (leaseResp.status.isSuccess()) leaseResp.bodyAsText().trim() else ""
+                    val curLease = if (leaseText.isNotBlank() && leaseText != "null") {
+                        runCatching { cloudJson.decodeFromString(CloudAccountLeaseNode.serializer(), leaseText) }.getOrNull()
+                    } else null
+                    if (curLease != null && curLease.activeInstallCode == LicenseManager.deviceRequestCode) {
+                        val newProof = computeLeaseOwnerProofHex(
+                            newSecrets.leaseProofKey32,
+                            slotId,
+                            curLease.activeInstallCode,
+                            curLease.leaseGeneration,
+                            curLease.transferMonthYm,
+                            curLease.transferCountInMonth
+                        )
+                        client.put(leaseUrl) {
+                            contentType(ContentType.Application.Json)
+                            setBody(cloudJson.encodeToString(CloudAccountLeaseNode.serializer(), curLease.copy(ownerProofHex = newProof, updatedAt = nowMs)))
+                        }
+                    }
+                }
+
+                saveLocalAccountState(
+                    acc.copy(
+                        cachedVerifierHex = newSecrets.verifierHex,
+                        cachedLeaseProofKeyHex = newSecrets.leaseProofKeyHex,
+                        mustChangePassword = false,
+                        loggedInAt = nowMs
+                    )
+                )
             } finally {
                 runCatching { client.close() }
             }
@@ -488,8 +697,10 @@ object LicenseCloudService {
             }
 
             val payload = LicenseManager.activateAccountCloudWrappedLicense(slotId, wrappedToken).getOrThrow()
+            val licModelCode = payload.models.firstOrNull { it.isNotBlank() && !it.equals("ALL", ignoreCase = true) }?.uppercase().orEmpty()
             saveLocalAccountState(
                 acc.copy(
+                    assignedBusinessCode = licModelCode.ifBlank { acc.assignedBusinessCode },
                     activeRemoteDeviceLabel = myLabel,
                     transferCountThisMonth = monthCount
                 )
@@ -551,8 +762,10 @@ object LicenseCloudService {
         }
 
         val payload = LicenseManager.activateAccountCloudWrappedLicense(slotId, wrappedToken).getOrThrow()
+        val licModelCode = payload.models.firstOrNull { it.isNotBlank() && !it.equals("ALL", ignoreCase = true) }?.uppercase().orEmpty()
         saveLocalAccountState(
             acc.copy(
+                assignedBusinessCode = licModelCode.ifBlank { acc.assignedBusinessCode },
                 activeRemoteDeviceLabel = myLabel,
                 transferCountThisMonth = nextCount
             )

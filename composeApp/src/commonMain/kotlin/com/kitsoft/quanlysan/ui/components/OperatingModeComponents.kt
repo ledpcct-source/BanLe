@@ -114,7 +114,7 @@ fun DialogChonCheDoVanHanh(
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val isSwitching by ServerConfigSync.isSwitchingFlow.collectAsState()
-    var selected by remember { mutableStateOf(if (isFirstRun) CheDoVanHanh.DON_GIAN else OperatingMode.cheDo) }
+    var selected by remember { mutableStateOf(OperatingMode.cheDo) }
 
     Dialog(
         onDismissRequest = { if (!isSwitching) onDismiss() },
@@ -192,7 +192,7 @@ fun DialogChonCheDoVanHanh(
                         ) {
                             Text(
                                 text = if (isFirstRun) {
-                                    if (windowInfo.isPhone) "Để sau" else "Để sau (giữ Chuyên nghiệp)"
+                                    if (windowInfo.isPhone) "Để sau" else "Để sau (giữ ${OperatingMode.cheDo.shortTitle})"
                                 } else "Hủy",
                                 maxLines = 1,
                                 softWrap = false,

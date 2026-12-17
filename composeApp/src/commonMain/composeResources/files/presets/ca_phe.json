@@ -1,0 +1,264 @@
+{
+  "maMoHinh": "CAFE_QUAN_AN",
+  "tenMoHinh": "Quán Cà phê / Giải khát",
+  "donViBan": "Bàn",
+  "danhSachBan": [
+    {
+      "idBan": 100,
+      "tenBan": "Khách mang về",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Quầy pha chế",
+      "donGiaGio": 0,
+      "isMangVe": 1,
+      "soCho": 1,
+      "stt": 0
+    },
+    {
+      "idBan": 101,
+      "tenBan": "Bàn 01",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Tầng 1 - Máy lạnh",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 1
+    },
+    {
+      "idBan": 102,
+      "tenBan": "Bàn 02",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Tầng 1 - Máy lạnh",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 2
+    },
+    {
+      "idBan": 103,
+      "tenBan": "Bàn 03",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Tầng 1 - Máy lạnh",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 3
+    },
+    {
+      "idBan": 104,
+      "tenBan": "Bàn 04",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Tầng 1 - Máy lạnh",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 4
+    },
+    {
+      "idBan": 105,
+      "tenBan": "Bàn Sân vườn 05",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Khu Sân vườn",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 5
+    },
+    {
+      "idBan": 106,
+      "tenBan": "Bàn Sân vườn 06",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Khu Sân vườn",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 6,
+      "stt": 6
+    },
+    {
+      "idBan": 107,
+      "tenBan": "Bàn Sofa 07",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Tầng 2 - Yên tĩnh",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 6,
+      "stt": 7
+    },
+    {
+      "idBan": 108,
+      "tenBan": "Phòng Họp Nhóm VIP",
+      "loaiSan": "QUAN_AN",
+      "tenKvuc": "Phòng riêng",
+      "donGiaGio": 0,
+      "isMangVe": 0,
+      "soCho": 10,
+      "stt": 8
+    }
+  ],
+  "danhSachMon": [
+    {
+      "idFood": 201,
+      "maFood": "CF001",
+      "tenFood": "Cà phê đen đá",
+      "dviTinh": "Ly",
+      "giaVon": 5000,
+      "donGia": 18000,
+      "loai": "Cà phê truyền thống",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 202,
+      "maFood": "CF002",
+      "tenFood": "Cà phê sữa đá",
+      "dviTinh": "Ly",
+      "giaVon": 7000,
+      "donGia": 22000,
+      "loai": "Cà phê truyền thống",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 203,
+      "maFood": "CF003",
+      "tenFood": "Bạc xỉu đá",
+      "dviTinh": "Ly",
+      "giaVon": 8000,
+      "donGia": 25000,
+      "loai": "Cà phê truyền thống",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 204,
+      "maFood": "CF004",
+      "tenFood": "Cà phê muối kem béo",
+      "dviTinh": "Ly",
+      "giaVon": 9000,
+      "donGia": 29000,
+      "loai": "Cà phê truyền thống",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 205,
+      "maFood": "TR001",
+      "tenFood": "Trà đào cam sả",
+      "dviTinh": "Ly",
+      "giaVon": 10000,
+      "donGia": 32000,
+      "loai": "Trà trái cây",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 206,
+      "maFood": "TR002",
+      "tenFood": "Trà vải hoa hồng",
+      "dviTinh": "Ly",
+      "giaVon": 10000,
+      "donGia": 32000,
+      "loai": "Trà trái cây",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 207,
+      "maFood": "TR003",
+      "tenFood": "Trà mãng cầu tươi",
+      "dviTinh": "Ly",
+      "giaVon": 11000,
+      "donGia": 35000,
+      "loai": "Trà trái cây",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 208,
+      "maFood": "TS001",
+      "tenFood": "Trà sữa Oolong trân châu",
+      "dviTinh": "Ly",
+      "giaVon": 10000,
+      "donGia": 30000,
+      "loai": "Trà sữa & Matcha",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 209,
+      "maFood": "TS002",
+      "tenFood": "Matcha Latte kem cheese",
+      "dviTinh": "Ly",
+      "giaVon": 12000,
+      "donGia": 35000,
+      "loai": "Trà sữa & Matcha",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 210,
+      "maFood": "EP001",
+      "tenFood": "Nước ép cam tươi",
+      "dviTinh": "Ly",
+      "giaVon": 10000,
+      "donGia": 30000,
+      "loai": "Nước ép & Sinh tố",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 211,
+      "maFood": "EP002",
+      "tenFood": "Sinh tố bơ sáp",
+      "dviTinh": "Ly",
+      "giaVon": 13000,
+      "donGia": 38000,
+      "loai": "Nước ép & Sinh tố",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 212,
+      "maFood": "GK001",
+      "tenFood": "Nước suối Aquafina",
+      "dviTinh": "Chai",
+      "giaVon": 4500,
+      "donGia": 10000,
+      "loai": "Đồ uống đóng chai",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 213,
+      "maFood": "BN001",
+      "tenFood": "Bánh Croissant bơ Pháp",
+      "dviTinh": "Cái",
+      "giaVon": 14000,
+      "donGia": 28000,
+      "loai": "Bánh ngọt & Ăn vặt",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 214,
+      "maFood": "BN002",
+      "tenFood": "Bánh Tiramisu cacao",
+      "dviTinh": "Phần",
+      "giaVon": 18000,
+      "donGia": 35000,
+      "loai": "Bánh ngọt & Ăn vặt",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 215,
+      "maFood": "BN003",
+      "tenFood": "Hướng dương rang củi",
+      "dviTinh": "Đĩa",
+      "giaVon": 6000,
+      "donGia": 15000,
+      "loai": "Bánh ngọt & Ăn vặt",
+      "favourite": 0,
+      "quanLyTon": 0
+    }
+  ]
+}

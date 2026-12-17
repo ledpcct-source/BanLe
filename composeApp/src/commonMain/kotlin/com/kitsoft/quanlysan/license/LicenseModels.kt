@@ -189,11 +189,11 @@ data class LicenseRuntimeStatus(
     val summaryBadgeText: String
         get() = when {
             isClockTampered -> "⛔ Sai lệch giờ hệ thống"
-            isPaidActive && effectivePlan == LicensePlan.LIFETIME -> "👑 Pro Vĩnh Viễn (1 Chủ + ${formatClientCap(maxClientDevices)})"
-            isPaidActive && isInGracePeriod -> "⚠️ ${effectivePlan.shortTitle} • Ân hạn còn $graceDaysRemaining ngày"
-            isPaidActive -> "${effectivePlan.emoji} ${effectivePlan.shortTitle} (còn $daysRemaining ngày • 1 Chủ + ${formatClientCap(maxClientDevices)})"
-            isTrialActive -> "🚀 Dùng thử Pro (còn $trialDaysRemaining/14 ngày • 1 Chủ + $maxClientDevices Con)"
-            else -> "🌱 Bản Free ($todayPaidInvoices/$maxPaidInvoicesPerDay HĐ hôm nay)"
+            isPaidActive && effectivePlan == LicensePlan.LIFETIME -> "✅ Đang hoạt động (Vĩnh viễn • 1 Chủ + ${formatClientCap(maxClientDevices)})"
+            isPaidActive && isInGracePeriod -> "⚠️ Ân hạn còn $graceDaysRemaining ngày"
+            isPaidActive -> "✅ Đang hoạt động (còn $daysRemaining ngày • 1 Chủ + ${formatClientCap(maxClientDevices)})"
+            isTrialActive -> "✅ Đang hoạt động (còn $trialDaysRemaining ngày)"
+            else -> "⚠️ Chưa đồng bộ gói sử dụng"
         }
 
     companion object {

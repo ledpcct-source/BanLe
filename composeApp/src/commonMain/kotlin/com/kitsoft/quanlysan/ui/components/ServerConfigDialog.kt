@@ -1,6 +1,7 @@
 package com.kitsoft.quanlysan.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.config.BusinessModel
 import com.kitsoft.quanlysan.config.ServerType
+import com.kitsoft.quanlysan.data.ServerConfigSync
 import com.kitsoft.quanlysan.data.lan.PosLanClient
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
 import com.kitsoft.quanlysan.license.LicenseManager
@@ -64,6 +66,7 @@ fun ServerConfigDialog(
     var firebaseUrlInput by remember { mutableStateOf(AppConfig.firebaseUrl) }
     var firebaseProjectIdInput by remember { mutableStateOf(AppConfig.firebaseProjectId) }
     var selectedBusinessModel by remember { mutableStateOf(AppConfig.businessModel) }
+    var loadSampleOnApply by remember { mutableStateOf(false) }
 
     var isTestingConnection by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -272,7 +275,12 @@ fun ServerConfigDialog(
                 BusinessModel.entries.forEach { bm ->
                     val isBm = selectedBusinessModel == bm
                     Surface(
-                        onClick = { selectedBusinessModel = bm },
+                        onClick = {
+                            if (selectedBusinessModel != bm && bm != AppConfig.businessModel) {
+                                loadSampleOnApply = true
+                            }
+                            selectedBusinessModel = bm
+                        },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isBm) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                         border = BorderStroke(if (isBm) 1.5.dp else 1.dp, if (isBm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
@@ -288,8 +296,39 @@ fun ServerConfigDialog(
                                 Text(bm.title, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Text(bm.description, fontSize = 11.sp, color = PosColors.TextMuted)
                             }
-                            RadioButton(selected = isBm, onClick = { selectedBusinessModel = bm })
+                            RadioButton(
+                                selected = isBm,
+                                onClick = {
+                                    if (selectedBusinessModel != bm && bm != AppConfig.businessModel) {
+                                        loadSampleOnApply = true
+                                    }
+                                    selectedBusinessModel = bm
+                                }
+                            )
                         }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().clickable { loadSampleOnApply = !loadSampleOnApply }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = loadSampleOnApply,
+                            onCheckedChange = { loadSampleOnApply = it }
+                        )
+                        Text(
+                            text = "Nạp dữ liệu mẫu từ JSON (${selectedBusinessModel.presetJsonFile})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -369,7 +408,16 @@ fun ServerConfigDialog(
                     AppDiagnosticLogger.connection("Áp dụng cấu hình kết nối mới", "Loại=${finalType.name}")
                     AppConfig.switchServerType(finalType)
                     ThemePreferences.serverBaseUrl = AppConfig.baseUrl
-                    onConfigApplied()
+                    if (finalType == ServerType.SQLITE_LOCAL && loadSampleOnApply) {
+                        ServerConfigSync.doiMoHinhKinhDoanhAsync(
+                            model = selectedBusinessModel,
+                            columns = ThemePreferences.gridColumns,
+                            resetExistingData = true,
+                            onSuccess = { onConfigApplied() }
+                        )
+                    } else {
+                        onConfigApplied()
+                    }
                     onDismissRequest()
                 },
                 shape = RoundedCornerShape(10.dp),

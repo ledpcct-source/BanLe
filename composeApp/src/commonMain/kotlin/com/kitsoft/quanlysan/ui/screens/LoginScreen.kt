@@ -1,9 +1,10 @@
 package com.kitsoft.quanlysan.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,8 +17,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,23 +31,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import banle.composeapp.generated.resources.Res
+import banle.composeapp.generated.resources.icon_app
 import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.config.BusinessPresetLoader
 import com.kitsoft.quanlysan.config.ServerType
 import com.kitsoft.quanlysan.data.SessionManager
+import com.kitsoft.quanlysan.data.lan.LanHostPlatform
+import com.kitsoft.quanlysan.data.lan.PosLanClient
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
+import com.kitsoft.quanlysan.data.network.AuthApiClient
 import com.kitsoft.quanlysan.license.AccountAuthSyncOutcome
 import com.kitsoft.quanlysan.license.LicenseCloudService
+import com.kitsoft.quanlysan.license.LicenseManager
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
+import com.kitsoft.quanlysan.ui.components.FirstLoginSampleOnboardingDialog
+import com.kitsoft.quanlysan.ui.components.MayQuayConnectFields
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
 
 /**
- * Màn hình Đăng nhập tinh gọn cho phiên bản Public:
- *  - Chỉ tập trung vào Số điện thoại hoặc Email + Mật khẩu (quản lý Bản quyền & chuyển máy không dùng ID phần cứng).
- *  - Loại bỏ hoàn toàn các tùy chọn phức tạp (Mã quán, chọn mô hình Quán/Sân/Shop, cấu hình máy chủ LAN).
- *  - Hỗ trợ nút "Vào bán ngay (Bản miễn phí)" không cần mạng để trải nghiệm tức thì.
+ * Màn hình Đăng nhập B2B chuẩn chính sách App Store & Google Play:
+ *  - Hiển thị logo ứng dụng `icon_app`.
+ *  - Xác thực tài khoản chủ cửa hàng (SĐT / Email + Mật khẩu) và hỗ trợ đổi mật khẩu lần đầu.
+ *  - Trên ứng dụng điện thoại (`!LanHostPlatform.canHostServer`): hỗ trợ tài khoản con (mã nhân viên nội bộ,
+ *    không bắt buộc là SĐT/Email) kèm nút "Đăng nhập với tư cách Máy con" để mở ngay quét mã vạch / QR kết nối Máy chủ.
  */
 @Composable
 fun LoginScreen(
@@ -51,17 +68,22 @@ fun LoginScreen(
 ) {
     val scope = rememberCoroutineScope()
     val windowInfo = LocalWindowSizeInfo.current
+    val isMobileApp = !LanHostPlatform.canHostServer
     val rememberedAccount by LicenseCloudService.accountStateFlow.collectAsState()
+    val licenseStatus by LicenseManager.statusFlow.collectAsState()
 
-    var isRegisterMode by remember { mutableStateOf(false) }
     var accountInput by remember {
-        mutableStateOf(rememberedAccount?.displayIdentifier.orEmpty())
+        mutableStateOf(
+            if (isMobileApp && AppConfig.serverType == ServerType.MAY_QUAY && SessionManager.savedUsername.isNotBlank()) {
+                SessionManager.savedUsername
+            } else {
+                rememberedAccount?.displayIdentifier.orEmpty()
+            }
+        )
     }
     var passwordInput by remember { mutableStateOf("") }
-    var shopNameInput by remember {
-        mutableStateOf(rememberedAccount?.shopName.orEmpty())
-    }
     var showPassword by remember { mutableStateOf(false) }
+    var rememberAutoLogin by remember { mutableStateOf(true) }
 
     var isSubmitting by remember { mutableStateOf(false) }
     var isTransferringDevice by remember { mutableStateOf(false) }
@@ -70,14 +92,22 @@ fun LoginScreen(
         mutableStateOf<AccountAuthSyncOutcome.NeedsDeviceTransferConfirmation?>(null)
     }
 
-    LaunchedEffect(Unit) {
+    // Trạng thái hộp thoại Đổi mật khẩu lần đầu & Đề xuất tải dữ liệu mẫu lần đầu
+    var showFirstTimePwdDialog by remember { mutableStateOf(false) }
+    var firstLoginCurrentPwd by remember { mutableStateOf("") }
+    var showFirstLoginSampleDialog by remember { mutableStateOf(false) }
+
+    // Hộp thoại kết nối Máy chủ với tư cách Máy con trên điện thoại
+    var showLanClientDialog by remember {
+        mutableStateOf(isMobileApp && AppConfig.serverType == ServerType.MAY_QUAY && AppConfig.mayQuayHost.isNotBlank())
+    }
+    var autoScanWhenClientDialogOpens by remember { mutableStateOf(false) }
+
+    suspend fun enterWorkspaceAsOwner(accountLabel: String, displayName: String) {
         if (AppConfig.serverType != ServerType.SQLITE_LOCAL) {
             AppConfig.switchServerType(ServerType.SQLITE_LOCAL)
             ThemePreferences.serverBaseUrl = AppConfig.baseUrl
         }
-    }
-
-    suspend fun enterWorkspaceAsOwner(accountLabel: String, displayName: String) {
         val localUser = LocalSqliteService.loginOrProvisionOwnerSession(
             accountIdentifier = accountLabel,
             displayName = displayName
@@ -87,13 +117,75 @@ fun LoginScreen(
         onLoginSuccess()
     }
 
+    suspend fun checkSampleOnboardingOrEnterOwner() {
+        val acc = LicenseCloudService.currentAccount
+        val slotId = acc?.accountSlotId.orEmpty()
+        if (acc != null && AppConfig.serverType != ServerType.MAY_QUAY && !BusinessPresetLoader.hasCompletedSampleOnboarding(slotId)) {
+            val stats = runCatching { LocalSqliteService.getDatabaseStats() }.getOrNull()
+            if ((stats?.paidInvoiceCount ?: 0) == 0) {
+                showFirstLoginSampleDialog = true
+                return
+            } else {
+                BusinessPresetLoader.markSampleOnboardingCompleted(slotId)
+            }
+        }
+        enterWorkspaceAsOwner(
+            accountLabel = acc?.displayIdentifier ?: accountInput.trim(),
+            displayName = acc?.shopName.orEmpty()
+        )
+    }
+
+    // Tự động khôi phục phiên chủ cửa hàng nếu đã bật "Tự động đăng nhập lần sau"
+    LaunchedEffect(rememberedAccount?.accountSlotId, rememberedAccount?.autoLoginEnabled, licenseStatus.isPaidActive) {
+        val acc = rememberedAccount
+        if (acc != null && acc.autoLoginEnabled && licenseStatus.isPaidActive && !acc.mustChangePassword && AppConfig.serverType != ServerType.MAY_QUAY) {
+            if (BusinessPresetLoader.hasCompletedSampleOnboarding(acc.accountSlotId)) {
+                enterWorkspaceAsOwner(
+                    accountLabel = acc.displayIdentifier,
+                    displayName = acc.shopName
+                )
+            } else {
+                checkSampleOnboardingOrEnterOwner()
+            }
+        }
+    }
+
+    fun proceedAfterAccountVerified(rawEnteredPwd: String) {
+        val acc = LicenseCloudService.currentAccount
+        if (acc != null && acc.mustChangePassword && rawEnteredPwd.isNotBlank()) {
+            firstLoginCurrentPwd = rawEnteredPwd
+            showFirstTimePwdDialog = true
+        } else {
+            scope.launch {
+                checkSampleOnboardingOrEnterOwner()
+            }
+        }
+    }
+
+    fun openClientModeScannerDialog(triggerCameraImmediately: Boolean) {
+        errorMessage = null
+        autoScanWhenClientDialogOpens = triggerCameraImmediately && LanHostPlatform.canScanQr
+        showLanClientDialog = true
+    }
+
     fun submitAccountAuth() {
         val cleanAcc = accountInput.trim()
         val cleanPwd = passwordInput.trim()
         if (cleanAcc.isBlank()) {
-            errorMessage = "Vui lòng nhập Số điện thoại hoặc Email!"
+            errorMessage = if (isMobileApp) {
+                "Vui lòng nhập SĐT / Email hoặc Tài khoản con!"
+            } else {
+                "Vui lòng nhập Số điện thoại hoặc Email!"
+            }
             return
         }
+
+        // Trên điện thoại: nếu người dùng nhập tài khoản con nội bộ (không phải SĐT hay Email), chuyển thẳng sang luồng kết nối Máy con
+        if (isMobileApp && LicenseManager.normalizeAccountIdentifier(cleanAcc) == null) {
+            openClientModeScannerDialog(triggerCameraImmediately = AppConfig.mayQuayHost.isBlank())
+            return
+        }
+
         if (cleanPwd.length < 6) {
             errorMessage = "Mật khẩu phải từ 6 ký tự trở lên!"
             return
@@ -102,24 +194,21 @@ fun LoginScreen(
         isSubmitting = true
         scope.launch {
             try {
-                val res = LicenseCloudService.authenticateOrRegisterAccount(
+                val res = LicenseCloudService.loginB2bAccount(
                     rawIdentifier = cleanAcc,
                     password = cleanPwd,
-                    shopNameInput = if (isRegisterMode) shopNameInput.trim() else "",
-                    isRegisterMode = isRegisterMode
+                    rememberAutoLogin = rememberAutoLogin
                 )
                 res.onSuccess { outcome ->
                     when (outcome) {
                         is AccountAuthSyncOutcome.NeedsDeviceTransferConfirmation -> {
                             pendingTransferPrompt = outcome
                         }
-                        is AccountAuthSyncOutcome.ActivatedProOnThisDevice,
+                        is AccountAuthSyncOutcome.ActivatedProOnThisDevice -> {
+                            proceedAfterAccountVerified(cleanPwd)
+                        }
                         is AccountAuthSyncOutcome.LoggedInFreeTier -> {
-                            val acc = LicenseCloudService.currentAccount
-                            enterWorkspaceAsOwner(
-                                accountLabel = acc?.displayIdentifier ?: cleanAcc,
-                                displayName = acc?.shopName?.ifBlank { null } ?: shopNameInput.trim()
-                            )
+                            errorMessage = "Tài khoản hiện chưa được kích hoạt gói sử dụng."
                         }
                     }
                 }.onFailure { err ->
@@ -135,29 +224,9 @@ fun LoginScreen(
         }
     }
 
-    fun startFreeGuestImmediately() {
-        if (isSubmitting) return
-        errorMessage = null
-        isSubmitting = true
-        scope.launch {
-            try {
-                val remembered = LicenseCloudService.currentAccount
-                enterWorkspaceAsOwner(
-                    accountLabel = remembered?.displayIdentifier?.ifBlank { "admin" } ?: "admin",
-                    displayName = remembered?.shopName.orEmpty()
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                errorMessage = t.message ?: "Không thể khởi tạo dữ liệu cục bộ!"
-            } finally {
-                isSubmitting = false
-            }
-        }
-    }
-
     val accentCircleColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.055f)
     val secondaryCircleColor = PosColors.Emerald.copy(alpha = 0.045f)
+    val logoSize = if (windowInfo.isFoldableCover) 76.dp else 94.dp
 
     Box(
         modifier = Modifier
@@ -193,42 +262,34 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Surface(
-                modifier = Modifier.size(68.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 2.dp
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("🧾", fontSize = 34.sp)
-                }
-            }
+            Image(
+                painter = painterResource(Res.drawable.icon_app),
+                contentDescription = "BanLe Logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(logoSize)
+                    .shadow(elevation = 4.dp, shape = RoundedCornerShape(22.dp), clip = false)
+                    .clip(RoundedCornerShape(22.dp))
+            )
 
             Spacer(Modifier.height(12.dp))
 
             Text(
-                text = "HÓA ĐƠN BÁN HÀNG POS",
-                fontSize = if (windowInfo.isFoldableCover) 18.sp else 21.sp,
+                text = "ĐĂNG NHẬP HỆ THỐNG",
+                fontSize = if (windowInfo.isFoldableCover) 17.sp else 19.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(Modifier.height(4.dp))
-
-            Text(
-                text = "Ghi hóa đơn nhanh • Nhập giọng nói • In phiếu",
-                fontSize = 12.5.sp,
-                color = PosColors.TextSecondary,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
             Card(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
+                    .widthIn(max = 410.dp)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -242,68 +303,31 @@ fun LoginScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Thanh chuyển gọn: Đăng nhập <-> Tạo tài khoản
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AuthModeTabButton(
-                                title = "Đăng nhập",
-                                selected = !isRegisterMode,
-                                onClick = {
-                                    isRegisterMode = false
-                                    errorMessage = null
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            AuthModeTabButton(
-                                title = "Tạo tài khoản",
-                                selected = isRegisterMode,
-                                onClick = {
-                                    isRegisterMode = true
-                                    errorMessage = null
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = isRegisterMode) {
-                        OutlinedTextField(
-                            value = shopNameInput,
-                            onValueChange = {
-                                shopNameInput = it
-                                errorMessage = null
-                            },
-                            label = { Text("Tên cửa hàng (không bắt buộc)") },
-                            placeholder = { Text("VD: Cửa hàng Minh Phát") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
                     OutlinedTextField(
                         value = accountInput,
                         onValueChange = {
                             accountInput = it
                             errorMessage = null
                         },
-                        label = { Text("Số điện thoại hoặc Email") },
-                        placeholder = { Text("0909123456 hoặc email@gmail.com") },
+                        label = {
+                            Text(
+                                text = if (isMobileApp) "SĐT / Email hoặc Tài khoản con" else "Số điện thoại hoặc Email",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = if (isMobileApp) "0909..., email hoặc mã NV (VD: nv01)" else "0909123456 hoặc shop@gmail.com",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         leadingIcon = {
                             Icon(Icons.Default.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         },
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Email,
+                            keyboardType = if (isMobileApp) KeyboardType.Text else KeyboardType.Email,
                             imeAction = ImeAction.Next
                         ),
                         singleLine = true,
@@ -317,7 +341,7 @@ fun LoginScreen(
                             passwordInput = it
                             errorMessage = null
                         },
-                        label = { Text("Mật khẩu (tối thiểu 6 ký tự)") },
+                        label = { Text("Mật khẩu") },
                         leadingIcon = {
                             Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         },
@@ -339,6 +363,27 @@ fun LoginScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { rememberAutoLogin = !rememberAutoLogin }
+                    ) {
+                        Checkbox(
+                            checked = rememberAutoLogin,
+                            onCheckedChange = { rememberAutoLogin = it },
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Tự động đăng nhập lần sau",
+                            fontSize = 12.5.sp,
+                            color = PosColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     if (errorMessage != null) {
                         Surface(
@@ -375,25 +420,25 @@ fun LoginScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(46.dp)
                     ) {
                         if (isSubmitting) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(19.dp),
+                                modifier = Modifier.size(18.dp),
                                 color = Color.White,
                                 strokeWidth = 2.2.dp
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Đang xác thực...", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("Đang đăng nhập...", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         } else {
                             Icon(
-                                imageVector = if (isRegisterMode) Icons.Default.PersonAdd else Icons.Default.Login,
+                                imageVector = Icons.Default.Login,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(7.dp))
                             Text(
-                                text = if (isRegisterMode) "Tạo tài khoản & Vào bán" else "Đăng nhập",
+                                text = "Đăng nhập",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.5.sp,
                                 maxLines = 1,
@@ -403,60 +448,57 @@ fun LoginScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                        Text("hoặc", fontSize = 11.5.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-
-                    OutlinedButton(
-                        onClick = { startFreeGuestImmediately() },
-                        enabled = !isSubmitting,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.2.dp, PosColors.Emerald.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (windowInfo.isFoldableCover) "Vào bán ngay (Free)" else "Vào bán ngay (Miễn phí 10 đơn/ngày)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    // Trên ứng dụng điện thoại: nút riêng để đăng nhập tài khoản con & mở ngay quét mã vạch/QR kết nối Máy chủ
+                    if (isMobileApp) {
+                        OutlinedButton(
+                            onClick = { openClientModeScannerDialog(triggerCameraImmediately = true) },
+                            enabled = !isSubmitting,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.3.dp, PosColors.Emerald),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (windowInfo.isFoldableCover) "Đăng nhập Máy con" else "Đăng nhập với tư cách Máy con",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // Hộp thoại hỏi Chuyển Bản quyền Pro sang máy mới khi phát hiện tài khoản đang kích hoạt ở máy cũ
+    // Hộp thoại xác nhận chuyển phiên thiết bị
     val transferInfo = pendingTransferPrompt
     if (transferInfo != null) {
         val remainTransfers = (transferInfo.maxTransfersPerMonth - transferInfo.usedTransfersThisMonth).coerceAtLeast(0)
         AlertDialog(
             onDismissRequest = { if (!isTransferringDevice) pendingTransferPrompt = null },
             title = {
-                Text("Chuyển Bản quyền Pro sang máy này?", fontWeight = FontWeight.ExtraBold)
+                Text("Chuyển phiên sử dụng sang máy này?", fontWeight = FontWeight.ExtraBold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Tài khoản '${transferInfo.displayIdentifier}' hiện đang kích hoạt Bản Pro trên thiết bị: ${transferInfo.currentActiveDeviceLabel}.",
+                        text = "Tài khoản '${transferInfo.displayIdentifier}' hiện đang đăng nhập trên thiết bị: ${transferInfo.currentActiveDeviceLabel}.",
                         fontSize = 13.5.sp
                     )
                     Text(
-                        text = "• Nếu chuyển sang máy này, thiết bị cũ sẽ tự động chuyển về Bản Miễn phí.\n" +
-                            "• Lượt đổi thiết bị còn lại trong tháng: $remainTransfers/${transferInfo.maxTransfersPerMonth} lần.",
+                        text = "• Khi chuyển sang máy này, thiết bị cũ sẽ tự động đăng xuất.\n" +
+                            "• Lượt đổi thiết bị còn lại trong tháng: $remainTransfers/${transferInfo.maxTransfersPerMonth}.",
                         fontSize = 12.5.sp,
                         color = PosColors.TextSecondary,
                         lineHeight = 18.sp
@@ -473,14 +515,10 @@ fun LoginScreen(
                             isTransferringDevice = false
                             res.onSuccess {
                                 pendingTransferPrompt = null
-                                val acc = LicenseCloudService.currentAccount
-                                enterWorkspaceAsOwner(
-                                    accountLabel = acc?.displayIdentifier ?: transferInfo.displayIdentifier,
-                                    displayName = acc?.shopName.orEmpty()
-                                )
+                                proceedAfterAccountVerified(passwordInput.trim())
                             }.onFailure { err ->
                                 pendingTransferPrompt = null
-                                errorMessage = err.message ?: "Không thể chuyển bản quyền sang thiết bị này!"
+                                errorMessage = err.message ?: "Không thể chuyển phiên sang thiết bị này!"
                             }
                         }
                     },
@@ -498,48 +536,443 @@ fun LoginScreen(
             dismissButton = {
                 OutlinedButton(
                     onClick = {
-                        if (isTransferringDevice) return@OutlinedButton
-                        pendingTransferPrompt = null
-                        scope.launch {
-                            val acc = LicenseCloudService.currentAccount
-                            enterWorkspaceAsOwner(
-                                accountLabel = acc?.displayIdentifier ?: transferInfo.displayIdentifier,
-                                displayName = acc?.shopName.orEmpty()
-                            )
+                        if (!isTransferringDevice) {
+                            pendingTransferPrompt = null
+                            LicenseCloudService.logoutCloudAccount()
                         }
                     }
                 ) {
-                    Text("Dùng bản Free trên máy này", maxLines = 1, softWrap = false)
+                    Text("Hủy", maxLines = 1, softWrap = false)
                 }
+            }
+        )
+    }
+
+    // Hộp thoại đổi mật khẩu lần đầu ngay sau khi đăng nhập bằng mật khẩu cấp phát
+    if (showFirstTimePwdDialog) {
+        FirstLoginChangePasswordDialog(
+            currentPassword = firstLoginCurrentPwd,
+            onCompletedOrSkipped = {
+                showFirstTimePwdDialog = false
+                scope.launch {
+                    checkSampleOnboardingOrEnterOwner()
+                }
+            }
+        )
+    }
+
+    // Hộp thoại đề xuất tải danh sách Món / Dịch vụ, Giá mẫu & Bàn mẫu từ Firebase theo loại hình kinh doanh
+    if (showFirstLoginSampleDialog) {
+        val acc = LicenseCloudService.currentAccount
+        FirstLoginSampleOnboardingDialog(
+            accountSlotId = acc?.accountSlotId.orEmpty(),
+            assignedBusinessCode = acc?.assignedBusinessCode.orEmpty(),
+            assignedBusinessTitle = acc?.assignedBusinessTitle.orEmpty(),
+            allowedLicenseModels = licenseStatus.allowedModels,
+            onFinished = {
+                showFirstLoginSampleDialog = false
+                val latestAcc = LicenseCloudService.currentAccount
+                scope.launch {
+                    enterWorkspaceAsOwner(
+                        accountLabel = latestAcc?.displayIdentifier ?: accountInput.trim(),
+                        displayName = latestAcc?.shopName.orEmpty()
+                    )
+                }
+            }
+        )
+    }
+
+    // Hộp thoại đăng nhập tài khoản con & quét mã vạch/QR kết nối Máy chủ trên điện thoại
+    if (showLanClientDialog) {
+        LanClientSubAccountDialog(
+            initialSubAccount = accountInput.trim(),
+            initialPassword = passwordInput,
+            autoStartScan = autoScanWhenClientDialogOpens,
+            onDismiss = {
+                showLanClientDialog = false
+                autoScanWhenClientDialogOpens = false
+            },
+            onConnected = {
+                showLanClientDialog = false
+                autoScanWhenClientDialogOpens = false
+                onLoginSuccess()
             }
         )
     }
 }
 
 @Composable
-private fun AuthModeTabButton(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun FirstLoginChangePasswordDialog(
+    currentPassword: String,
+    onCompletedOrSkipped: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        shadowElevation = if (selected) 1.5.dp else 0.dp,
-        modifier = modifier.height(36.dp)
+    val scope = rememberCoroutineScope()
+    val windowInfo = LocalWindowSizeInfo.current
+    val maxDialogH = (windowInfo.heightDp * 0.95f).coerceAtLeast(320.dp)
+
+    var newPwd by remember { mutableStateOf("") }
+    var confirmPwd by remember { mutableStateOf("") }
+    var showPwd by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errText by remember { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = {
+            if (!isSaving) {
+                LicenseCloudService.dismissMustChangePasswordLocally()
+                onCompletedOrSkipped()
+            }
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+        Card(
+            modifier = Modifier
+                .widthIn(max = 430.dp)
+                .fillMaxWidth(0.94f)
+                .heightIn(max = maxDialogH),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Đổi mật khẩu mới",
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Thiết lập mật khẩu riêng để bảo mật tài khoản cửa hàng của bạn.",
+                    fontSize = 12.5.sp,
+                    color = PosColors.TextSecondary
+                )
+
+                OutlinedTextField(
+                    value = newPwd,
+                    onValueChange = {
+                        newPwd = it
+                        errText = null
+                    },
+                    label = { Text("Mật khẩu mới (>= 6 ký tự)") },
+                    visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPwd = !showPwd }) {
+                            Icon(
+                                imageVector = if (showPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = confirmPwd,
+                    onValueChange = {
+                        confirmPwd = it
+                        errText = null
+                    },
+                    label = { Text("Nhập lại mật khẩu mới") },
+                    visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (errText != null) {
+                    Text(
+                        text = errText!!,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PosColors.Rose
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            LicenseCloudService.dismissMustChangePasswordLocally()
+                            onCompletedOrSkipped()
+                        },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Để sau", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            val p1 = newPwd.trim()
+                            val p2 = confirmPwd.trim()
+                            when {
+                                p1.length < 6 -> errText = "Mật khẩu mới phải từ 6 ký tự trở lên!"
+                                p1 != p2 -> errText = "Mật khẩu nhập lại không khớp!"
+                                p1 == currentPassword.trim() -> errText = "Mật khẩu mới phải khác mật khẩu ban đầu!"
+                                else -> {
+                                    isSaving = true
+                                    errText = null
+                                    scope.launch {
+                                        val res = LicenseCloudService.changeAccountPassword(currentPassword, p1)
+                                        isSaving = false
+                                        res.onSuccess {
+                                            onCompletedOrSkipped()
+                                        }.onFailure { err ->
+                                            errText = err.message ?: "Không thể đổi mật khẩu!"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isSaving,
+                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isSaving) "Đang lưu..." else "Lưu mật khẩu",
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanClientSubAccountDialog(
+    initialSubAccount: String,
+    initialPassword: String,
+    autoStartScan: Boolean,
+    onDismiss: () -> Unit,
+    onConnected: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val windowInfo = LocalWindowSizeInfo.current
+    val maxDialogH = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp)
+
+    var hostInput by remember { mutableStateOf(AppConfig.mayQuayHost) }
+    var portInput by remember { mutableStateOf(AppConfig.mayQuayPort.toString()) }
+    var pinInput by remember { mutableStateOf(AppConfig.mayQuayPin) }
+    var staffUser by remember {
+        mutableStateOf(
+            initialSubAccount.ifBlank {
+                SessionManager.savedUsername.ifBlank { "admin" }
+            }
+        )
+    }
+    var staffPwd by remember { mutableStateOf(initialPassword) }
+    var showStaffPwd by remember { mutableStateOf(false) }
+    var isConnecting by remember { mutableStateOf(false) }
+    var errText by remember { mutableStateOf<String?>(null) }
+
+    fun connectAndLoginToHost(targetHost: String, targetPort: Int, targetPin: String, serverDisplayName: String = "") {
+        if (isConnecting) return
+        val cleanHost = targetHost.trim()
+        val cleanUser = staffUser.trim()
+        if (cleanHost.isBlank()) {
+            errText = "Vui lòng quét mã hoặc nhập IP Máy chủ!"
+            return
+        }
+        if (cleanUser.isBlank()) {
+            errText = "Vui lòng nhập Tài khoản con (tên đăng nhập nhân viên trên Máy chủ)!"
+            return
+        }
+        isConnecting = true
+        errText = null
+        scope.launch {
+            val pingRes = PosLanClient.testConnection(cleanHost, targetPort, targetPin.trim())
+            pingRes.onSuccess { info ->
+                val resolvedName = serverDisplayName.ifBlank { info.name }
+                AppConfig.updateMayQuayConfig(cleanHost, targetPort, targetPin.trim(), resolvedName)
+                AppConfig.switchServerType(ServerType.MAY_QUAY)
+                ThemePreferences.serverBaseUrl = AppConfig.baseUrl
+                val authRes = AuthApiClient().login("QUAN01", cleanUser, staffPwd)
+                isConnecting = false
+                authRes.onSuccess {
+                    onConnected()
+                }.onFailure { err ->
+                    errText = err.message ?: "Sai tài khoản con hoặc mật khẩu trên Máy chủ!"
+                }
+            }.onFailure { err ->
+                isConnecting = false
+                errText = err.message ?: "Không kết nối được Máy chủ ($cleanHost:$targetPort)!"
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isConnecting) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            modifier = Modifier
+                .systemBarsPadding()
+                .imePadding()
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(0.95f)
+                .heightIn(max = maxDialogH),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "Đăng nhập Máy con • Kết nối Máy chủ",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { if (!isConnecting) onDismiss() },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Đóng", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MayQuayConnectFields(
+                        host = hostInput,
+                        onHostChange = { hostInput = it; errText = null },
+                        portStr = portInput,
+                        onPortChange = { portInput = it; errText = null },
+                        pin = pinInput,
+                        onPinChange = { pinInput = it; errText = null },
+                        autoStartScanOnOpen = autoStartScan,
+                        onScannedAndApplied = { scanned ->
+                            val effectivePin = scanned.pin.ifBlank { pinInput }
+                            if (staffUser.trim().isNotBlank() && effectivePin.isNotBlank()) {
+                                connectAndLoginToHost(
+                                    targetHost = scanned.host,
+                                    targetPort = scanned.port,
+                                    targetPin = effectivePin,
+                                    serverDisplayName = scanned.name
+                                )
+                            }
+                        }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    OutlinedTextField(
+                        value = staffUser,
+                        onValueChange = { staffUser = it; errText = null },
+                        label = { Text("Tài khoản con trên Máy chủ") },
+                        placeholder = { Text("VD: nv01, thungan, admin...") },
+                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = staffPwd,
+                        onValueChange = { staffPwd = it; errText = null },
+                        label = { Text("Mật khẩu tài khoản con") },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingIcon = {
+                            IconButton(onClick = { showStaffPwd = !showStaffPwd }) {
+                                Icon(
+                                    imageVector = if (showStaffPwd) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = null
+                                )
+                            }
+                        },
+                        visualTransformation = if (showStaffPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (errText != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = PosColors.RoseBg,
+                            border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.38f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errText!!,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PosColors.Rose,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            enabled = !isConnecting,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Đóng", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = {
+                                val port = portInput.toIntOrNull() ?: AppConfig.DEFAULT_MAY_QUAY_PORT
+                                connectAndLoginToHost(hostInput, port, pinInput)
+                            },
+                            enabled = !isConnecting,
+                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            if (isConnecting) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Đang kết nối...", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            } else {
+                                Text(
+                                    text = "Kết nối & Đăng nhập",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

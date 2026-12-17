@@ -44,18 +44,21 @@ import kotlin.math.min
 internal object IosReceiptShareRenderer {
 
     private const val CANVAS_W = 540.0
-    private const val OUTER_PAD = 18.0
+    private const val OUTER_PAD = 16.0
     private const val CARD_X = OUTER_PAD
     private const val CARD_W = CANVAS_W - OUTER_PAD * 2.0
-    private const val INNER_PAD = 22.0
+    private const val INNER_PAD = 18.0
     private const val CONTENT_X = CARD_X + INNER_PAD
-    private const val CONTENT_W = CARD_W - INNER_PAD * 2.0
+    private const val CONTENT_W = CARD_W - INNER_PAD * 2.0 // 472pt (@2x = 944px)
 
-    private const val COL_QTY_W = 56.0
-    private const val COL_AMT_W = 128.0
-    private const val COL_NAME_W = CONTENT_W - COL_QTY_W - COL_AMT_W - 12.0
+    // Bố cục 5 cột chuẩn POS: Tên hàng | Đ.giá | CK | SL | TT
+    private const val COL_PRICE_W = 86.0
+    private const val COL_CK_W = 46.0
+    private const val COL_SL_W = 44.0
+    private const val COL_TT_W = 98.0
+    private const val COL_NAME_W = CONTENT_W - COL_PRICE_W - COL_CK_W - COL_SL_W - COL_TT_W - 12.0
 
-    private fun formatMoney(amount: Long): String = CommonEscPosBuilder.formatMoneyDots(amount)
+    private fun formatMoney(amount: Long): String = ReceiptFormatHelper.formatComma(amount)
 
     private fun rgb(r: Int, g: Int, b: Int, a: Double = 1.0): UIColor =
         UIColor.colorWithRed(r / 255.0, green = g / 255.0, blue = b / 255.0, alpha = a)
@@ -152,18 +155,12 @@ internal object IosReceiptShareRenderer {
         totalCanvasHeight: Double
     ): Double {
         val bgOuter = rgb(241, 245, 249)
-        val cardBg = rgb(255, 255, 255)
+        val cardBg = rgb(252, 252, 250)
         val cardBorder = rgb(203, 213, 225)
         val ink = rgb(17, 24, 39)
-        val muted = rgb(75, 85, 99)
-        val dividerColor = rgb(226, 232, 240)
-        val strongDivider = rgb(148, 163, 184)
-        val emerald = rgb(5, 150, 105)
-        val emeraldBg = rgb(236, 253, 245)
-        val amber = rgb(217, 119, 6)
-        val amberBg = rgb(255, 251, 235)
-        val redAccent = rgb(220, 38, 38)
-        val tableHeaderBg = rgb(248, 250, 252)
+        val muted = rgb(55, 65, 81)
+        val solidRule = rgb(31, 41, 55)
+        val rowHairline = rgb(156, 163, 175)
 
         if (draw) {
             bgOuter.setFill()
@@ -171,29 +168,41 @@ internal object IosReceiptShareRenderer {
 
             val cardH = (totalCanvasHeight - OUTER_PAD * 2.0).coerceAtLeast(200.0)
             val cardRect = CGRectMake(CARD_X, OUTER_PAD, CARD_W, cardH)
-            val cardPath = UIBezierPath.bezierPathWithRoundedRect(cardRect, cornerRadius = 18.0)
+            val cardPath = UIBezierPath.bezierPathWithRoundedRect(cardRect, cornerRadius = 12.0)
             cardBg.setFill()
             cardPath.fill()
             cardBorder.setStroke()
-            cardPath.lineWidth = 1.2
+            cardPath.lineWidth = 1.1
             cardPath.stroke()
         }
 
-        val fShop = UIFont.boldSystemFontOfSize(21.0)
+        val fShop = UIFont.boldSystemFontOfSize(20.0)
+        val fShopSub = UIFont.boldSystemFontOfSize(14.0)
         val fTitle = UIFont.boldSystemFontOfSize(19.0)
-        val fSub = UIFont.systemFontOfSize(13.5)
-        val fBadge = UIFont.boldSystemFontOfSize(13.0)
-        val fMetaLabel = UIFont.systemFontOfSize(14.0)
-        val fMetaVal = UIFont.systemFontOfSize(14.0)
-        val fMetaBold = UIFont.boldSystemFontOfSize(14.5)
-        val fTblHead = UIFont.boldSystemFontOfSize(13.0)
-        val fItemName = UIFont.boldSystemFontOfSize(14.5)
-        val fItemSub = UIFont.systemFontOfSize(12.5)
-        val fItemNum = UIFont.boldSystemFontOfSize(14.5)
-        val fTotalLabel = UIFont.boldSystemFontOfSize(17.5)
-        val fTotalVal = UIFont.boldSystemFontOfSize(20.0)
-        val fItalic = UIFont.italicSystemFontOfSize(12.5)
-        val fFooterBold = UIFont.boldSystemFontOfSize(13.5)
+        val fCodeDate = UIFont.boldSystemFontOfSize(14.5)
+        val fMetaBold = UIFont.boldSystemFontOfSize(14.0)
+        val fMetaNorm = UIFont.systemFontOfSize(14.0)
+        val fTblHead = UIFont.boldSystemFontOfSize(13.8)
+        val fItemName = UIFont.systemFontOfSize(14.2)
+        val fItemNum = UIFont.systemFontOfSize(13.8)
+        val fItemSl = UIFont.boldSystemFontOfSize(14.2)
+        val fSum = UIFont.boldSystemFontOfSize(15.0)
+        val fSumBig = UIFont.boldSystemFontOfSize(16.5)
+        val fFooterBold = UIFont.boldSystemFontOfSize(14.8)
+        val fFooterSub = UIFont.systemFontOfSize(13.2)
+
+        fun drawShortCenteredDash(yPos: Double) {
+            if (!draw) return
+            val halfW = CONTENT_W * 0.23
+            val cx = CONTENT_X + CONTENT_W / 2.0
+            var x = cx - halfW
+            val endX = cx + halfW
+            while (x < endX) {
+                val segEnd = min(x + 6.0, endX)
+                drawLine(x, yPos, segEnd, solidRule, 1.3, draw = true)
+                x += 10.0
+            }
+        }
 
         var y = OUTER_PAD + INNER_PAD
 
@@ -201,7 +210,7 @@ internal object IosReceiptShareRenderer {
         if (logo != null) {
             val (lw, lh) = logo.size.useContents { width to height }
             if (lw > 0.0 && lh > 0.0) {
-                val maxBox = 72.0
+                val maxBox = 64.0
                 val sc = min(maxBox / lw, maxBox / lh)
                 val dw = lw * sc
                 val dh = lh * sc
@@ -209,205 +218,176 @@ internal object IosReceiptShareRenderer {
                     val lx = CONTENT_X + (CONTENT_W - dw) / 2.0
                     logo.drawInRect(CGRectMake(lx, y, dw, dh))
                 }
-                y += dh + 10.0
+                y += dh + 8.0
             }
         }
 
-        // 2. Tên quán, địa chỉ, hotline
+        // 2. Tên quán, ĐC, SĐT
         val shopTitle = receipt.tenQuan.ifBlank { "CỬA HÀNG POS" }.uppercase()
-        y += drawTextBlock(shopTitle, CONTENT_X, y, CONTENT_W, makeAttrs(fShop, ink, NSTextAlignmentCenter), draw) + 4.0
-        if (receipt.diaChi.isNotBlank()) {
-            y += drawTextBlock(receipt.diaChi, CONTENT_X, y, CONTENT_W, makeAttrs(fSub, muted, NSTextAlignmentCenter), draw) + 3.0
+        y += drawTextBlock(shopTitle, CONTENT_X, y, CONTENT_W, makeAttrs(fShop, ink, NSTextAlignmentCenter, 1.5), draw) + 3.0
+        val addrLine = ReceiptFormatHelper.shopAddressLine(receipt.diaChi)
+        if (addrLine.isNotBlank()) {
+            y += drawTextBlock(addrLine, CONTENT_X, y, CONTENT_W, makeAttrs(fShopSub, ink, NSTextAlignmentCenter, 1.5), draw) + 2.0
         }
-        if (receipt.sdtHotline.isNotBlank()) {
-            y += drawTextBlock("Hotline: ${receipt.sdtHotline}", CONTENT_X, y, CONTENT_W, makeAttrs(fSub, muted, NSTextAlignmentCenter), draw) + 4.0
+        val phoneLine = ReceiptFormatHelper.shopPhoneLine(receipt.sdtHotline)
+        if (phoneLine.isNotBlank()) {
+            y += drawTextBlock(phoneLine, CONTENT_X, y, CONTENT_W, makeAttrs(fShopSub, ink, NSTextAlignmentCenter, 1.5), draw) + 2.0
         }
 
+        y += 6.0
+        drawShortCenteredDash(y)
         y += 8.0
-        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, strongDivider, 1.2, draw)
-        y += 12.0
 
-        // 3. Tiêu đề phiếu & Huy hiệu trạng thái thanh toán
-        val billTitle = receipt.tieuDe.ifBlank { "PHIẾU THANH TOÁN" }.uppercase()
-        y += drawTextBlock(billTitle, CONTENT_X, y, CONTENT_W, makeAttrs(fTitle, ink, NSTextAlignmentCenter), draw) + 8.0
-
-        val badgeLabel = if (receipt.daThuTien) "✓ ĐÃ THU TIỀN" else "TẠM TÍNH • CHƯA THU"
-        val badgeColor = if (receipt.daThuTien) emerald else amber
-        val badgeFill = if (receipt.daThuTien) emeraldBg else amberBg
-        val badgeAttrs = makeAttrs(fBadge, badgeColor, NSTextAlignmentCenter)
-        val badgeW = 210.0
-        val badgeH = 28.0
-        if (draw) {
-            val bx = CONTENT_X + (CONTENT_W - badgeW) / 2.0
-            val bPath = UIBezierPath.bezierPathWithRoundedRect(CGRectMake(bx, y, badgeW, badgeH), cornerRadius = 8.0)
-            badgeFill.setFill()
-            bPath.fill()
-            badgeColor.setStroke()
-            bPath.lineWidth = 1.4
-            bPath.stroke()
-            val th = measureHeight(badgeLabel, badgeW, badgeAttrs)
-            nsString(badgeLabel).drawInRect(
-                CGRectMake(bx, y + (badgeH - th) / 2.0, badgeW, th + 2.0),
-                withAttributes = badgeAttrs
-            )
+        // 3. Tiêu đề Hóa đơn, Số HĐ & Ngày
+        y += drawTextBlock(ReceiptFormatHelper.resolvedTitle(receipt), CONTENT_X, y, CONTENT_W, makeAttrs(fTitle, ink, NSTextAlignmentCenter, 1.5), draw) + 3.0
+        val invNo = ReceiptFormatHelper.resolvedInvoiceNumber(receipt)
+        if (invNo.isNotBlank()) {
+            y += drawTextBlock("Số : $invNo", CONTENT_X, y, CONTENT_W, makeAttrs(fCodeDate, ink, NSTextAlignmentCenter, 1.5), draw) + 2.0
         }
-        y += badgeH + 8.0
-
-        if (receipt.ngayIn.isNotBlank()) {
-            y += drawTextBlock(receipt.ngayIn, CONTENT_X, y, CONTENT_W, makeAttrs(fSub, muted, NSTextAlignmentCenter), draw) + 4.0
+        val dateOnly = ReceiptFormatHelper.extractDateOnly(receipt.ngayIn)
+        if (dateOnly.isNotBlank()) {
+            y += drawTextBlock("Ngày: $dateOnly", CONTENT_X, y, CONTENT_W, makeAttrs(fCodeDate, ink, NSTextAlignmentCenter, 1.5), draw) + 2.0
         }
 
         y += 6.0
 
-        fun drawMetaRow(
-            label: String,
-            value: String,
-            boldValue: Boolean = false,
-            valueColor: UIColor = ink
-        ) {
-            if (value.isBlank()) return
-            val labelW = 135.0
-            val valW = CONTENT_W - labelW - 8.0
-            val lh = drawTextBlock(label, CONTENT_X, y, labelW, makeAttrs(fMetaLabel, muted, NSTextAlignmentLeft), draw)
-            val vh = drawTextBlock(
-                value,
-                CONTENT_X + labelW + 8.0,
-                y,
-                valW,
-                makeAttrs(if (boldValue) fMetaBold else fMetaVal, valueColor, NSTextAlignmentRight),
-                draw
-            )
-            y += maxOf(lh, vh) + 6.0
+        // 4. Thông tin Giờ vào/ra, Bàn, Khách hàng, Thu ngân (căn trái liền mạch)
+        fun drawInlineMeta(label: String, value: String) {
+            val cleanVal = value.trim()
+            if (cleanVal.isEmpty()) return
+            val prefix = "$label "
+            val boldAttrs = makeAttrs(fMetaBold, ink, NSTextAlignmentLeft, 1.5)
+            val normAttrs = makeAttrs(fMetaNorm, ink, NSTextAlignmentLeft, 1.5)
+            val pw = ceil(nsString(prefix).boundingRectWithSize(CGSizeMake(220.0, 50.0), 0L, boldAttrs, null).useContents { size.width }) + 2.0
+            val lh = drawTextBlock(prefix, CONTENT_X, y, pw + 4.0, boldAttrs, draw)
+            val vh = drawTextBlock(cleanVal, CONTENT_X + pw, y, (CONTENT_W - pw).coerceAtLeast(80.0), normAttrs, draw)
+            y += maxOf(lh, vh) + 3.5
         }
 
-        // 4. Thông tin hóa đơn / bàn / khách hàng (không lặp thông tin trùng)
-        if (receipt.soHoaDonText.isNotBlank()) {
-            drawMetaRow("Số hóa đơn:", receipt.soHoaDonText, boldValue = true)
+        if (receipt.gioVao.isNotBlank() && receipt.gioRa.isNotBlank()) {
+            drawInlineMeta("Giờ vào:", "${receipt.gioVao.trim()}   Giờ ra: ${receipt.gioRa.trim()}")
+        } else if (receipt.gioVao.isNotBlank()) {
+            val extra = if (receipt.thoiLuongChoi.isNotBlank()) " (${receipt.thoiLuongChoi.trim()})" else ""
+            drawInlineMeta("Giờ vào:", receipt.gioVao.trim() + extra)
+        } else if (receipt.thoiLuongChoi.isNotBlank()) {
+            drawInlineMeta("Thời lượng:", receipt.thoiLuongChoi)
         }
-        if (receipt.tenSan.isNotBlank() && receipt.tenSan != "HĐ ${receipt.soHoaDonText}") {
-            drawMetaRow("Vị trí / Bàn:", receipt.tenSan, boldValue = true)
+
+        val tableName = ReceiptFormatHelper.resolvedTableName(receipt)
+        if (tableName.isNotBlank()) {
+            val isSan = com.kitsoft.quanlysan.config.AppConfig.businessModel == com.kitsoft.quanlysan.config.BusinessModel.SAN_THE_THAO
+            drawInlineMeta(if (isSan) "Sân:" else "Bàn:", tableName)
         }
-        if (receipt.tenKhach.isNotBlank()) {
-            val kh = receipt.tenKhach + if (receipt.sdtKhach.isNotBlank()) " (${receipt.sdtKhach})" else ""
-            drawMetaRow("Khách hàng:", kh)
-        } else if (receipt.sdtKhach.isNotBlank()) {
-            drawMetaRow("SĐT khách:", receipt.sdtKhach)
-        }
+        drawInlineMeta("Khách hàng:", ReceiptFormatHelper.resolvedCustomerDisplay(receipt))
         if (receipt.diaChiKhach.isNotBlank()) {
-            drawMetaRow("Địa chỉ:", receipt.diaChiKhach)
-        }
-        if (receipt.gioVao.isNotBlank() || receipt.gioRa.isNotBlank()) {
-            drawMetaRow("Giờ vào - ra:", "${receipt.gioVao.ifBlank { "--:--" }} - ${receipt.gioRa.ifBlank { "--:--" }}")
-        }
-        if (receipt.thoiLuongChoi.isNotBlank()) {
-            drawMetaRow("Thời lượng:", receipt.thoiLuongChoi)
+            drawInlineMeta("ĐC khách:", receipt.diaChiKhach)
         }
         if (receipt.thuNgan.isNotBlank()) {
-            drawMetaRow("Thu ngân:", receipt.thuNgan)
+            drawInlineMeta("Thu ngân:", receipt.thuNgan)
         }
 
-        y += 4.0
-        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, dividerColor, 1.0, draw)
-        y += 8.0
+        y += 5.0
 
-        // 5. Bảng chi tiết món / hàng hóa
-        val thH = 30.0
-        if (draw) {
-            val thPath = UIBezierPath.bezierPathWithRoundedRect(
-                CGRectMake(CONTENT_X, y, CONTENT_W, thH),
-                cornerRadius = 6.0
-            )
-            tableHeaderBg.setFill()
-            thPath.fill()
+        // 5. Bảng mặt hàng: ẩn cột CK khi toàn bộ món = 0% (nhường chiều rộng cho Tên hàng)
+        val hasItemCk = ReceiptFormatHelper.hasItemDiscountColumn(receipt)
+        val effColCkW = if (hasItemCk) COL_CK_W else 0.0
+        val effColNameW = if (hasItemCk) COL_NAME_W else (COL_NAME_W + COL_CK_W + 3.0)
+        val xName = CONTENT_X
+        val xPrice = xName + effColNameW + 3.0
+        val xCk = if (hasItemCk) xPrice + COL_PRICE_W + 3.0 else 0.0
+        val xSl = if (hasItemCk) xCk + effColCkW + 3.0 else xPrice + COL_PRICE_W + 3.0
+        val xTt = xSl + COL_SL_W + 3.0
+
+        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, solidRule, 1.3, draw)
+        y += 5.0
+        val hHead = drawTextBlock("Tên hàng", xName, y, effColNameW, makeAttrs(fTblHead, ink, NSTextAlignmentLeft), draw)
+        drawTextBlock("Đ.giá", xPrice, y, COL_PRICE_W, makeAttrs(fTblHead, ink, NSTextAlignmentRight), draw)
+        if (hasItemCk) {
+            drawTextBlock("CK", xCk, y, effColCkW, makeAttrs(fTblHead, ink, NSTextAlignmentCenter), draw)
         }
-        val headY = y + 7.0
-        drawTextBlock("MÓN / DỊCH VỤ", CONTENT_X + 6.0, headY, COL_NAME_W - 6.0, makeAttrs(fTblHead, muted, NSTextAlignmentLeft), draw)
-        drawTextBlock("SL", CONTENT_X + COL_NAME_W + 6.0, headY, COL_QTY_W, makeAttrs(fTblHead, muted, NSTextAlignmentCenter), draw)
-        drawTextBlock("T.TIỀN", CONTENT_X + COL_NAME_W + COL_QTY_W + 12.0, headY, COL_AMT_W - 6.0, makeAttrs(fTblHead, muted, NSTextAlignmentRight), draw)
-        y += thH + 8.0
+        drawTextBlock("SL", xSl, y, COL_SL_W, makeAttrs(fTblHead, ink, NSTextAlignmentCenter), draw)
+        drawTextBlock("TT", xTt, y, COL_TT_W, makeAttrs(fTblHead, ink, NSTextAlignmentRight), draw)
+        y += hHead + 5.0
+        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, solidRule, 1.2, draw)
 
         if (receipt.items.isEmpty()) {
-            y += drawTextBlock("(Không có món kèm theo)", CONTENT_X, y, CONTENT_W, makeAttrs(fItalic, muted, NSTextAlignmentCenter), draw) + 8.0
-        } else {
-            receipt.items.forEachIndexed { idx, item ->
-                val nameH = drawTextBlock(item.tenFood, CONTENT_X, y, COL_NAME_W, makeAttrs(fItemName, ink, NSTextAlignmentLeft), draw)
-                var leftH = nameH
-                if (item.donGia > 0L) {
-                    val unitSuffix = if (item.dviTinh.isNotBlank()) " / ${item.dviTinh}" else ""
-                    val priceLine = "${formatMoney(item.donGia)} đ$unitSuffix"
-                    leftH += 2.0 + drawTextBlock(priceLine, CONTENT_X, y + nameH + 2.0, COL_NAME_W, makeAttrs(fItemSub, muted, NSTextAlignmentLeft), draw)
-                }
-                val qtyStr = item.soLuongDisplay.ifBlank { item.soLuong.toString() }
-                val qH = drawTextBlock(qtyStr, CONTENT_X + COL_NAME_W + 6.0, y, COL_QTY_W, makeAttrs(fItemNum, ink, NSTextAlignmentCenter), draw)
-                val aH = drawTextBlock("${formatMoney(item.thanhTien)} đ", CONTENT_X + COL_NAME_W + COL_QTY_W + 12.0, y, COL_AMT_W, makeAttrs(fItemNum, ink, NSTextAlignmentRight), draw)
-                y += maxOf(leftH, maxOf(qH, aH)) + 8.0
-                if (idx < receipt.items.lastIndex) {
-                    drawLine(CONTENT_X, y - 3.0, CONTENT_X + CONTENT_W, dividerColor, 0.7, draw)
-                }
-            }
-        }
-
-        y += 4.0
-        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, strongDivider, 1.2, draw)
-        y += 12.0
-
-        // 6. Khối tổng cộng tiền
-        if (receipt.tienGio > 0L) {
-            drawMetaRow("Tiền giờ:", "${formatMoney(receipt.tienGio)} đ")
-        }
-        if (receipt.tongTienMon > 0L && (receipt.tienGio > 0L || receipt.giamGia > 0L)) {
-            drawMetaRow("Cộng tiền hàng:", "${formatMoney(receipt.tongTienMon)} đ")
-        }
-        if (receipt.giamGia > 0L) {
-            val kmLabel = if (receipt.tenKhuyenMai.isNotBlank()) "Khuyến mãi (${receipt.tenKhuyenMai}):" else "Khuyến mãi:"
-            drawMetaRow(kmLabel, "-${formatMoney(receipt.giamGia)} đ", boldValue = true, valueColor = amber)
-        }
-
-        y += 2.0
-        val totalValColor = if (receipt.daThuTien) emerald else redAccent
-        val tlH = drawTextBlock("TỔNG CỘNG:", CONTENT_X, y + 2.0, 170.0, makeAttrs(fTotalLabel, ink, NSTextAlignmentLeft), draw)
-        val tvH = drawTextBlock(
-            "${formatMoney(receipt.tongCong)} đ",
-            CONTENT_X + 170.0,
-            y,
-            CONTENT_W - 170.0,
-            makeAttrs(fTotalVal, totalValColor, NSTextAlignmentRight),
-            draw
-        )
-        y += maxOf(tlH, tvH) + 8.0
-
-        if (receipt.soTienBangChu.isNotBlank()) {
-            y += drawTextBlock(
-                "Bằng chữ: ${receipt.soTienBangChu}",
-                CONTENT_X,
-                y,
-                CONTENT_W,
-                makeAttrs(fItalic, muted, NSTextAlignmentRight),
-                draw
-            ) + 6.0
-        }
-
-        if (receipt.daTamThu > 0L && !receipt.daThuTien) {
-            drawMetaRow("Đã tạm thu:", "-${formatMoney(receipt.daTamThu)} đ", boldValue = true, valueColor = emerald)
-            drawMetaRow("CÒN PHẢI THU:", "${formatMoney(receipt.conPhaiThu)} đ", boldValue = true, valueColor = redAccent)
-        }
-
-        if (receipt.hinhThucThanhToan.isNotBlank()) {
-            val labelTt = if (receipt.daThuTien) "Thanh toán:" else "Hình thức dự kiến:"
-            drawMetaRow(labelTt, receipt.hinhThucThanhToan, boldValue = receipt.daThuTien)
-        }
-
-        // 7. Ghi chú & Lời chào chân phiếu
-        if (receipt.ghiChu.isNotBlank() || receipt.loiChao.isNotBlank()) {
             y += 6.0
-            drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, dividerColor, 1.0, draw)
-            y += 10.0
-            if (receipt.ghiChu.isNotBlank()) {
-                y += drawTextBlock(receipt.ghiChu, CONTENT_X, y, CONTENT_W, makeAttrs(fSub, muted, NSTextAlignmentCenter), draw) + 5.0
+            y += drawTextBlock("(Không có mặt hàng)", CONTENT_X, y, CONTENT_W, makeAttrs(fMetaNorm, muted, NSTextAlignmentCenter), draw) + 6.0
+        } else {
+            val nameAttrs = makeAttrs(fItemName, ink, NSTextAlignmentLeft, 1.5)
+            val numRightAttrs = makeAttrs(fItemNum, ink, NSTextAlignmentRight)
+            val numCenterAttrs = makeAttrs(fItemNum, ink, NSTextAlignmentCenter)
+            val slBoldAttrs = makeAttrs(fItemSl, ink, NSTextAlignmentCenter)
+
+            receipt.items.forEachIndexed { idx, item ->
+                val padV = 6.0
+                val nameText = item.tenFood.ifBlank { "Hàng hóa" }
+                val nameH = measureHeight(nameText, effColNameW, nameAttrs).coerceAtLeast(18.0)
+                val rowH = nameH + padV * 2.0
+                val singleNumH = measureHeight("1", 40.0, slBoldAttrs).coerceAtLeast(17.0)
+                val numY = y + (rowH - singleNumH) / 2.0
+
+                drawTextBlock(nameText, xName, y + padV, effColNameW, nameAttrs, draw)
+                drawTextBlock(formatMoney(ReceiptFormatHelper.itemUnitPrice(item)), xPrice, numY, COL_PRICE_W, numRightAttrs, draw)
+                if (hasItemCk) {
+                    drawTextBlock("${item.chietKhauPercent}%", xCk, numY, effColCkW, numCenterAttrs, draw)
+                }
+                drawTextBlock(ReceiptFormatHelper.itemQuantityText(item), xSl, numY, COL_SL_W, slBoldAttrs, draw)
+                drawTextBlock(formatMoney(item.thanhTien), xTt, numY, COL_TT_W, numRightAttrs, draw)
+
+                y += rowH
+                if (idx < receipt.items.lastIndex) {
+                    drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, rowHairline, 0.75, draw)
+                }
             }
-            if (receipt.loiChao.isNotBlank()) {
-                y += drawTextBlock(receipt.loiChao, CONTENT_X, y, CONTENT_W, makeAttrs(fFooterBold, ink, NSTextAlignmentCenter), draw) + 4.0
+        }
+
+        drawLine(CONTENT_X, y, CONTENT_X + CONTENT_W, solidRule, 1.3, draw)
+        y += 7.0
+
+        // 6. Khối tổng kết thanh toán
+        fun drawSumRow(label: String, value: String, big: Boolean = false) {
+            val font = if (big) fSumBig else fSum
+            val lw = CONTENT_W * 0.56
+            val h1 = drawTextBlock(label, CONTENT_X, y, lw, makeAttrs(font, ink, NSTextAlignmentLeft), draw)
+            val h2 = drawTextBlock(value, CONTENT_X + lw, y, CONTENT_W - lw, makeAttrs(font, ink, NSTextAlignmentRight), draw)
+            y += maxOf(h1, h2) + 4.5
+        }
+
+        if (receipt.tienGio > 0L) {
+            drawSumRow("Tiền giờ", formatMoney(receipt.tienGio))
+        }
+        drawSumRow("Tổng thành tiền", formatMoney(ReceiptFormatHelper.resolvedSubtotal(receipt)))
+        if (receipt.giamGia > 0L) {
+            drawSumRow("Chiết khấu", "-${formatMoney(receipt.giamGia)}")
+            val promoName = receipt.tenKhuyenMai.trim()
+            if (promoName.isNotEmpty()) {
+                val promoAttrs = makeAttrs(UIFont.systemFontOfSize(11.5), muted, NSTextAlignmentLeft)
+                val hPromo = drawTextBlock("($promoName)", CONTENT_X, y, CONTENT_W, promoAttrs, draw)
+                y += hPromo + 3.5
             }
+        }
+        drawSumRow("Tổng cộng", formatMoney(receipt.tongCong), big = true)
+
+        if (receipt.daThuTien) {
+            drawSumRow("Tiền khách trả", formatMoney(ReceiptFormatHelper.resolvedCustomerPaid(receipt)))
+            drawSumRow("Tiền thừa", formatMoney(ReceiptFormatHelper.resolvedChangeAmount(receipt)))
+        } else if (receipt.daTamThu > 0L) {
+            drawSumRow("Đã tạm thu", "-${formatMoney(receipt.daTamThu)}")
+            drawSumRow("Còn phải thu", formatMoney(receipt.conPhaiThu), big = true)
+        }
+
+        // 7. Chân trang căn giữa với đường đứt nét ngắn
+        y += 7.0
+        drawShortCenteredDash(y)
+        y += 8.0
+        val greeting = receipt.loiChao.trim().ifBlank { "Cám Ơn Quý Khách!" }
+        greeting.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+            y += drawTextBlock(line, CONTENT_X, y, CONTENT_W, makeAttrs(fFooterBold, ink, NSTextAlignmentCenter, 1.5), draw) + 3.0
+        }
+        val cleanNote = receipt.ghiChu.trim()
+        if (cleanNote.isNotBlank() && !cleanNote.startsWith("ĐC khách:", ignoreCase = true)) {
+            y += drawTextBlock(cleanNote, CONTENT_X, y, CONTENT_W, makeAttrs(fFooterSub, muted, NSTextAlignmentCenter, 1.5), draw) + 3.0
         }
 
         y += INNER_PAD

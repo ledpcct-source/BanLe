@@ -2,6 +2,7 @@ package com.kitsoft.quanlysan.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -103,14 +104,51 @@ fun KhoVatLieuScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = windowInfo.screenPadding, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = windowInfo.screenPadding, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. KPI Thích ứng (1 hàng 4 thẻ trên PC/Tablet, 2x2 rõ nét trên Điện thoại)
-        if (windowInfo.isLarge) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Dải Card tổng quan (KPI) nhỏ gọn trên 1 hàng duy nhất theo quy chuẩn Bán Lẹ
+        if (windowInfo.isCompactScreen) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 KpiMetricCard(
-                    title = "Vật liệu đang dùng",
+                    title = "Đang dùng",
+                    value = "${dangDung.size} NVL",
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    icon = Icons.Default.Inventory2,
+                    onClick = { filterTrangThai = 0; tab = 0 },
+                    modifier = Modifier.width(136.dp)
+                )
+                KpiMetricCard(
+                    title = "Giá trị tồn",
+                    value = formatTien(giaTriTon),
+                    accentColor = PosColors.Emerald,
+                    icon = Icons.Default.AccountBalanceWallet,
+                    modifier = Modifier.width(158.dp)
+                )
+                KpiMetricCard(
+                    title = "Sắp hết",
+                    value = "$countSapHet NVL",
+                    accentColor = PosColors.Amber,
+                    icon = Icons.Default.WarningAmber,
+                    onClick = { filterTrangThai = 1; tab = 0 },
+                    modifier = Modifier.width(128.dp)
+                )
+                KpiMetricCard(
+                    title = "Hết hàng",
+                    value = "$countHet NVL",
+                    accentColor = PosColors.Rose,
+                    icon = Icons.Default.ErrorOutline,
+                    onClick = { filterTrangThai = 2; tab = 0 },
+                    modifier = Modifier.width(128.dp)
+                )
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KpiMetricCard(
+                    title = "Đang dùng",
                     value = "${dangDung.size} mặt hàng",
                     accentColor = MaterialTheme.colorScheme.primary,
                     icon = Icons.Default.Inventory2,
@@ -138,270 +176,138 @@ fun KhoVatLieuScreen(
                     value = formatTien(giaTriTon),
                     accentColor = PosColors.Emerald,
                     icon = Icons.Default.AccountBalanceWallet,
-                    modifier = Modifier.weight(1.25f)
+                    modifier = Modifier.weight(1.2f)
                 )
             }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KpiMetricCard(
-                        title = "Đang dùng",
-                        value = "${dangDung.size} NVL",
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        icon = Icons.Default.Inventory2,
-                        onClick = { filterTrangThai = 0; tab = 0 },
-                        modifier = Modifier.weight(1f)
-                    )
-                    KpiMetricCard(
-                        title = "Giá trị tồn kho",
-                        value = formatTien(giaTriTon),
-                        accentColor = PosColors.Emerald,
-                        icon = Icons.Default.AccountBalanceWallet,
-                        modifier = Modifier.weight(1.2f)
+        }
+
+        // 2. Thanh Tìm kiếm nằm CÙNG HÀNG với các nút chức năng (Nhập, Xuất, Thêm)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PosSearchField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = if (tab == 0) "Tìm tên vật liệu, mã, nhóm, NCC..." else "Tìm phiếu theo vật liệu, mã phiếu, ghi chú...",
+                height = 38.dp,
+                modifier = Modifier.weight(1f)
+            )
+
+            if (canNhapKho) {
+                Button(
+                    onClick = { khoAction = LoaiPhieuKho.NHAP to null },
+                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(Icons.Default.MoveToInbox, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (windowInfo.isCompactScreen) "Nhập" else "Nhập kho",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                if (countSapHet > 0 || countHet > 0) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiMetricCard(
-                            title = "Sắp hết hàng",
-                            value = "$countSapHet NVL",
-                            accentColor = PosColors.Amber,
-                            icon = Icons.Default.WarningAmber,
-                            onClick = { filterTrangThai = 1; tab = 0 },
-                            modifier = Modifier.weight(1f)
-                        )
-                        KpiMetricCard(
-                            title = "Hết hàng",
-                            value = "$countHet NVL",
-                            accentColor = PosColors.Rose,
-                            icon = Icons.Default.ErrorOutline,
-                            onClick = { filterTrangThai = 2; tab = 0 },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+            }
+
+            if (canSuaKho) {
+                OutlinedButton(
+                    onClick = { khoAction = LoaiPhieuKho.XUAT_HUY to null },
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
+                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(Icons.Default.Outbox, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (windowInfo.isCompactScreen) "Xuất" else "Xuất kho",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Button(
+                    onClick = { showThem = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = if (windowInfo.isCompactScreen) "Thêm" else "Thêm mới",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
 
-        // 2. Thanh Chuyển Tab + Nút Nhập kho & Thêm vật liệu (tách 2 hàng gọn gàng trên Điện thoại / Màn hình gập)
-        val khoTabStrip: @Composable (Modifier) -> Unit = { mod ->
+        // 3. Dải Chuyển Tab + Bộ lọc nhanh gọn trên 1 hàng cuộn ngang
+        val tenVtLoc = phieuVatTuId?.let { id -> vatTuList.firstOrNull { it.idVtu == id }?.tenVtu }
+        Row(
+            modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = mod
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
             ) {
-                Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val tabs = listOf(
-                        "📋 Vật liệu (${vatTuList.size})",
-                        "🧾 Lịch sử (${phieuList.size})"
-                    )
-                    tabs.forEachIndexed { idx, label ->
+                Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    listOf(
+                        "📋 Tồn kho (${vatTuList.size})",
+                        "🧾 Phiếu kho (${phieuList.size})"
+                    ).forEachIndexed { idx, label ->
                         val sel = tab == idx
                         Surface(
                             onClick = { tab = idx },
-                            shape = RoundedCornerShape(9.dp),
-                            color = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (sel) MaterialTheme.colorScheme.primary else Color.Transparent
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 12.5.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                 color = if (sel) Color.White else PosColors.TextSecondary,
-                                textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                             )
                         }
                     }
                 }
             }
-        }
 
-        if (windowInfo.isCompactScreen) {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                khoTabStrip(Modifier.fillMaxWidth())
-                if (canNhapKho || canSuaKho) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (canNhapKho) {
-                            OutlinedButton(
-                                onClick = { khoAction = LoaiPhieuKho.NHAP to null },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, PosColors.Emerald),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(40.dp)
-                            ) {
-                                Icon(Icons.Default.MoveToInbox, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Nhập", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        if (canSuaKho) {
-                            OutlinedButton(
-                                onClick = { khoAction = LoaiPhieuKho.XUAT_HUY to null },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, PosColors.Rose),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(40.dp)
-                            ) {
-                                Icon(Icons.Default.Outbox, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Xuất", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                            Button(
-                                onClick = { showThem = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(40.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                khoTabStrip(Modifier.weight(1f))
+            VerticalDivider(modifier = Modifier.height(18.dp))
 
-                if (canNhapKho) {
-                    OutlinedButton(
-                        onClick = { khoAction = LoaiPhieuKho.NHAP to null },
-                        shape = RoundedCornerShape(11.dp),
-                        border = BorderStroke(1.dp, PosColors.Emerald),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.MoveToInbox, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Nhập kho", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                }
-
-                if (canSuaKho) {
-                    OutlinedButton(
-                        onClick = { khoAction = LoaiPhieuKho.XUAT_HUY to null },
-                        shape = RoundedCornerShape(11.dp),
-                        border = BorderStroke(1.dp, PosColors.Rose),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Outbox, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Xuất kho", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-
-                    Button(
-                        onClick = { showThem = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(11.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Thêm vật liệu", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-
-        // 3. Nội dung Tab
-        if (tab == 0) {
-            PosSearchField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = "Tìm tên vật liệu, mã vật tư, nhóm hoặc nhà cung cấp...",
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (tab == 0) {
                 FilterPill("Tất cả", filterTrangThai == 0) { filterTrangThai = 0 }
                 FilterPill("⚠️ Sắp hết ($countSapHet)", filterTrangThai == 1, PosColors.Amber) { filterTrangThai = 1 }
-                FilterPill("⛔ Hết hàng ($countHet)", filterTrangThai == 2, PosColors.Rose) { filterTrangThai = 2 }
-                FilterPill("Ngưng dùng", filterTrangThai == 3, PosColors.Slate) { filterTrangThai = 3 }
+                FilterPill("⛔ Hết ($countHet)", filterTrangThai == 2, PosColors.Rose) { filterTrangThai = 2 }
+                FilterPill("Ngưng", filterTrangThai == 3, PosColors.Slate) { filterTrangThai = 3 }
 
-                if (nhomList.isNotEmpty()) {
-                    VerticalDivider(modifier = Modifier.height(20.dp).padding(horizontal = 2.dp))
-                    nhomList.forEach { n ->
-                        FilterPill(
-                            label = "📁 $n",
-                            selected = filterNhom == n,
-                            color = PosColors.Blue,
-                            onClick = { filterNhom = if (filterNhom == n) null else n }
-                        )
-                    }
-                }
-            }
-
-            if (filtered.isEmpty()) {
-                if (canSuaKho) {
-                    EmptyStateView(
-                        title = if (search.isBlank()) "Chưa có vật liệu phù hợp" else "Không tìm thấy \"$search\"",
-                        subtitle = "Thêm nguyên vật liệu vào kho để quản lý tồn kho và định lượng món ăn.",
-                        emoji = "📦",
-                        actionLabel = "+ Thêm vật liệu mới",
-                        onActionClick = { showThem = true }
-                    )
-                } else {
-                    EmptyStateView(
-                        title = if (search.isBlank()) "Chưa có vật liệu phù hợp" else "Không tìm thấy \"$search\"",
-                        subtitle = "Chưa có nguyên vật liệu nào khớp bộ lọc tìm kiếm.",
-                        emoji = "📦"
+                nhomList.forEach { n ->
+                    FilterPill(
+                        label = "📁 $n",
+                        selected = filterNhom == n,
+                        color = PosColors.Blue,
+                        onClick = { filterNhom = if (filterNhom == n) null else n }
                     )
                 }
             } else {
-                val vatTuListState = rememberLazyListState()
-                LazyColumn(
-                    state = vatTuListState,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .smartphoneVerticalDrag(vatTuListState)
-                ) {
-                    items(filtered, key = { it.idVtu }) { vt ->
-                        VatTuRow(
-                            vt = vt,
-                            isDesktop = windowInfo.isDesktop,
-                            canNhapKho = canNhapKho,
-                            canSuaKho = canSuaKho,
-                            onNhap = { khoAction = LoaiPhieuKho.NHAP to vt },
-                            onXuat = { khoAction = LoaiPhieuKho.XUAT_HUY to vt },
-                            onKiemKe = { khoAction = LoaiPhieuKho.KIEM_KE to vt },
-                            onLichSu = {
-                                phieuVatTuId = vt.idVtu
-                                filterLoaiPhieu = null
-                                tab = 1
-                            },
-                            onSua = { if (canSuaKho) vatTuSua = vt },
-                            onXoa = { if (canSuaKho) vatTuXoa = vt }
-                        )
-                    }
-                }
-            }
-        } else {
-            val tenVtLoc = phieuVatTuId?.let { id -> vatTuList.firstOrNull { it.idVtu == id }?.tenVtu }
-            Row(
-                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 FilterPill("Tất cả", filterLoaiPhieu == null) { filterLoaiPhieu = null }
                 LoaiPhieuKho.entries.forEach { lp ->
                     FilterPill(
@@ -413,48 +319,155 @@ fun KhoVatLieuScreen(
                 }
                 if (tenVtLoc != null) {
                     FilterPill(
-                        label = "✕ Lọc: $tenVtLoc",
+                        label = "✕ $tenVtLoc",
                         selected = true,
                         color = PosColors.Blue,
                         onClick = { phieuVatTuId = null }
                     )
                 }
             }
+        }
 
-            val phieuFiltered = phieuList.filter {
-                (filterLoaiPhieu == null || it.loai == filterLoaiPhieu!!.code) &&
-                    (phieuVatTuId == null || it.idVtu == phieuVatTuId)
+        // 4. Bảng dữ liệu quản lý gọn (PosDataTableCard)
+        if (tab == 0) {
+            if (filtered.isEmpty()) {
+                if (canSuaKho) {
+                    EmptyStateView(
+                        title = if (search.isBlank()) "Chưa có vật liệu phù hợp" else "Không tìm thấy \"$search\"",
+                        subtitle = "",
+                        emoji = "📦",
+                        actionLabel = "+ Thêm vật liệu mới",
+                        onActionClick = { showThem = true }
+                    )
+                } else {
+                    EmptyStateView(
+                        title = if (search.isBlank()) "Chưa có vật liệu phù hợp" else "Không tìm thấy \"$search\"",
+                        subtitle = "",
+                        emoji = "📦"
+                    )
+                }
+            } else {
+                val vatTuListState = rememberLazyListState()
+                val isCompact = windowInfo.isCompactScreen
+                PosDataTableCard(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    headerContent = {
+                        if (isCompact) {
+                            PosTableHeaderCell("Vật liệu / Nhóm", Modifier.weight(1.45f))
+                            PosTableHeaderCell("Giá vốn", Modifier.weight(0.75f), TextAlign.End)
+                            PosTableHeaderCell("Tồn kho", Modifier.weight(0.85f), TextAlign.End)
+                            PosTableHeaderCell("", Modifier.width(64.dp), TextAlign.End)
+                        } else {
+                            PosTableHeaderCell("#", Modifier.width(32.dp))
+                            PosTableHeaderCell("Mã", Modifier.width(74.dp))
+                            PosTableHeaderCell("Tên vật liệu", Modifier.weight(1.45f))
+                            PosTableHeaderCell("Nhóm / NCC", Modifier.weight(1.05f))
+                            PosTableHeaderCell("ĐVT", Modifier.width(52.dp))
+                            PosTableHeaderCell("Giá vốn", Modifier.width(92.dp), TextAlign.End)
+                            PosTableHeaderCell("ĐL món", Modifier.width(68.dp), TextAlign.Center)
+                            PosTableHeaderCell("Tồn hiện tại", Modifier.width(102.dp), TextAlign.End)
+                            PosTableHeaderCell("Giá trị tồn", Modifier.width(106.dp), TextAlign.End)
+                            PosTableHeaderCell("Thao tác", Modifier.width(172.dp), TextAlign.End)
+                        }
+                    }
+                ) {
+                    LazyColumn(
+                        state = vatTuListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .smartphoneVerticalDrag(vatTuListState)
+                    ) {
+                        items(filtered.size, key = { filtered[it].idVtu }) { idx ->
+                            val vt = filtered[idx]
+                            VatTuTableRow(
+                                index = idx + 1,
+                                vt = vt,
+                                isCompact = isCompact,
+                                canNhapKho = canNhapKho,
+                                canSuaKho = canSuaKho,
+                                onNhap = { khoAction = LoaiPhieuKho.NHAP to vt },
+                                onXuat = { khoAction = LoaiPhieuKho.XUAT_HUY to vt },
+                                onKiemKe = { khoAction = LoaiPhieuKho.KIEM_KE to vt },
+                                onLichSu = {
+                                    phieuVatTuId = vt.idVtu
+                                    filterLoaiPhieu = null
+                                    tab = 1
+                                },
+                                onSua = { if (canSuaKho) vatTuSua = vt },
+                                onXoa = { if (canSuaKho) vatTuXoa = vt }
+                            )
+                            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        }
+                    }
+                }
+            }
+        } else {
+            val phieuFiltered = remember(phieuList, filterLoaiPhieu, phieuVatTuId, search) {
+                phieuList.filter { p ->
+                    val okLoai = filterLoaiPhieu == null || p.loai == filterLoaiPhieu!!.code
+                    val okVt = phieuVatTuId == null || p.idVtu == phieuVatTuId
+                    val okSearch = search.isBlank() ||
+                        p.tenVtu.containsVietnamese(search) ||
+                        p.soChungTu.containsVietnamese(search) ||
+                        p.ghiChu.containsVietnamese(search) ||
+                        p.nguoiTao.containsVietnamese(search)
+                    okLoai && okVt && okSearch
+                }
             }
 
             if (phieuFiltered.isEmpty()) {
                 EmptyStateView(
                     title = "Chưa có phiếu nhập / xuất kho",
-                    subtitle = "Khi nhập kho, kiểm kê hoặc bán món có định lượng, lịch sử sẽ tự động ghi nhận tại đây.",
+                    subtitle = "",
                     emoji = "🧾"
                 )
             } else {
                 val phieuListState = rememberLazyListState()
-                LazyColumn(
-                    state = phieuListState,
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .smartphoneVerticalDrag(phieuListState)
+                val isCompact = windowInfo.isCompactScreen
+                PosDataTableCard(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    headerContent = {
+                        if (isCompact) {
+                            PosTableHeaderCell("Vật liệu / Thời gian", Modifier.weight(1.4f))
+                            PosTableHeaderCell("Loại", Modifier.width(68.dp), TextAlign.Center)
+                            PosTableHeaderCell("SL / Tồn", Modifier.weight(0.9f), TextAlign.End)
+                            PosTableHeaderCell("", Modifier.width(42.dp), TextAlign.End)
+                        } else {
+                            PosTableHeaderCell("#", Modifier.width(32.dp))
+                            PosTableHeaderCell("Thời gian", Modifier.width(126.dp))
+                            PosTableHeaderCell("Loại phiếu", Modifier.width(110.dp))
+                            PosTableHeaderCell("Vật liệu", Modifier.weight(1.3f))
+                            PosTableHeaderCell("Biến động", Modifier.width(96.dp), TextAlign.End)
+                            PosTableHeaderCell("Tồn sau", Modifier.width(86.dp), TextAlign.End)
+                            PosTableHeaderCell("Thành tiền", Modifier.width(102.dp), TextAlign.End)
+                            PosTableHeaderCell("Chứng từ / Ghi chú", Modifier.weight(1.1f))
+                            PosTableHeaderCell("", Modifier.width(56.dp), TextAlign.End)
+                        }
+                    }
                 ) {
-                    items(phieuFiltered, key = { it.idPhieu }) { p ->
-                        val allowCancel = p.loaiPhieu.canCancelManually &&
-                            ((p.loai == LoaiPhieuKho.NHAP.code && canNhapKho) || (p.loai != LoaiPhieuKho.NHAP.code && canSuaKho))
-                        PhieuKhoRow(
-                            p = p,
-                            onCancel = if (allowCancel) {
-                                {
-                                    phieuCanHuy = p
-                                    lyDoHuyPhieu = ""
-                                }
-                            } else null
-                        )
+                    LazyColumn(
+                        state = phieuListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .smartphoneVerticalDrag(phieuListState)
+                    ) {
+                        items(phieuFiltered.size, key = { phieuFiltered[it].idPhieu }) { idx ->
+                            val p = phieuFiltered[idx]
+                            val allowCancel = p.loaiPhieu.canCancelManually &&
+                                ((p.loai == LoaiPhieuKho.NHAP.code && canNhapKho) || (p.loai != LoaiPhieuKho.NHAP.code && canSuaKho))
+                            PhieuKhoTableRow(
+                                index = idx + 1,
+                                p = p,
+                                isCompact = isCompact,
+                                onCancel = if (allowCancel) {
+                                    {
+                                        phieuCanHuy = p
+                                        lyDoHuyPhieu = ""
+                                    }
+                                } else null
+                            )
+                            HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        }
                     }
                 }
             }
@@ -584,9 +597,10 @@ fun KhoVatLieuScreen(
 }
 
 @Composable
-private fun VatTuRow(
+private fun VatTuTableRow(
+    index: Int,
     vt: D_VATTU,
-    isDesktop: Boolean,
+    isCompact: Boolean,
     canNhapKho: Boolean,
     canSuaKho: Boolean,
     onNhap: () -> Unit,
@@ -598,143 +612,197 @@ private fun VatTuRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val tonColor = when {
+        !vt.dangDung -> PosColors.TextMuted
         vt.hetHang -> PosColors.Rose
         vt.sapHet -> PosColors.Amber
-        else -> PosColors.Emerald
+        else -> PosColors.EmeraldDark
+    }
+    val rowBg = when {
+        !vt.dangDung -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        index % 2 == 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+        else -> Color.Transparent
+    }
+    val tonDisplay = when {
+        vt.hetHang -> "Hết (${formatSo(vt.slTon)})"
+        vt.sapHet -> "⚠️ ${formatSo(vt.slTon)}"
+        else -> formatSo(vt.slTon)
     }
 
-    PosCard(
-        onClick = { if (canSuaKho) onSua() else onLichSu() },
-        containerColor = if (vt.dangDung) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        borderColor = if (vt.dangDung && (vt.hetHang || vt.sapHet)) tonColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable { if (canSuaKho) onSua() else onLichSu() }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (vt.hinhAnh.isNotBlank()) {
-                com.kitsoft.quanlysan.ui.components.PosEntityThumbnail(
-                    imagePath = vt.hinhAnh,
-                    fallbackEmoji = if (!vt.dangDung) "🚫" else "📦",
-                    size = 44.dp,
-                    cornerRadius = 12.dp
-                )
-            } else {
-                EntityAvatar(
-                    name = vt.tenVtu,
-                    seed = vt.idVtu,
-                    size = 44.dp,
-                    emoji = if (!vt.dangDung) "🚫" else null,
-                    shapeRadius = 12.dp
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                // QUY TẮC 1: TÊN VẬT LIỆU HIỂN THỊ TO ĐẬM RÕ RÀNG
-                EntityNameText(
-                    text = vt.tenVtu,
-                    maxLines = 2,
-                    color = if (vt.dangDung) MaterialTheme.colorScheme.onSurface else PosColors.TextMuted
-                )
-
-                Row(
-                    modifier = Modifier.smartphoneHorizontalScroll(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (vt.tenNhom.isNotBlank()) StatusPill(vt.tenNhom, MaterialTheme.colorScheme.primary)
-                    if (vt.soMonDung > 0) StatusPill("🧪 ${vt.soMonDung} món", PosColors.Blue)
-                    if (vt.maVtu.isNotBlank()) Text("#${vt.maVtu}", fontSize = 11.sp, color = PosColors.TextMuted)
-                    if (vt.tenNcc.isNotBlank()) Text("• ${vt.tenNcc}", fontSize = 11.sp, color = PosColors.TextMuted)
-                    if (!vt.dangDung) StatusPill("Ngưng dùng", PosColors.Slate)
-                }
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                StatusPill(
-                    text = if (vt.hetHang) "Hết (${formatSo(vt.slTon)} ${vt.dviTinh})"
-                    else "${if (vt.sapHet) "⚠️ " else ""}${formatSo(vt.slTon)} ${vt.dviTinh}",
-                    color = tonColor,
-                    filled = vt.hetHang,
-                    fontSize = 12f
-                )
+        if (isCompact) {
+            Column(modifier = Modifier.weight(1.45f).padding(end = 6.dp)) {
                 Text(
-                    text = "${formatDonGiaVt(vt.donGia)} / ${vt.dviTinh}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = PosColors.TextSecondary
+                    text = vt.tenVtu,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (vt.dangDung) MaterialTheme.colorScheme.onSurface else PosColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                val sub = listOfNotNull(
+                    vt.maVtu.takeIf { it.isNotBlank() },
+                    vt.tenNhom.takeIf { it.isNotBlank() },
+                    if (!vt.dangDung) "Ngưng" else null
+                ).joinToString(" • ")
+                if (sub.isNotEmpty()) {
+                    Text(sub, fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-
-            Spacer(Modifier.width(6.dp))
-
-            if (isDesktop) {
+            PosTableBodyCell(
+                text = formatDonGiaVt(vt.donGia),
+                modifier = Modifier.weight(0.75f),
+                align = TextAlign.End,
+                color = PosColors.TextSecondary
+            )
+            PosTableBodyCell(
+                text = "$tonDisplay ${vt.dviTinh}",
+                modifier = Modifier.weight(0.85f),
+                align = TextAlign.End,
+                bold = true,
+                color = tonColor
+            )
+            Row(
+                modifier = Modifier.width(64.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (canNhapKho) {
-                    OutlinedButton(
-                        onClick = onNhap,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.5f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text("+ Nhập", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
-                if (canSuaKho) {
-                    OutlinedButton(
-                        onClick = onXuat,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.5f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text("- Xuất", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose)
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    OutlinedButton(
-                        onClick = onKiemKe,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Text("Kiểm kê", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary)
+                    IconButton(onClick = onNhap, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.AddCircleOutline, contentDescription = "Nhập", tint = PosColors.Emerald, modifier = Modifier.size(17.dp))
                     }
                 }
-            } else if (canNhapKho) {
-                IconButton(onClick = onNhap, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.MoveToInbox, contentDescription = "Nhập kho", tint = PosColors.Emerald)
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Thao tác", tint = PosColors.TextSecondary, modifier = Modifier.size(17.dp))
+                    }
+                    VatTuActionDropdown(
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        canNhapKho = canNhapKho,
+                        canSuaKho = canSuaKho,
+                        onNhap = onNhap,
+                        onXuat = onXuat,
+                        onKiemKe = onKiemKe,
+                        onLichSu = onLichSu,
+                        onSua = onSua,
+                        onXoa = onXoa
+                    )
                 }
             }
-
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Thêm thao tác", tint = PosColors.TextSecondary)
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (canNhapKho) {
-                        DropdownMenuItem(text = { Text("📥 Nhập kho thêm hàng") }, onClick = { menuOpen = false; onNhap() })
-                    }
-                    if (canSuaKho) {
-                        DropdownMenuItem(text = { Text("📤 Xuất kho (hư hỏng / nội bộ)") }, onClick = { menuOpen = false; onXuat() })
-                        DropdownMenuItem(text = { Text("📋 Kiểm kê tồn thực tế") }, onClick = { menuOpen = false; onKiemKe() })
-                    }
-                    DropdownMenuItem(text = { Text("🧾 Xem lịch sử nhập / xuất") }, onClick = { menuOpen = false; onLichSu() })
-                    if (canSuaKho) {
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("✏️ Sửa thông tin vật liệu") }, onClick = { menuOpen = false; onSua() })
-                        DropdownMenuItem(
-                            text = { Text("❌ Xóa / Ngưng sử dụng", color = PosColors.Rose) },
-                            onClick = { menuOpen = false; onXoa() }
+        } else {
+            PosTableBodyCell("$index", Modifier.width(32.dp), color = PosColors.TextMuted)
+            PosTableBodyCell(vt.maVtu.ifBlank { "—" }, Modifier.width(74.dp), color = PosColors.TextSecondary)
+            PosTableBodyCell(
+                text = if (vt.dangDung) vt.tenVtu else "${vt.tenVtu} (Ngưng)",
+                modifier = Modifier.weight(1.45f),
+                bold = true,
+                color = if (vt.dangDung) MaterialTheme.colorScheme.onSurface else PosColors.TextMuted
+            )
+            PosTableBodyCell(
+                text = listOfNotNull(vt.tenNhom.takeIf { it.isNotBlank() }, vt.tenNcc.takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "—" },
+                modifier = Modifier.weight(1.05f),
+                color = PosColors.TextSecondary
+            )
+            PosTableBodyCell(vt.dviTinh, Modifier.width(52.dp))
+            PosTableBodyCell(formatDonGiaVt(vt.donGia), Modifier.width(92.dp), TextAlign.End)
+            PosTableBodyCell(
+                text = if (vt.soMonDung > 0) "${vt.soMonDung} món" else "—",
+                modifier = Modifier.width(68.dp),
+                align = TextAlign.Center,
+                color = if (vt.soMonDung > 0) PosColors.Blue else PosColors.TextMuted
+            )
+            PosTableBodyCell(
+                text = tonDisplay,
+                modifier = Modifier.width(102.dp),
+                align = TextAlign.End,
+                bold = true,
+                color = tonColor
+            )
+            PosTableBodyCell(
+                text = formatTien(vt.giaTriTon),
+                modifier = Modifier.width(106.dp),
+                align = TextAlign.End,
+                bold = vt.giaTriTon > 0.0
+            )
+            Row(
+                modifier = Modifier.width(172.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (canNhapKho) {
+                    Surface(
+                        onClick = onNhap,
+                        shape = RoundedCornerShape(6.dp),
+                        color = PosColors.Emerald.copy(alpha = 0.12f),
+                        border = BorderStroke(0.8.dp, PosColors.Emerald.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "+Nhập",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PosColors.EmeraldDark,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                         )
                     }
+                }
+                if (canSuaKho) {
+                    Surface(
+                        onClick = onXuat,
+                        shape = RoundedCornerShape(6.dp),
+                        color = PosColors.Rose.copy(alpha = 0.10f),
+                        border = BorderStroke(0.8.dp, PosColors.Rose.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "-Xuất",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PosColors.Rose,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onKiemKe,
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    ) {
+                        Text(
+                            text = "Kiểm",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PosColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Thêm thao tác", tint = PosColors.TextSecondary, modifier = Modifier.size(16.dp))
+                    }
+                    VatTuActionDropdown(
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        canNhapKho = canNhapKho,
+                        canSuaKho = canSuaKho,
+                        onNhap = onNhap,
+                        onXuat = onXuat,
+                        onKiemKe = onKiemKe,
+                        onLichSu = onLichSu,
+                        onSua = onSua,
+                        onXoa = onXoa
+                    )
                 }
             }
         }
@@ -742,71 +810,112 @@ private fun VatTuRow(
 }
 
 @Composable
-private fun PhieuKhoRow(
+private fun VatTuActionDropdown(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    canNhapKho: Boolean,
+    canSuaKho: Boolean,
+    onNhap: () -> Unit,
+    onXuat: () -> Unit,
+    onKiemKe: () -> Unit,
+    onLichSu: () -> Unit,
+    onSua: () -> Unit,
+    onXoa: () -> Unit
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (canNhapKho) {
+            DropdownMenuItem(text = { Text("📥 Nhập kho thêm hàng") }, onClick = { onDismiss(); onNhap() })
+        }
+        if (canSuaKho) {
+            DropdownMenuItem(text = { Text("📤 Xuất kho (hư hỏng / nội bộ)") }, onClick = { onDismiss(); onXuat() })
+            DropdownMenuItem(text = { Text("📋 Kiểm kê tồn thực tế") }, onClick = { onDismiss(); onKiemKe() })
+        }
+        DropdownMenuItem(text = { Text("🧾 Xem lịch sử nhập / xuất") }, onClick = { onDismiss(); onLichSu() })
+        if (canSuaKho) {
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("✏️ Sửa thông tin vật liệu") }, onClick = { onDismiss(); onSua() })
+            DropdownMenuItem(
+                text = { Text("❌ Xóa / Ngưng sử dụng", color = PosColors.Rose) },
+                onClick = { onDismiss(); onXoa() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhieuKhoTableRow(
+    index: Int,
     p: D_PHIEU_KHO,
+    isCompact: Boolean,
     onCancel: (() -> Unit)? = null
 ) {
     val lp = p.loaiPhieu
-    val color = Color(lp.colorHex)
-    PosCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(color.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(lp.icon, fontSize = 18.sp)
+    val lpColor = Color(lp.colorHex)
+    val qtyText = (if (p.soLuong > 0) "+" else "") + formatSo(p.soLuong) + " " + p.dviTinh
+    val qtyColor = if (p.soLuong >= 0) PosColors.EmeraldDark else PosColors.Rose
+    val rowBg = if (index % 2 == 0) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f) else Color.Transparent
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isCompact) {
+            Column(modifier = Modifier.weight(1.4f).padding(end = 6.dp)) {
+                Text(p.tenVtu, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.ngay, fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EntityNameText(
-                        text = p.tenVtu,
-                        compact = true,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    StatusPill(lp.label, color, fontSize = 10.5f)
-                }
-                Text(
-                    text = listOfNotNull(
-                        p.ngay,
-                        p.soChungTu.takeIf { it.isNotBlank() },
-                        p.ghiChu.takeIf { it.isNotBlank() },
-                        p.nguoiTao.takeIf { it.isNotBlank() }?.let { "👤 $it" }
-                    ).joinToString(" • "),
-                    fontSize = 11.5.sp,
-                    color = PosColors.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Box(modifier = Modifier.width(68.dp), contentAlignment = Alignment.Center) {
+                StatusPill(lp.label, lpColor, fontSize = 10f)
             }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = (if (p.soLuong > 0) "+" else "") + formatSo(p.soLuong) + " " + p.dviTinh,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                    color = if (p.soLuong >= 0) PosColors.EmeraldDark else PosColors.Rose
-                )
-                Text(
-                    text = "Tồn sau: ${formatSo(p.tonSau)} • ${formatTien(p.thanhTien.toDouble())}",
-                    fontSize = 11.sp,
-                    color = PosColors.TextMuted
-                )
+            Column(modifier = Modifier.weight(0.9f), horizontalAlignment = Alignment.End) {
+                Text(qtyText, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = qtyColor, maxLines = 1, softWrap = false)
+                Text("Tồn: ${formatSo(p.tonSau)}", fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
+            }
+            Box(modifier = Modifier.width(42.dp), contentAlignment = Alignment.CenterEnd) {
                 if (onCancel != null) {
-                    TextButton(
+                    IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Undo, contentDescription = "Hủy phiếu", tint = PosColors.Rose, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        } else {
+            PosTableBodyCell("$index", Modifier.width(32.dp), color = PosColors.TextMuted)
+            PosTableBodyCell(p.ngay, Modifier.width(126.dp), color = PosColors.TextSecondary)
+            Box(modifier = Modifier.width(110.dp).padding(end = 6.dp)) {
+                StatusPill("${lp.icon} ${lp.label}", lpColor, fontSize = 10.5f)
+            }
+            PosTableBodyCell(p.tenVtu, Modifier.weight(1.3f), bold = true)
+            PosTableBodyCell(qtyText, Modifier.width(96.dp), TextAlign.End, bold = true, color = qtyColor)
+            PosTableBodyCell(formatSo(p.tonSau), Modifier.width(86.dp), TextAlign.End)
+            PosTableBodyCell(formatTien(p.thanhTien.toDouble()), Modifier.width(102.dp), TextAlign.End)
+            PosTableBodyCell(
+                text = listOfNotNull(
+                    p.soChungTu.takeIf { it.isNotBlank() },
+                    p.ghiChu.takeIf { it.isNotBlank() },
+                    p.nguoiTao.takeIf { it.isNotBlank() }
+                ).joinToString(" • ").ifBlank { "—" },
+                modifier = Modifier.weight(1.1f),
+                color = PosColors.TextSecondary
+            )
+            Box(modifier = Modifier.width(56.dp), contentAlignment = Alignment.CenterEnd) {
+                if (onCancel != null) {
+                    Surface(
                         onClick = onCancel,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(24.dp)
+                        shape = RoundedCornerShape(6.dp),
+                        color = PosColors.Rose.copy(alpha = 0.10f)
                     ) {
-                        Text("↩️ Hủy phiếu", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose)
+                        Text(
+                            text = "Hủy",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PosColors.Rose,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
                 }
             }

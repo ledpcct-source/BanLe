@@ -6,6 +6,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.config.BusinessModel
+import com.kitsoft.quanlysan.config.BusinessPresetLoader
 import com.kitsoft.quanlysan.data.lan.PosChangeBus
 import com.kitsoft.quanlysan.model.*
 import com.kitsoft.quanlysan.security.PasswordHasher
@@ -118,6 +119,9 @@ object LocalSqliteService {
     internal val dbMutex = Mutex()
     private suspend inline fun <T> withDbIo(crossinline block: () -> T): T =
         withContext(Dispatchers.Default) {
+            if (!isInitialized) {
+                runCatching { BusinessPresetLoader.preloadPreset(AppConfig.businessModel) }
+            }
             dbMutex.withLock { block() }
         }
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppDiagnosticLogger.coroutineExceptionHandler("LocalSqliteInit"))
@@ -142,6 +146,7 @@ object LocalSqliteService {
         registerDiagnosticSinkOnce()
         bgScope.launch {
             runCatching {
+                BusinessPresetLoader.preloadPreset(AppConfig.businessModel)
                 val stats = getDatabaseStats()
                 AppDiagnosticLogger.startup(
                     step = "SQLite cục bộ sẵn sàng (WAL mode)",
@@ -202,7 +207,7 @@ object LocalSqliteService {
         if (!isInitialized) {
             isInitialized = true
             seedInitialDataIfEmpty(conn, AppConfig.businessModel)
-            if (AppConfig.businessModel != BusinessModel.SHOP_BAN_HANG) {
+            if (!AppConfig.businessModel.isRetailShop) {
                 runCatching { LocalKhoService.seedKhoIfNeeded(conn, force = false) }
                     .onFailure { KitLog.e("LocalSqliteService", "Lỗi khởi tạo kho mẫu", it) }
             }
@@ -383,6 +388,21 @@ object LocalSqliteService {
 
         conn.execSQL(
             """
+            CREATE TABLE IF NOT EXISTS mon_khung_gio (
+                id_ca INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_food INTEGER NOT NULL,
+                ten_ca TEXT NOT NULL DEFAULT '',
+                gio_bat_dau TEXT NOT NULL DEFAULT '06:00',
+                gio_ket_thuc TEXT NOT NULL DEFAULT '17:00',
+                don_gia_gio INTEGER NOT NULL DEFAULT 0,
+                thu_ap_dung TEXT NOT NULL DEFAULT 'ALL'
+            );
+            """.trimIndent()
+        )
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_mon_khung_gio_food ON mon_khung_gio(id_food);")
+
+        conn.execSQL(
+            """
             CREATE TABLE IF NOT EXISTS hoa_don (
                 id_hdon INTEGER PRIMARY KEY,
                 id_ban INTEGER NOT NULL DEFAULT 0,
@@ -418,6 +438,7 @@ object LocalSqliteService {
         ensureColumn(conn, "hoa_don", "giam_gia", "INTEGER NOT NULL DEFAULT 0")
         ensureColumn(conn, "hoa_don", "ten_khuyen_mai", "TEXT NOT NULL DEFAULT ''")
         ensureColumn(conn, "hoa_don", "id_kmai", "INTEGER NOT NULL DEFAULT 0")
+        ensureColumn(conn, "hoa_don", "id_mon_gio", "INTEGER NOT NULL DEFAULT 0")
 
         conn.execSQL(
             """
@@ -594,6 +615,26 @@ object LocalSqliteService {
         )
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_system_logs_time ON system_logs(created_at DESC);")
 
+        conn.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS hoa_don_lich_su_in (
+                id_in INTEGER PRIMARY KEY AUTOINCREMENT,
+                id_hdon INTEGER NOT NULL,
+                stt_in INTEGER NOT NULL,
+                lien_label TEXT NOT NULL DEFAULT '',
+                loai_phieu TEXT NOT NULL DEFAULT 'TAM_TINH',
+                hinh_thuc_in TEXT NOT NULL DEFAULT '',
+                so_ban_may_in TEXT NOT NULL DEFAULT '',
+                nguoi_in TEXT NOT NULL DEFAULT '',
+                tai_khoan_in TEXT NOT NULL DEFAULT '',
+                thoi_gian_in TEXT NOT NULL DEFAULT '',
+                in_luc_ms INTEGER NOT NULL DEFAULT 0
+            );
+            """.trimIndent()
+        )
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hdon_lich_su_in_hdon ON hoa_don_lich_su_in(id_hdon, stt_in);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hdon_lich_su_in_time ON hoa_don_lich_su_in(in_luc_ms DESC);")
+
         LocalKhoService.createKhoSchema(conn)
     }
 
@@ -629,135 +670,116 @@ object LocalSqliteService {
         if (!hasSan && !hasMenu) {
             if (com.kitsoft.quanlysan.config.OperatingMode.isSingleOrderMode) {
                 ensureWalkInTableInternal(conn, getWalkInDefaultName())
-                val defaultMenus = listOf(
-                    D_FOOD_MON(idFood = 201L, tenFood = "Cà phê đen đá", dviTinh = "Ly", donGia = 18000L, loai = "Nước uống / Giải khát", favourite = 1, quanLyTon = 0),
-                    D_FOOD_MON(idFood = 202L, tenFood = "Cà phê sữa đá", dviTinh = "Ly", donGia = 22000L, loai = "Nước uống / Giải khát", favourite = 1, quanLyTon = 0),
-                    D_FOOD_MON(idFood = 204L, tenFood = "Trà đào cam sả", dviTinh = "Ly", donGia = 30000L, loai = "Nước uống / Giải khát", favourite = 1, quanLyTon = 0),
-                    D_FOOD_MON(idFood = 208L, tenFood = "Nước suối", dviTinh = "Chai", donGia = 10000L, loai = "Nước uống / Giải khát", favourite = 0, quanLyTon = 0),
-                    D_FOOD_MON(idFood = 210L, tenFood = "Món bán nhanh mẫu", dviTinh = "Phần", donGia = 45000L, loai = "Hàng bán", favourite = 1, quanLyTon = 0)
-                )
-                defaultMenus.forEach { upsertMonInternal(conn, it) }
+                val presetMenus = BusinessPresetLoader.getCachedPreset(model)?.toMonList(model).orEmpty()
+                if (presetMenus.isNotEmpty()) {
+                    insertPresetMenusAndOpeningStockInternal(conn, model, presetMenus)
+                } else {
+                    val defaultMenus = listOf(
+                        D_FOOD_MON(idFood = 201L, tenFood = "Cà phê đen đá", dviTinh = "Ly", donGia = 18000L, loai = "Cà phê truyền thống", favourite = 1, quanLyTon = 0),
+                        D_FOOD_MON(idFood = 202L, tenFood = "Cà phê sữa đá", dviTinh = "Ly", donGia = 22000L, loai = "Cà phê truyền thống", favourite = 1, quanLyTon = 0),
+                        D_FOOD_MON(idFood = 205L, tenFood = "Trà đào cam sả", dviTinh = "Ly", donGia = 32000L, loai = "Trà trái cây", favourite = 1, quanLyTon = 0),
+                        D_FOOD_MON(idFood = 212L, tenFood = "Nước suối Aquafina", dviTinh = "Chai", donGia = 10000L, loai = "Đồ uống đóng chai", favourite = 0, quanLyTon = 0)
+                    )
+                    defaultMenus.forEach { upsertMonInternal(conn, it) }
+                }
             } else {
                 insertPresetDataInternal(conn, model, clearExisting = false)
             }
         }
     }
 
+    private fun insertPresetMenusAndOpeningStockInternal(
+        conn: SQLiteConnection,
+        model: BusinessModel,
+        menus: List<D_FOOD_MON>
+    ) {
+        val ngay = currentDateTimeDisplay()
+        val now = Clock.System.now().toEpochMilliseconds()
+        val docCode = "DK-${model.name.take(8)}"
+        menus.forEach { prod ->
+            upsertMonInternal(conn, prod, prod.maFood)
+            if (prod.coQuanLyTon && prod.slTon > 0.0) {
+                LocalKhoService.insertPhieuInternal(
+                    conn = conn,
+                    idVtu = 0L,
+                    tenVtu = prod.tenFood,
+                    dvt = prod.dviTinh,
+                    loai = LoaiPhieuKho.DAU_KY,
+                    soLuong = prod.slTon,
+                    donGia = prod.giaVon.toDouble(),
+                    tonSau = prod.slTon,
+                    soChungTu = docCode,
+                    ghiChu = "Tồn đầu kỳ mẫu (${model.title})",
+                    ngay = ngay,
+                    createdAt = now,
+                    idHdon = 0L,
+                    idFood = prod.idFood,
+                    giaBanMoi = prod.donGia
+                )
+            }
+        }
+    }
+
+    private fun clearUnreferencedTablesAndMenusInternal(conn: SQLiteConnection) {
+        LocalKhoService.clearKhoInternal(conn)
+        // Giữ tuyệt đối các hóa đơn đã thanh toán & các món/bàn đã từng phát sinh sử dụng trong lịch sử
+        conn.execSQL("DELETE FROM chi_tiet_mon WHERE id_hdon NOT IN (SELECT id_hdon FROM hoa_don WHERE tinh_trang = 'DA_THANH_TOAN');")
+        conn.execSQL("DELETE FROM hoa_don WHERE tinh_trang != 'DA_THANH_TOAN';")
+        conn.execSQL("DELETE FROM danh_sach_san WHERE id_ban NOT IN (SELECT DISTINCT id_ban FROM hoa_don WHERE id_ban > 0);")
+        conn.execSQL(
+            """
+            DELETE FROM mon_khung_gio
+            WHERE id_food NOT IN (SELECT DISTINCT id_food FROM chi_tiet_mon WHERE id_food > 0)
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_gio, 0) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) > 0);
+            """.trimIndent()
+        )
+        conn.execSQL(
+            """
+            DELETE FROM mon_dich_vu
+            WHERE id_food NOT IN (SELECT DISTINCT id_food FROM chi_tiet_mon WHERE id_food > 0)
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_gio, 0) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) > 0)
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_mac_dinh, 0) FROM danh_sach_san WHERE COALESCE(id_mon_mac_dinh, 0) > 0);
+            """.trimIndent()
+        )
+    }
+
     private fun insertPresetDataInternal(
         conn: SQLiteConnection,
         model: BusinessModel,
-        clearExisting: Boolean
+        clearExisting: Boolean,
+        customPreset: com.kitsoft.quanlysan.config.BusinessPresetJson? = null
     ) {
         if (clearExisting) {
-            LocalKhoService.clearKhoInternal(conn)
-            conn.execSQL("DELETE FROM chi_tiet_mon;")
-            conn.execSQL("DELETE FROM hoa_don WHERE tinh_trang != 'DA_THANH_TOAN';")
-            conn.execSQL("DELETE FROM danh_sach_san;")
-            conn.execSQL("DELETE FROM mon_dich_vu;")
+            clearUnreferencedTablesAndMenusInternal(conn)
         }
 
-        if (model == BusinessModel.CAFE_QUAN_AN) {
-            // Mẫu bàn tiêu chuẩn cho Quán Cà Phê & Quán Ăn (Đơn giá giờ = 0đ)
-            val cafeTables = listOf(
-                D_FOOD_BAN(idBan = 100L, tenBan = "Khách mang về", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Quầy pha chế", isMangVe = 1, stt = 0, soCho = 1),
-                D_FOOD_BAN(idBan = 101L, tenBan = "Bàn 01", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Tầng 1 - Máy lạnh", isMangVe = 0, stt = 1, soCho = 4),
-                D_FOOD_BAN(idBan = 102L, tenBan = "Bàn 02", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Tầng 1 - Máy lạnh", isMangVe = 0, stt = 2, soCho = 4),
-                D_FOOD_BAN(idBan = 103L, tenBan = "Bàn 03", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Tầng 1 - Máy lạnh", isMangVe = 0, stt = 3, soCho = 4),
-                D_FOOD_BAN(idBan = 104L, tenBan = "Bàn 04", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Sân vườn", isMangVe = 0, stt = 4, soCho = 4),
-                D_FOOD_BAN(idBan = 105L, tenBan = "Bàn 05", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Sân vườn", isMangVe = 0, stt = 5, soCho = 6),
-                D_FOOD_BAN(idBan = 106L, tenBan = "Bàn 06", loaiSanStr = "QUAN_AN", donGiaGio = 0L, tenKvuc = "Khu ăn uống", isMangVe = 0, stt = 6, soCho = 6),
-                D_FOOD_BAN(idBan = 107L, tenBan = "Bàn Gia Đình 07", loaiSanStr = "QUAN_AN", donGiaGio = 0L, tenKvuc = "Khu ăn uống", isMangVe = 0, stt = 7, soCho = 8),
-                D_FOOD_BAN(idBan = 108L, tenBan = "Phòng VIP 01", loaiSanStr = "QUAN_AN", donGiaGio = 0L, tenKvuc = "Phòng riêng", isMangVe = 0, stt = 8, soCho = 10)
-            )
-            cafeTables.forEach { upsertSanInternal(conn, it) }
-
-            val cafeMenus = listOf(
-                D_FOOD_MON(idFood = 201L, tenFood = "Cà phê đen đá", dviTinh = "Ly", donGia = 18000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 202L, tenFood = "Cà phê sữa đá", dviTinh = "Ly", donGia = 22000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 203L, tenFood = "Bạc xỉu đá", dviTinh = "Ly", donGia = 25000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 204L, tenFood = "Trà đào cam sả", dviTinh = "Ly", donGia = 30000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 205L, tenFood = "Trà vải hạt chia", dviTinh = "Ly", donGia = 30000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 206L, tenFood = "Trà sữa trân châu", dviTinh = "Ly", donGia = 28000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 207L, tenFood = "Nước ép cam tươi", dviTinh = "Ly", donGia = 30000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 208L, tenFood = "Nước suối Aquafina", dviTinh = "Chai", donGia = 10000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 209L, tenFood = "Bò Húc RedBull", dviTinh = "Lon", donGia = 18000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 210L, tenFood = "Cơm tấm sườn bì chả", dviTinh = "Đĩa", donGia = 45000L, loai = "Thức ăn / Đồ ăn nhanh", favourite = 1),
-                D_FOOD_MON(idFood = 211L, tenFood = "Bún bò Huế đặc biệt", dviTinh = "Phần", donGia = 45000L, loai = "Thức ăn / Đồ ăn nhanh", favourite = 1),
-                D_FOOD_MON(idFood = 212L, tenFood = "Mì xào bò trứng", dviTinh = "Đĩa", donGia = 40000L, loai = "Thức ăn / Đồ ăn nhanh", favourite = 0),
-                D_FOOD_MON(idFood = 213L, tenFood = "Khoai tây chiên", dviTinh = "Đĩa", donGia = 25000L, loai = "Thức ăn / Đồ ăn nhanh", favourite = 0),
-                D_FOOD_MON(idFood = 214L, tenFood = "Hướng dương", dviTinh = "Đĩa", donGia = 15000L, loai = "Thức ăn / Đồ ăn nhanh", favourite = 0)
-            )
-            cafeMenus.forEach { upsertMonInternal(conn, it) }
-        } else if (model == BusinessModel.SHOP_BAN_HANG) {
-            // Mẫu Đơn / Quầy tiêu chuẩn cho Shop bán lẻ (0đ/giờ, quản lý Xuất - Nhập - Tồn trực tiếp theo mặt hàng)
-            val shopCounters = listOf(
-                D_FOOD_BAN(idBan = 500L, tenBan = "Khách mua lẻ tại quầy", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Quầy bán hàng", isMangVe = 1, stt = 0, soCho = 1),
-                D_FOOD_BAN(idBan = 501L, tenBan = "Đơn khách tại Shop 01", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Tại cửa hàng", isMangVe = 0, stt = 1, soCho = 1),
-                D_FOOD_BAN(idBan = 502L, tenBan = "Đơn khách tại Shop 02", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Tại cửa hàng", isMangVe = 0, stt = 2, soCho = 1),
-                D_FOOD_BAN(idBan = 503L, tenBan = "Đơn giao hàng Ship 01", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Đơn giao hàng", isMangVe = 1, stt = 3, soCho = 1),
-                D_FOOD_BAN(idBan = 504L, tenBan = "Đơn giao hàng Ship 02", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Đơn giao hàng", isMangVe = 1, stt = 4, soCho = 1),
-                D_FOOD_BAN(idBan = 505L, tenBan = "Đơn khách Sỉ / Đại lý", loaiSanStr = "SHOP_BAN_LE", donGiaGio = 0L, tenKvuc = "Khách sỉ", isMangVe = 0, stt = 5, soCho = 1)
-            )
-            shopCounters.forEach { upsertSanInternal(conn, it) }
-
-            val shopProducts = listOf(
-                D_FOOD_MON(idFood = 601L, maFood = "SP001", tenFood = "Vợt Cầu Lông Yonex Astrox", dviTinh = "Cây", giaVon = 650000L, donGia = 780000L, slTon = 12.0, slToiThieu = 3.0, loai = "Vợt & Dụng cụ", tenNcc = "Yonex VN", tagNhom = "SHOP", favourite = 1, quanLyTon = 1),
-                D_FOOD_MON(idFood = 602L, maFood = "SP002", tenFood = "Ống Cầu Lông Hải Yến S90", dviTinh = "Ống", giaVon = 200000L, donGia = 240000L, slTon = 35.0, slToiThieu = 10.0, loai = "Phụ kiện tiêu hao", tenNcc = "Hải Yến", tagNhom = "SHOP", favourite = 1, quanLyTon = 1),
-                D_FOOD_MON(idFood = 603L, maFood = "SP003", tenFood = "Quấn Cán Vợt VS Chống Trơn", dviTinh = "Cái", giaVon = 12000L, donGia = 18000L, slTon = 80.0, slToiThieu = 20.0, loai = "Phụ kiện tiêu hao", tenNcc = "VS Sport", tagNhom = "SHOP", favourite = 1, quanLyTon = 1),
-                D_FOOD_MON(idFood = 604L, maFood = "SP004", tenFood = "Giày Thể Thao Kawasaki K086", dviTinh = "Đôi", giaVon = 520000L, donGia = 650000L, slTon = 8.0, slToiThieu = 2.0, loai = "Giày & Trang phục", tenNcc = "Kawasaki", tagNhom = "SHOP", favourite = 1, quanLyTon = 1),
-                D_FOOD_MON(idFood = 605L, maFood = "SP005", tenFood = "Áo Đấu Thể Thao Thoáng Khí", dviTinh = "Áo", giaVon = 95000L, donGia = 140000L, slTon = 25.0, slToiThieu = 5.0, loai = "Giày & Trang phục", tenNcc = "Kamito", tagNhom = "SHOP", favourite = 0, quanLyTon = 1),
-                D_FOOD_MON(idFood = 606L, maFood = "SP006", tenFood = "Vớ Thể Thao Cổ Cao Chống Trượt", dviTinh = "Đôi", giaVon = 22000L, donGia = 35000L, slTon = 40.0, slToiThieu = 10.0, loai = "Giày & Trang phục", tenNcc = "Yonex VN", tagNhom = "SHOP", favourite = 0, quanLyTon = 1),
-                D_FOOD_MON(idFood = 607L, maFood = "SP007", tenFood = "Balo Đựng Vợt 2 Ngăn Chống Nước", dviTinh = "Cái", giaVon = 280000L, donGia = 360000L, slTon = 6.0, slToiThieu = 2.0, loai = "Túi & Balo", tenNcc = "Lining", tagNhom = "SHOP", favourite = 0, quanLyTon = 1),
-                D_FOOD_MON(idFood = 608L, maFood = "SP008", tenFood = "Bóng Pickleball Thi Đấu (Hộp 3 quả)", dviTinh = "Hộp", giaVon = 90000L, donGia = 120000L, slTon = 18.0, slToiThieu = 5.0, loai = "Vợt & Dụng cụ", tenNcc = "Joola", tagNhom = "SHOP", favourite = 1, quanLyTon = 1),
-                D_FOOD_MON(idFood = 609L, maFood = "DV001", tenFood = "Công đan cước vợt điện tử", dviTinh = "Lần", giaVon = 0L, donGia = 40000L, slTon = 0.0, slToiThieu = 0.0, loai = "Dịch vụ kỹ thuật", tenNcc = "", tagNhom = "SHOP", favourite = 0, quanLyTon = 0)
-            )
-            val ngay = currentDateTimeDisplay()
-            val now = Clock.System.now().toEpochMilliseconds()
-            shopProducts.forEach { prod ->
-                upsertMonInternal(conn, prod, prod.maFood)
-                if (prod.coQuanLyTon && prod.slTon > 0.0) {
-                    LocalKhoService.insertPhieuInternal(
-                        conn = conn,
-                        idVtu = 0L,
-                        tenVtu = prod.tenFood,
-                        dvt = prod.dviTinh,
-                        loai = LoaiPhieuKho.DAU_KY,
-                        soLuong = prod.slTon,
-                        donGia = prod.giaVon.toDouble(),
-                        tonSau = prod.slTon,
-                        soChungTu = "DK-SHOP",
-                        ghiChu = "Tồn đầu kỳ mặt hàng mẫu Shop",
-                        ngay = ngay,
-                        createdAt = now,
-                        idHdon = 0L,
-                        idFood = prod.idFood,
-                        giaBanMoi = prod.donGia
-                    )
-                }
+        val jsonPreset = customPreset ?: BusinessPresetLoader.getCachedPreset(model)
+        if (jsonPreset != null && (jsonPreset.danhSachBan.isNotEmpty() || jsonPreset.danhSachMon.isNotEmpty())) {
+            val presetBans = jsonPreset.toBanList(model)
+            val presetMons = jsonPreset.toMonList(model)
+            // Nạp món trước để các bàn có idMonMacDinh (tính giờ theo ca) tham chiếu hợp lệ ngay lập tức
+            insertPresetMenusAndOpeningStockInternal(conn, model, presetMons)
+            presetBans.forEach { upsertSanInternal(conn, it) }
+            if (com.kitsoft.quanlysan.config.OperatingMode.isSingleOrderMode || model.isRetailShop) {
+                ensureWalkInTableInternal(conn, getWalkInDefaultName())
             }
-        } else {
-            // Mẫu Sân thể thao & Bida
-            val sportCourts = listOf(
-                D_FOOD_BAN(idBan = 300L, tenBan = "Quầy nước mang về", loaiSanStr = "CAFE", donGiaGio = 0L, tenKvuc = "Quầy căn tin", isMangVe = 1, stt = 0, soCho = 1),
-                D_FOOD_BAN(idBan = 301L, tenBan = "Sân Pickleball 01", loaiSanStr = "PICKLEBALL", donGiaGio = 120000L, tenKvuc = "Khu A", stt = 1, soCho = 4),
-                D_FOOD_BAN(idBan = 302L, tenBan = "Sân Pickleball 02", loaiSanStr = "PICKLEBALL", donGiaGio = 120000L, tenKvuc = "Khu A", stt = 2, soCho = 4),
-                D_FOOD_BAN(idBan = 303L, tenBan = "Sân Cầu Lông 01", loaiSanStr = "CAU_LONG", donGiaGio = 80000L, tenKvuc = "Khu B", stt = 3, soCho = 4),
-                D_FOOD_BAN(idBan = 304L, tenBan = "Sân Cầu Lông 02", loaiSanStr = "CAU_LONG", donGiaGio = 80000L, tenKvuc = "Khu B", stt = 4, soCho = 4),
-                D_FOOD_BAN(idBan = 305L, tenBan = "Bàn Bida 01", loaiSanStr = "BIDA", donGiaGio = 60000L, tenKvuc = "Phòng máy lạnh", stt = 5, soCho = 4)
-            )
-            sportCourts.forEach { upsertSanInternal(conn, it) }
-
-            val sportMenus = listOf(
-                D_FOOD_MON(idFood = 401L, tenFood = "Nước suối Aquafina", dviTinh = "Chai", donGia = 10000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 402L, tenFood = "Revive Chanh Muối", dviTinh = "Chai", donGia = 15000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 403L, tenFood = "Bò Húc RedBull", dviTinh = "Lon", donGia = 20000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 404L, tenFood = "Trà đá ca lớn", dviTinh = "Ca", donGia = 15000L, loai = "Nước uống / Giải khát", favourite = 1),
-                D_FOOD_MON(idFood = 405L, tenFood = "Cà phê sữa đá", dviTinh = "Ly", donGia = 22000L, loai = "Nước uống / Giải khát", favourite = 0),
-                D_FOOD_MON(idFood = 406L, tenFood = "Ống cầu lông Hải Yến", dviTinh = "Ống", donGia = 240000L, loai = "Phụ kiện thể thao", favourite = 0),
-                D_FOOD_MON(idFood = 407L, tenFood = "Thuê vợt Pickleball", dviTinh = "Cái", donGia = 30000L, loai = "Dịch vụ thuê sân / Thiết bị", favourite = 0)
-            )
-            sportMenus.forEach { upsertMonInternal(conn, it) }
+            return
         }
+
+        // Dự phòng an toàn nếu không đọc được tài nguyên JSON đóng gói
+        ensureWalkInTableInternal(conn, getWalkInDefaultName())
+        val fallbackMon = D_FOOD_MON(
+            idFood = 201L,
+            maFood = "SP201",
+            tenFood = "Mặt hàng mẫu (${model.title})",
+            dviTinh = if (model.isRetailShop) "Cái" else "Ly",
+            donGia = 25000L,
+            loai = "Hàng bán mẫu",
+            tagNhom = if (model.isRetailShop) "SHOP" else "CAFE",
+            favourite = 1,
+            quanLyTon = if (model.isRetailShop) 1 else 0
+        )
+        upsertMonInternal(conn, fallbackMon, fallbackMon.maFood)
     }
 
     private fun upsertSanInternal(conn: SQLiteConnection, san: D_FOOD_BAN) {
@@ -785,7 +807,7 @@ object LocalSqliteService {
             stmt.bindLong(12, san.soLuongMon.toLong())
             stmt.bindLong(13, san.tongTienTamTinh)
             stmt.bindText(14, san.tenKvuc)
-            stmt.bindLong(15, 0L)
+            stmt.bindLong(15, san.idMonMdinh)
             stmt.bindText(16, san.monMacDinh)
             stmt.bindLong(17, san.isMangVe.toLong())
             stmt.bindLong(18, san.stt.toLong())
@@ -834,14 +856,98 @@ object LocalSqliteService {
             stmt.bindText(21, mon.hinhAnh.trim())
             stmt.step()
         }
+        if (mon.khungGio == 0) {
+            replaceMonKhungGioInternal(conn, mon.idFood, emptyList())
+        } else if (mon.danhSachCa.isNotEmpty()) {
+            replaceMonKhungGioInternal(conn, mon.idFood, mon.danhSachCa)
+        }
     }
 
-    suspend fun applyBusinessPreset(model: BusinessModel, resetExistingData: Boolean = true): Result<SqliteDbStats> =
-        withDbIo {
+    private fun replaceMonKhungGioInternal(
+        conn: SQLiteConnection,
+        idFood: Long,
+        shifts: List<D_FOOD_MON_CA>
+    ) {
+        if (idFood <= 0L) return
+        conn.prepare("DELETE FROM mon_khung_gio WHERE id_food = ?").use { st ->
+            st.bindLong(1, idFood)
+            st.step()
+        }
+        shifts.forEach { ca ->
+            val bd = ca.gioBatDau.trim().ifBlank { "06:00" }
+            val kt = ca.gioKetThuc.trim().ifBlank { "17:00" }
+            val thu = ca.thuApDung.trim().ifBlank { "ALL" }
+            conn.prepare(
+                """
+                INSERT INTO mon_khung_gio (id_food, ten_ca, gio_bat_dau, gio_ket_thuc, don_gia_gio, thu_ap_dung)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+            ).use { st ->
+                st.bindLong(1, idFood)
+                st.bindText(2, ca.tenCa.trim())
+                st.bindText(3, bd)
+                st.bindText(4, kt)
+                st.bindLong(5, ca.donGiaGio.coerceAtLeast(0L))
+                st.bindText(6, thu)
+                st.step()
+            }
+        }
+    }
+
+    private fun loadMonKhungGioByFoodInternal(conn: SQLiteConnection, idFood: Long): List<D_FOOD_MON_CA> {
+        if (idFood <= 0L) return emptyList()
+        val list = mutableListOf<D_FOOD_MON_CA>()
+        conn.prepare(
+            "SELECT id_ca, id_food, ten_ca, gio_bat_dau, gio_ket_thuc, don_gia_gio, thu_ap_dung FROM mon_khung_gio WHERE id_food = ? ORDER BY id_ca ASC"
+        ).use { st ->
+            st.bindLong(1, idFood)
+            while (st.step()) {
+                list.add(
+                    D_FOOD_MON_CA(
+                        idCa = st.getLong(0),
+                        idFood = st.getLong(1),
+                        tenCa = st.getText(2),
+                        gioBatDau = st.getText(3),
+                        gioKetThuc = st.getText(4),
+                        donGiaGio = st.getLong(5),
+                        thuApDung = st.getText(6)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    private fun loadAllMonKhungGioMapInternal(conn: SQLiteConnection): Map<Long, List<D_FOOD_MON_CA>> {
+        val map = mutableMapOf<Long, MutableList<D_FOOD_MON_CA>>()
+        conn.prepare(
+            "SELECT id_ca, id_food, ten_ca, gio_bat_dau, gio_ket_thuc, don_gia_gio, thu_ap_dung FROM mon_khung_gio ORDER BY id_ca ASC"
+        ).use { st ->
+            while (st.step()) {
+                val fid = st.getLong(1)
+                map.getOrPut(fid) { mutableListOf() }.add(
+                    D_FOOD_MON_CA(
+                        idCa = st.getLong(0),
+                        idFood = fid,
+                        tenCa = st.getText(2),
+                        gioBatDau = st.getText(3),
+                        gioKetThuc = st.getText(4),
+                        donGiaGio = st.getLong(5),
+                        thuApDung = st.getText(6)
+                    )
+                )
+            }
+        }
+        return map
+    }
+
+    suspend fun applyBusinessPreset(model: BusinessModel, resetExistingData: Boolean = true): Result<SqliteDbStats> {
+        runCatching { BusinessPresetLoader.preloadPreset(model, forceReload = true) }
+        return withDbIo {
             runCatching {
                 val conn = getOrOpenConnection()
                 insertPresetDataInternal(conn, model, clearExisting = resetExistingData)
-                if (model != BusinessModel.SHOP_BAN_HANG) {
+                if (!model.isRetailShop) {
                     LocalKhoService.seedKhoIfNeeded(conn, force = resetExistingData)
                 }
                 runCatching { conn.execSQL("PRAGMA wal_checkpoint(PASSIVE);") }
@@ -849,6 +955,43 @@ object LocalSqliteService {
                 readStatsInternal(conn)
             }
         }
+    }
+
+    /**
+     * Nạp gói Món/Giá mẫu & Bàn mẫu tải từ Firebase `/pos_business_catalog/{maMoHinh}` (hoặc khởi tạo cửa hàng trống để khách tự nhập).
+     * Đảm bảo bảo toàn tuyệt đối hóa đơn đã thanh toán và các món đã từng phát sinh bán hàng.
+     */
+    suspend fun applyCloudOrCustomBusinessPreset(
+        preset: com.kitsoft.quanlysan.config.BusinessPresetJson,
+        loadSampleItems: Boolean,
+        resetUnusedSampleBeforeLoad: Boolean = true
+    ): Result<SqliteDbStats> {
+        val engineModel = preset.resolveEngineBusinessModel()
+        return withDbIo {
+            runCatching {
+                val conn = getOrOpenConnection()
+                if (loadSampleItems) {
+                    insertPresetDataInternal(
+                        conn = conn,
+                        model = engineModel,
+                        clearExisting = resetUnusedSampleBeforeLoad,
+                        customPreset = preset
+                    )
+                    if (!engineModel.isRetailShop) {
+                        LocalKhoService.seedKhoIfNeeded(conn, force = resetUnusedSampleBeforeLoad)
+                    }
+                } else {
+                    if (resetUnusedSampleBeforeLoad && countRows(conn, "hoa_don") == 0) {
+                        clearUnreferencedTablesAndMenusInternal(conn)
+                    }
+                    ensureWalkInTableInternal(conn, getWalkInDefaultName())
+                }
+                runCatching { conn.execSQL("PRAGMA wal_checkpoint(PASSIVE);") }
+                PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
+                readStatsInternal(conn)
+            }
+        }
+    }
 
     suspend fun checkpointDatabase() = withDbIo {
         runCatching {
@@ -1489,6 +1632,107 @@ object LocalSqliteService {
         return "${h}h ${m.toString().padStart(2, '0')}m"
     }
 
+    private data class EffectiveHourlyCalc(
+        val isHourly: Boolean,
+        val tienGio: Long,
+        val idMonTinhGio: Long = 0L,
+        val tenMonTinhGio: String = "",
+        val moTaTienGio: String = ""
+    )
+
+    private fun resolveDefaultMonInternal(
+        conn: SQLiteConnection,
+        idMonMdinh: Long,
+        tenMonMdinh: String
+    ): D_FOOD_MON? {
+        if (idMonMdinh > 0L) {
+            getMonByIdInternal(conn, idMonMdinh)?.let { return it }
+        }
+        val cleanName = tenMonMdinh.trim()
+        if (cleanName.isNotEmpty()) {
+            conn.prepare(
+                "SELECT $MON_SELECT_COLUMNS FROM mon_dich_vu WHERE LOWER(TRIM(ten_food)) = LOWER(?) LIMIT 1"
+            ).use { st ->
+                st.bindText(1, cleanName)
+                if (st.step()) {
+                    val base = readMonRow(st)
+                    return if (base.khungGio != 0) base.copy(danhSachCa = loadMonKhungGioByFoodInternal(conn, base.idFood)) else base
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveStartMinuteAndThuInternal(moLucMs: Long, tgBatDau: String): Pair<Int, String> {
+        val tz = TimeZone.currentSystemDefault()
+        if (moLucMs > 0L) {
+            val dt = Instant.fromEpochMilliseconds(moLucMs).toLocalDateTime(tz)
+            val thu = when (dt.date.dayOfWeek) {
+                kotlinx.datetime.DayOfWeek.MONDAY -> "2"
+                kotlinx.datetime.DayOfWeek.TUESDAY -> "3"
+                kotlinx.datetime.DayOfWeek.WEDNESDAY -> "4"
+                kotlinx.datetime.DayOfWeek.THURSDAY -> "5"
+                kotlinx.datetime.DayOfWeek.FRIDAY -> "6"
+                kotlinx.datetime.DayOfWeek.SATURDAY -> "7"
+                kotlinx.datetime.DayOfWeek.SUNDAY -> "CN"
+                else -> currentDayOfWeekKmCode()
+            }
+            val parsed = parseHHmmToMinuteOfDay(tgBatDau, isEnd = false)
+            return (parsed ?: (dt.hour * 60 + dt.minute)) to thu
+        }
+        val nowLocal = Clock.System.now().toLocalDateTime(tz)
+        val parsed = parseHHmmToMinuteOfDay(tgBatDau, isEnd = false) ?: (nowLocal.hour * 60 + nowLocal.minute)
+        return parsed to currentDayOfWeekKmCode()
+    }
+
+    /**
+     * Tính tiền giờ thống nhất cho Bàn/Sân:
+     * - Nếu bàn gán Món mặc định là món tính giờ / tính theo ca (`khung_gio = 1`),
+     *   ƯU TIÊN TUYỆT ĐỐI theo món mặc định (bỏ qua `donGiaGioSan` để không tính trùng 2 lần).
+     * - Ngược lại, dùng `donGiaGioSan` cố định của bàn.
+     */
+    private fun computeEffectiveTienGioInternal(
+        conn: SQLiteConnection,
+        donGiaGioSan: Long,
+        idMonMdinh: Long,
+        tenMonMdinh: String,
+        moLucMs: Long,
+        tgBatDau: String,
+        soPhutChoi: Long,
+        isActiveSession: Boolean = true
+    ): EffectiveHourlyCalc {
+        val defaultMon = resolveDefaultMonInternal(conn, idMonMdinh, tenMonMdinh)
+        if (defaultMon != null && defaultMon.isTinhGio) {
+            if (!isActiveSession) {
+                return EffectiveHourlyCalc(
+                    isHourly = true,
+                    tienGio = 0L,
+                    idMonTinhGio = defaultMon.idFood,
+                    tenMonTinhGio = defaultMon.tenFood,
+                    moTaTienGio = "Ưu tiên món mặc định: ${defaultMon.tenFood}"
+                )
+            }
+            val (startMin, startThu) = resolveStartMinuteAndThuInternal(moLucMs, tgBatDau)
+            val (tien, breakdown) = computeShiftHourlyBilling(defaultMon, startMin, soPhutChoi, startThu)
+            return EffectiveHourlyCalc(
+                isHourly = true,
+                tienGio = tien,
+                idMonTinhGio = defaultMon.idFood,
+                tenMonTinhGio = defaultMon.tenFood,
+                moTaTienGio = breakdown
+            )
+        }
+        val isHourlyTable = donGiaGioSan > 0L
+        val tien = if (isActiveSession && isHourlyTable) computeTienGio(donGiaGioSan, soPhutChoi) else 0L
+        return EffectiveHourlyCalc(
+            isHourly = isHourlyTable,
+            tienGio = tien,
+            idMonTinhGio = 0L,
+            tenMonTinhGio = "",
+            moTaTienGio = if (isHourlyTable) "${groupThousands(donGiaGioSan)} đ / giờ" else ""
+        )
+    }
+
     private fun computeTienGio(donGiaGio: Long, soPhutChoi: Long): Long {
         if (donGiaGio <= 0L) return 0L
         if (soPhutChoi <= 60L) return donGiaGio
@@ -1526,18 +1770,32 @@ object LocalSqliteService {
         var moLucMs = 0L
         var tgBatDau = ""
         var tinhTrang = "TRONG"
-        conn.prepare("SELECT don_gia_gio, mo_luc_ms, tg_bat_dau, tinh_trang FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
+        var idMonMdinh = 0L
+        var tenMonMdinh = ""
+        conn.prepare("SELECT don_gia_gio, mo_luc_ms, tg_bat_dau, tinh_trang, COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
             stmt.bindLong(1, idBan)
             if (stmt.step()) {
                 donGiaGio = stmt.getLong(0)
                 moLucMs = stmt.getLong(1)
                 tgBatDau = stmt.getText(2)
                 tinhTrang = stmt.getText(3)
+                idMonMdinh = stmt.getLong(4)
+                tenMonMdinh = stmt.getText(5)
             }
         }
 
         val phut = if (tinhTrang == "DANG_THUE") computeElapsedMinutes(moLucMs, tgBatDau) else 0L
-        val tienGio = if (tinhTrang == "DANG_THUE") computeTienGio(donGiaGio, phut) else 0L
+        val hourlyCalc = computeEffectiveTienGioInternal(
+            conn = conn,
+            donGiaGioSan = donGiaGio,
+            idMonMdinh = idMonMdinh,
+            tenMonMdinh = tenMonMdinh,
+            moLucMs = moLucMs,
+            tgBatDau = tgBatDau,
+            soPhutChoi = phut,
+            isActiveSession = tinhTrang == "DANG_THUE"
+        )
+        val tienGio = hourlyCalc.tienGio
         val tamTinh = (tienGio + totalDichVu.coerceAtLeast(0L)).coerceAtLeast(0L)
 
         conn.prepare(
@@ -1566,6 +1824,7 @@ object LocalSqliteService {
         val soLuongMon = stmt.getLong(11).toInt()
         val tongTienDb = stmt.getLong(12)
         val tenKvuc = stmt.getText(13)
+        val idMonMdinh = stmt.getLong(14)
         val tenMonMdinh = stmt.getText(15)
         val isMangVe = stmt.getLong(16).toInt()
         val stt = stmt.getLong(17).toInt()
@@ -1597,6 +1856,7 @@ object LocalSqliteService {
             soLuongMon = soLuongMon,
             tongTienTamTinh = tongTienDb,
             tenKvuc = tenKvuc,
+            idMonMdinh = idMonMdinh,
             monMacDinh = tenMonMdinh,
             isMangVe = isMangVe,
             stt = stt,
@@ -1618,6 +1878,7 @@ object LocalSqliteService {
         refreshTodayPaidCacheInternal(conn)
         val result = mutableListOf<D_FOOD_BAN>()
 
+        val rawPairs = mutableListOf<Pair<D_FOOD_BAN, Long>>()
         conn.prepare(
             """
             SELECT id_ban, ten_ban, loai_san, don_gia_gio, tinh_trang, id_hdon_hien_tai,
@@ -1629,18 +1890,42 @@ object LocalSqliteService {
             """.trimIndent()
         ).use { stmt ->
             while (stmt.step()) {
-                val (san, moLucMs) = readSanRow(stmt)
-                // Cập nhật động tiền giờ nếu đang thuê sân có đơn giá giờ > 0
-                val updatedSan = if (san.tinhTrangStr == "DANG_THUE" && san.donGiaGio > 0L) {
-                    val mins = computeElapsedMinutes(moLucMs, san.tgBatDau)
-                    val tienGio = computeTienGio(san.donGiaGio, mins)
-                    val tienDv = (san.tongTienTamTinh - san.donGiaGio).coerceAtLeast(0L)
-                    san.copy(tongTienTamTinh = maxOf(san.tongTienTamTinh, tienGio + tienDv))
+                rawPairs.add(readSanRow(stmt))
+            }
+        }
+        for ((san, moLucMs) in rawPairs) {
+            val updatedSan = if (san.tinhTrangStr == "DANG_THUE") {
+                val mins = computeElapsedMinutes(moLucMs, san.tgBatDau)
+                val hourly = computeEffectiveTienGioInternal(
+                    conn = conn,
+                    donGiaGioSan = san.donGiaGio,
+                    idMonMdinh = san.idMonMdinh,
+                    tenMonMdinh = san.monMacDinh,
+                    moLucMs = moLucMs,
+                    tgBatDau = san.tgBatDau,
+                    soPhutChoi = mins,
+                    isActiveSession = true
+                )
+                if (hourly.isHourly) {
+                    var tienDv = 0L
+                    val key = if (san.idHdonHienTai > 0L) san.idHdonHienTai else san.idBan
+                    val dvSql = if (san.idHdonHienTai > 0L) {
+                        "SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(id_nvien_huy, 0) = 0"
+                    } else {
+                        "SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_ban = ? AND COALESCE(id_nvien_huy, 0) = 0"
+                    }
+                    conn.prepare(dvSql).use { s ->
+                        s.bindLong(1, key)
+                        if (s.step()) tienDv = s.getLong(0).coerceAtLeast(0L)
+                    }
+                    san.copy(tongTienTamTinh = (hourly.tienGio + tienDv).coerceAtLeast(0L))
                 } else {
                     san
                 }
-                result.add(updatedSan)
+            } else {
+                san
             }
+            result.add(updatedSan)
         }
 
         result.filter { san ->
@@ -1703,6 +1988,147 @@ object LocalSqliteService {
             stmt.bindText(12, viTri)
             stmt.bindText(13, ghiChu)
             stmt.step()
+        }
+        true
+    }
+
+    suspend fun suaSan(
+        idBan: Long,
+        tenBan: String,
+        loaiSan: String,
+        kichThuoc: String = "",
+        soCho: Int = 4,
+        donGiaGio: Long = 0,
+        idMonMdinh: Long = 0,
+        tenMonMdinh: String = "",
+        tenKvuc: String = "",
+        viTri: String = "",
+        stt: Int = 0,
+        isMangVe: Int = 0,
+        ghiChu: String = "",
+        actorUsername: String = ""
+    ): Boolean = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_DANH_MUC)
+        }
+        val cleanTen = tenBan.trim()
+        if (cleanTen.isBlank()) throw Exception("Tên sân / bàn không được để trống!")
+        if (idBan <= 0L) throw Exception("Không xác định được mã bàn cần sửa!")
+
+        var tinhTrang = "TRONG"
+        var idHdonHienTai = 0L
+        var oldMangVe = 0
+        var exists = false
+        conn.prepare("SELECT tinh_trang, id_hdon_hien_tai, is_mangve FROM danh_sach_san WHERE id_ban = ?").use { st ->
+            st.bindLong(1, idBan)
+            if (st.step()) {
+                exists = true
+                tinhTrang = st.getText(0)
+                idHdonHienTai = st.getLong(1)
+                oldMangVe = st.getLong(2).toInt()
+            }
+        }
+        if (!exists) throw Exception("Không tìm thấy bàn/sân cần sửa!")
+
+        val effectiveMangVe = if (tinhTrang == "DANG_THUE") oldMangVe else isMangVe
+        conn.prepare(
+            """
+            UPDATE danh_sach_san
+            SET ten_ban = ?,
+                loai_san = ?,
+                don_gia_gio = ?,
+                ten_kvuc = ?,
+                id_mon_mdinh = ?,
+                ten_mon_mdinh = ?,
+                is_mangve = ?,
+                stt = ?,
+                kich_thuoc = ?,
+                so_cho = ?,
+                vi_tri = ?,
+                ghi_chu = ?
+            WHERE id_ban = ?
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, cleanTen)
+            st.bindText(2, loaiSan)
+            st.bindLong(3, donGiaGio.coerceAtLeast(0L))
+            st.bindText(4, tenKvuc.trim())
+            st.bindLong(5, idMonMdinh.coerceAtLeast(0L))
+            st.bindText(6, tenMonMdinh.trim())
+            st.bindLong(7, effectiveMangVe.toLong())
+            st.bindLong(8, stt.toLong())
+            st.bindText(9, kichThuoc.trim())
+            st.bindLong(10, soCho.coerceAtLeast(1).toLong())
+            st.bindText(11, viTri.trim())
+            st.bindText(12, ghiChu.trim())
+            st.bindLong(13, idBan)
+            st.step()
+        }
+
+        // Nếu bàn đang phục vụ hoặc có lịch đặt trước: đồng bộ tên bàn mới và tính lại tạm tính theo cấu hình giờ mới
+        if (tinhTrang == "DANG_THUE" || tinhTrang == "DAT_TRUOC") {
+            conn.prepare(
+                "UPDATE hoa_don SET ten_ban = ? WHERE id_ban = ? AND tinh_trang IN ('DANG_PHUC_VU', 'DAT_TRUOC')"
+            ).use { st ->
+                st.bindText(1, cleanTen)
+                st.bindLong(2, idBan)
+                st.step()
+            }
+        }
+        if (tinhTrang == "DANG_THUE") {
+            val defaultMon = resolveDefaultMonInternal(conn, idMonMdinh, tenMonMdinh)
+            val newHourlyMonId = if (defaultMon != null && defaultMon.isTinhGio) defaultMon.idFood else 0L
+            if (idHdonHienTai > 0L) {
+                conn.prepare("UPDATE hoa_don SET id_mon_gio = ? WHERE id_hdon = ? AND tinh_trang != 'DA_THANH_TOAN'").use { st ->
+                    st.bindLong(1, newHourlyMonId)
+                    st.bindLong(2, idHdonHienTai)
+                    st.step()
+                }
+            }
+            recalculateSanSummaryInternal(conn, idBan, idHdonHienTai)
+        }
+        true
+    }
+
+    suspend fun xoaSan(
+        idBan: Long,
+        actorUsername: String = ""
+    ): Boolean = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_DANH_MUC)
+        }
+        if (idBan == 900L) {
+            throw Exception("Không thể xóa bàn/quầy khách vãng lai mặc định của hệ thống!")
+        }
+        var tenBan = ""
+        var tinhTrang = ""
+        conn.prepare("SELECT ten_ban, tinh_trang FROM danh_sach_san WHERE id_ban = ?").use { st ->
+            st.bindLong(1, idBan)
+            if (st.step()) {
+                tenBan = st.getText(0)
+                tinhTrang = st.getText(1)
+            }
+        }
+        if (tenBan.isBlank()) throw Exception("Không tìm thấy bàn/sân cần xóa!")
+        if (tinhTrang == "DANG_THUE") {
+            throw Exception("[$tenBan] đang mở phục vụ khách, tuyệt đối không thể xóa!")
+        }
+        if (tinhTrang == "DAT_TRUOC") {
+            throw Exception("[$tenBan] đang có lịch khách đặt trước, không thể xóa!")
+        }
+        var usedHdonCount = 0L
+        conn.prepare("SELECT COUNT(*) FROM hoa_don WHERE id_ban = ?").use { st ->
+            st.bindLong(1, idBan)
+            if (st.step()) usedHdonCount = st.getLong(0)
+        }
+        if (usedHdonCount > 0L) {
+            throw Exception("[$tenBan] đã phát sinh $usedHdonCount hóa đơn lịch sử nên không thể xóa để bảo toàn báo cáo doanh thu! Bạn có thể đổi tên hoặc chỉnh sửa thông tin bàn.")
+        }
+        conn.prepare("DELETE FROM danh_sach_san WHERE id_ban = ?").use { st ->
+            st.bindLong(1, idBan)
+            st.step()
         }
         true
     }
@@ -1966,19 +2392,40 @@ object LocalSqliteService {
         var tenBan = "Bàn $idBan"
         var donGiaGio = 0L
         var isMangVe = 0
-        conn.prepare("SELECT ten_ban, don_gia_gio, is_mangve FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
+        var idMonMdinh = 0L
+        var tenMonMdinh = ""
+        conn.prepare("SELECT ten_ban, don_gia_gio, is_mangve, COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
             stmt.bindLong(1, idBan)
             if (stmt.step()) {
                 tenBan = stmt.getText(0)
                 donGiaGio = stmt.getLong(1)
                 isMangVe = stmt.getLong(2).toInt()
+                idMonMdinh = stmt.getLong(3)
+                tenMonMdinh = stmt.getText(4)
             }
         }
+
+        val defaultMon = resolveDefaultMonInternal(conn, idMonMdinh, tenMonMdinh)
+        val hourlyCalc = computeEffectiveTienGioInternal(
+            conn = conn,
+            donGiaGioSan = donGiaGio,
+            idMonMdinh = idMonMdinh,
+            tenMonMdinh = tenMonMdinh,
+            moLucMs = nowMs,
+            tgBatDau = cleanGio,
+            soPhutChoi = 1L,
+            isActiveSession = true
+        )
+        val initialTienGio = hourlyCalc.tienGio
+        val autoNormalDefaultMon = defaultMon?.takeIf { !it.isTinhGio }
+        val initialSoLuongMon = if (autoNormalDefaultMon != null) 1L else 0L
+        val initialTienDichVu = autoNormalDefaultMon?.donGia?.coerceAtLeast(0L) ?: 0L
+        val initialTamTinh = (initialTienGio + initialTienDichVu).coerceAtLeast(0L)
 
         val defaultGuest = when {
             tenKhach.isNotBlank() -> tenKhach
             isMangVe == 1 -> if (AppConfig.isShopMode) "Khách mua lẻ" else "Khách mang về"
-            donGiaGio == 0L -> "Khách $tenBan"
+            !hourlyCalc.isHourly -> "Khách $tenBan"
             else -> "Khách chơi"
         }
 
@@ -1992,7 +2439,7 @@ object LocalSqliteService {
                 tg_bat_dau = ?,
                 mo_luc_ms = ?,
                 thoi_gian_da_choi = '0h 01m',
-                so_luong_mon = 0,
+                so_luong_mon = ?,
                 tong_tien_tam_tinh = ?,
                 da_tam_thu = 0,
                 da_chot_tinh_tien = 0
@@ -2004,8 +2451,9 @@ object LocalSqliteService {
             stmt.bindText(3, sdt)
             stmt.bindText(4, cleanGio)
             stmt.bindLong(5, nowMs)
-            stmt.bindLong(6, donGiaGio)
-            stmt.bindLong(7, idBan)
+            stmt.bindLong(6, initialSoLuongMon)
+            stmt.bindLong(7, initialTamTinh)
+            stmt.bindLong(8, idBan)
             stmt.step()
         }
 
@@ -2014,8 +2462,8 @@ object LocalSqliteService {
             INSERT INTO hoa_don (
                 id_hdon, id_ban, ten_ban, ngay_dat, gio_bat_dau, gio_ket_thuc,
                 ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, ghi_chu, tinh_trang, created_at, paid_at,
-                da_tam_thu, da_chot_tinh_tien, nguoi_mo
-            ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 0, ?, 'Phục vụ tại máy SQLite', 'DANG_PHUC_VU', ?, 0, 0, 0, ?)
+                da_tam_thu, da_chot_tinh_tien, nguoi_mo, id_mon_gio
+            ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'Phục vụ tại máy SQLite', 'DANG_PHUC_VU', ?, 0, 0, 0, ?, ?)
             """.trimIndent()
         ).use { stmt ->
             stmt.bindLong(1, newHdonId)
@@ -2025,11 +2473,36 @@ object LocalSqliteService {
             stmt.bindText(5, cleanGio)
             stmt.bindText(6, defaultGuest)
             stmt.bindText(7, sdt)
-            stmt.bindLong(8, donGiaGio)
-            stmt.bindLong(9, donGiaGio)
-            stmt.bindLong(10, nowMs)
-            stmt.bindText(11, actorName)
+            stmt.bindLong(8, initialTienGio)
+            stmt.bindLong(9, initialTienDichVu)
+            stmt.bindLong(10, initialTamTinh)
+            stmt.bindLong(11, nowMs)
+            stmt.bindText(12, actorName)
+            stmt.bindLong(13, hourlyCalc.idMonTinhGio)
             stmt.step()
+        }
+
+        // Nếu món mặc định là món dịch vụ/hàng hóa thông thường (không phải món tính giờ theo ca), tự động thêm 1 phần vào hóa đơn
+        if (autoNormalDefaultMon != null) {
+            val idHdct = nextHdctIdInternal(conn)
+            conn.prepare(
+                """
+                INSERT OR REPLACE INTO chi_tiet_mon (
+                    id_hdct, id_hdon, id_ban, id_food, ten_food, dvi_tinh, don_gia, so_luong, thanh_tien, ghi_chu, gia_von_luc_ban, is_kmai, id_kmai, ptram_kmai
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1.0, ?, 'Món mặc định khi mở bàn', ?, 0, 0, 0)
+                """.trimIndent()
+            ).use { stmt ->
+                stmt.bindLong(1, idHdct)
+                stmt.bindLong(2, newHdonId)
+                stmt.bindLong(3, idBan)
+                stmt.bindLong(4, autoNormalDefaultMon.idFood)
+                stmt.bindText(5, autoNormalDefaultMon.tenFood)
+                stmt.bindText(6, autoNormalDefaultMon.dviTinh)
+                stmt.bindLong(7, autoNormalDefaultMon.donGia)
+                stmt.bindLong(8, autoNormalDefaultMon.donGia)
+                stmt.bindLong(9, autoNormalDefaultMon.giaVon)
+                stmt.step()
+            }
         }
 
         newHdonId
@@ -2309,9 +2782,17 @@ object LocalSqliteService {
         val soPhut = if (currentSan.tinhTrangStr == "DANG_THUE") {
             computeElapsedMinutes(moLucMs, currentSan.tgBatDau)
         } else 0L
-        val tienGio = if (currentSan.tinhTrangStr == "DANG_THUE") {
-            computeTienGio(currentSan.donGiaGio, soPhut)
-        } else 0L
+        val hourlyCalc = computeEffectiveTienGioInternal(
+            conn = conn,
+            donGiaGioSan = currentSan.donGiaGio,
+            idMonMdinh = currentSan.idMonMdinh,
+            tenMonMdinh = currentSan.monMacDinh,
+            moLucMs = moLucMs,
+            tgBatDau = currentSan.tgBatDau,
+            soPhutChoi = soPhut,
+            isActiveSession = currentSan.tinhTrangStr == "DANG_THUE"
+        )
+        val tienGio = hourlyCalc.tienGio
         val tienDichVuGoc = items.filter { !it.isKhuyenMaiLine }.sumOf { it.thanhTien }
         val giamGiaKm = items.filter { it.isKhuyenMaiLine }.sumOf { -it.thanhTien }.coerceAtLeast(0L)
         val tienDichVu = (tienDichVuGoc - giamGiaKm).coerceAtLeast(0L)
@@ -2336,7 +2817,10 @@ object LocalSqliteService {
             idKmai = resolvedIdKm,
             tenKhuyenMai = resolvedTenKm,
             tienDichVuGoc = tienDichVuGoc,
-            giamGiaKm = giamGiaKm
+            giamGiaKm = giamGiaKm,
+            idMonTinhGio = hourlyCalc.idMonTinhGio,
+            tenMonTinhGio = hourlyCalc.tenMonTinhGio,
+            moTaTienGio = hourlyCalc.moTaTienGio
         )
     }
 
@@ -2883,21 +3367,26 @@ object LocalSqliteService {
         var tenBan = ""
         var tinhTrang = ""
         var donGiaGio = 0L
-        conn.prepare("SELECT id_hdon_hien_tai, ten_ban, tinh_trang, don_gia_gio FROM danh_sach_san WHERE id_ban = ?").use { st ->
+        var idMonMdinh = 0L
+        var tenMonMdinh = ""
+        conn.prepare("SELECT id_hdon_hien_tai, ten_ban, tinh_trang, don_gia_gio, COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?").use { st ->
             st.bindLong(1, idBan)
             if (st.step()) {
                 idHdon = st.getLong(0)
                 tenBan = st.getText(1)
                 tinhTrang = st.getText(2)
                 donGiaGio = st.getLong(3)
+                idMonMdinh = st.getLong(4)
+                tenMonMdinh = st.getText(5)
             }
         }
         if (tinhTrang != "DANG_THUE" || idHdon <= 0L) {
             throw Exception("Bàn/đơn chưa được mở, không thể tạm thu!")
         }
 
+        val isHourlyTable = donGiaGio > 0L || (resolveDefaultMonInternal(conn, idMonMdinh, tenMonMdinh)?.isTinhGio == true)
         // Với Bàn ăn / Cà phê / Đơn Shop (không tính tiền giờ theo phút), chặn Tạm thu vượt số tiền còn phải thu của đơn
-        if (donGiaGio <= 0L) {
+        if (!isHourlyTable) {
             var tongTienMon = 0L
             conn.prepare("SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
                 st.bindLong(1, idHdon)
@@ -3054,9 +3543,11 @@ object LocalSqliteService {
         var khach = ""
         var sdt = ""
         var daChotSan = 0
+        var idMonMdinh = 0L
+        var tenMonMdinh = ""
 
         conn.prepare(
-            "SELECT id_hdon_hien_tai, ten_ban, don_gia_gio, mo_luc_ms, tg_bat_dau, khach_dang_thue, sdt_khach, COALESCE(da_chot_tinh_tien, 0) FROM danh_sach_san WHERE id_ban = ?"
+            "SELECT id_hdon_hien_tai, ten_ban, don_gia_gio, mo_luc_ms, tg_bat_dau, khach_dang_thue, sdt_khach, COALESCE(da_chot_tinh_tien, 0), COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?"
         ).use { stmt ->
             stmt.bindLong(1, idBan)
             if (stmt.step()) {
@@ -3068,6 +3559,8 @@ object LocalSqliteService {
                 khach = stmt.getText(5)
                 sdt = stmt.getText(6)
                 daChotSan = stmt.getLong(7).toInt()
+                idMonMdinh = stmt.getLong(8)
+                tenMonMdinh = stmt.getText(9)
             }
         }
         var daChotHdon = 0
@@ -3114,7 +3607,17 @@ object LocalSqliteService {
         val nowMs = Clock.System.now().toEpochMilliseconds()
         val gioRa = currentTimeHHmm()
         val phut = computeElapsedMinutes(moLucMs, tgBatDau)
-        val tienGio = computeTienGio(donGiaGio, phut)
+        val hourlyCalc = computeEffectiveTienGioInternal(
+            conn = conn,
+            donGiaGioSan = donGiaGio,
+            idMonMdinh = idMonMdinh,
+            tenMonMdinh = tenMonMdinh,
+            moLucMs = moLucMs,
+            tgBatDau = tgBatDau,
+            soPhutChoi = phut,
+            isActiveSession = true
+        )
+        val tienGio = hourlyCalc.tienGio
 
         var txCommitted = false
         conn.execSQL("BEGIN IMMEDIATE TRANSACTION;")
@@ -3172,7 +3675,8 @@ object LocalSqliteService {
                     SET gio_ket_thuc = ?, tien_gio = ?, tien_dich_vu = ?, tong_tien = ?,
                         giam_gia = ?, ten_khuyen_mai = ?, id_kmai = ?,
                         tinh_trang = 'DA_THANH_TOAN', paid_at = ?, ngay_dat = ?,
-                        da_tam_thu = ?, hinh_thuc_tt = ?, nguoi_thu_tien = ?, tai_khoan_thu = ?
+                        da_tam_thu = ?, hinh_thuc_tt = ?, nguoi_thu_tien = ?, tai_khoan_thu = ?,
+                        id_mon_gio = ?
                     WHERE id_hdon = ?
                     """.trimIndent()
                 ).use { stmt ->
@@ -3189,7 +3693,8 @@ object LocalSqliteService {
                     stmt.bindText(11, cleanHt)
                     stmt.bindText(12, nvTen)
                     stmt.bindText(13, nvTk)
-                    stmt.bindLong(14, idHdon)
+                    stmt.bindLong(14, hourlyCalc.idMonTinhGio)
+                    stmt.bindLong(15, idHdon)
                     stmt.step()
                 }
             } else {
@@ -3199,8 +3704,8 @@ object LocalSqliteService {
                         id_hdon, id_ban, ten_ban, ngay_dat, gio_bat_dau, gio_ket_thuc,
                         ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, giam_gia, ten_khuyen_mai, id_kmai,
                         ghi_chu, tinh_trang, created_at, paid_at,
-                        da_tam_thu, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?)
+                        da_tam_thu, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, id_mon_gio
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 ).use { stmt ->
                     stmt.bindLong(1, idHdon)
@@ -3223,6 +3728,7 @@ object LocalSqliteService {
                     stmt.bindText(18, cleanHt)
                     stmt.bindText(19, nvTen)
                     stmt.bindText(20, nvTk)
+                    stmt.bindLong(21, hourlyCalc.idMonTinhGio)
                     stmt.step()
                 }
             }
@@ -3887,35 +4393,41 @@ object LocalSqliteService {
                    sl_ton, sl_toi_thieu, ten_ncc, quan_ly_ton, ma_vach, bao_hanh_thang, co_hsd, id_ncc, gia_dong, hinh_anh"""
 
     internal fun getMonByIdInternal(conn: SQLiteConnection, idFood: Long): D_FOOD_MON? {
-        conn.prepare(
+        val base = conn.prepare(
             "SELECT $MON_SELECT_COLUMNS FROM mon_dich_vu WHERE id_food = ?"
         ).use { st ->
             st.bindLong(1, idFood)
-            return if (st.step()) readMonRow(st) else null
-        }
+            if (st.step()) readMonRow(st) else null
+        } ?: return null
+        return if (base.khungGio != 0) base.copy(danhSachCa = loadMonKhungGioByFoodInternal(conn, idFood)) else base
     }
 
     /** Tìm mặt hàng theo mã vạch / mã hàng (phục vụ quét mã khi nhập & bán) */
     internal fun findMonByCodeInternal(conn: SQLiteConnection, code: String): D_FOOD_MON? {
         val c = code.trim()
         if (c.isBlank()) return null
-        conn.prepare(
+        val base = conn.prepare(
             "SELECT $MON_SELECT_COLUMNS FROM mon_dich_vu WHERE (ma_vach != '' AND ma_vach = ?) OR (ma_food != '' AND ma_food = ?) LIMIT 1"
         ).use { st ->
             st.bindText(1, c)
             st.bindText(2, c)
-            return if (st.step()) readMonRow(st) else null
-        }
+            if (st.step()) readMonRow(st) else null
+        } ?: return null
+        return if (base.khungGio != 0) base.copy(danhSachCa = loadMonKhungGioByFoodInternal(conn, base.idFood)) else base
     }
 
     internal fun getAllMonInternal(conn: SQLiteConnection): List<D_FOOD_MON> {
-        val list = mutableListOf<D_FOOD_MON>()
+        val rawList = mutableListOf<D_FOOD_MON>()
         conn.prepare(
             "SELECT $MON_SELECT_COLUMNS FROM mon_dich_vu ORDER BY favourite DESC, ten_food ASC"
         ).use { st ->
-            while (st.step()) list.add(readMonRow(st))
+            while (st.step()) rawList.add(readMonRow(st))
         }
-        return list
+        if (rawList.none { it.khungGio != 0 }) return rawList
+        val shiftMap = loadAllMonKhungGioMapInternal(conn)
+        return rawList.map { m ->
+            if (m.khungGio != 0) m.copy(danhSachCa = shiftMap[m.idFood] ?: emptyList()) else m
+        }
     }
 
     suspend fun getListMonDichVu(search: String = ""): List<D_FOOD_MON> = withDbIo {
@@ -3947,6 +4459,7 @@ object LocalSqliteService {
         quanLyTon: Int = 1,
         giaDong: Boolean = false,
         hinhAnh: String = "",
+        danhSachCa: List<D_FOOD_MON_CA> = emptyList(),
         actorUsername: String = "",
         actorName: String = ""
     ): Boolean = dbMutex.withLock {
@@ -3978,9 +4491,13 @@ object LocalSqliteService {
             tenNcc = tenNcc.trim(),
             quanLyTon = quanLyTon,
             giaDong = if (giaDong) 1 else 0,
-            hinhAnh = savedImage
+            hinhAnh = savedImage,
+            danhSachCa = if (khungGio) danhSachCa else emptyList()
         )
         upsertMonInternal(conn, mon, maFood)
+        if (khungGio && danhSachCa.isEmpty()) {
+            replaceMonKhungGioInternal(conn, idFood, emptyList())
+        }
         if (com.kitsoft.quanlysan.config.OperatingMode.demTon && quanLyTon != 0 && cleanTon > 0.0) {
             LocalKhoService.insertPhieuInternal(
                 conn = conn,
@@ -4016,6 +4533,7 @@ object LocalSqliteService {
         quanLyTon: Int = -1,
         giaDong: Boolean = false,
         hinhAnh: String? = null,
+        danhSachCa: List<D_FOOD_MON_CA>? = null,
         actorUsername: String = ""
     ): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
@@ -4057,37 +4575,96 @@ object LocalSqliteService {
             stmt.bindLong(14, idFood)
             stmt.step()
         }
+        if (!khungGio) {
+            replaceMonKhungGioInternal(conn, idFood, emptyList())
+        } else if (danhSachCa != null) {
+            replaceMonKhungGioInternal(conn, idFood, danhSachCa)
+        }
+        // Nếu tên món được đổi và có bàn đang gán món này làm món mặc định theo id_mon_mdinh, đồng bộ luôn ten_mon_mdinh
+        conn.prepare("UPDATE danh_sach_san SET ten_mon_mdinh = ? WHERE id_mon_mdinh = ?").use { st ->
+            st.bindText(1, tenFood.trim())
+            st.bindLong(2, idFood)
+            st.step()
+        }
         true
     }
 
     suspend fun xoaMonDichVu(idFood: Long): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
-        // Kiểm tra món có đang nằm trong bàn đang mở không
+        val existing = getMonByIdInternal(conn, idFood)
+        val tenMon = existing?.tenFood?.ifBlank { "Món #$idFood" } ?: "Món #$idFood"
+
+        // 1. Ràng buộc TUYỆT ĐỐI: Món đã từng phát sinh trong bất kỳ chi tiết hóa đơn nào (đang mở, đã thu tiền, đặt trước hoặc đã hủy) đều không cho xóa
+        var usedInOrderCount = 0L
+        conn.prepare("SELECT COUNT(*) FROM chi_tiet_mon WHERE id_food = ?").use { stmt ->
+            stmt.bindLong(1, idFood)
+            if (stmt.step()) usedInOrderCount = stmt.getLong(0)
+        }
+        if (usedInOrderCount > 0L) {
+            throw Exception(
+                "Món [$tenMon] đã được sử dụng trong $usedInOrderCount dòng hóa đơn/lịch sử bán hàng nên tuyệt đối không thể xóa để bảo toàn dữ liệu doanh thu!"
+            )
+        }
+
+        // 2. Ràng buộc TUYỆT ĐỐI: Món tính giờ đã từng được sử dụng để tính tiền giờ trên hóa đơn (hoa_don.id_mon_gio)
+        var usedAsHourlyCount = 0L
+        conn.prepare("SELECT COUNT(*) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) = ?").use { stmt ->
+            stmt.bindLong(1, idFood)
+            if (stmt.step()) usedAsHourlyCount = stmt.getLong(0)
+        }
+        if (usedAsHourlyCount > 0L) {
+            throw Exception(
+                "Món [$tenMon] đã được sử dụng để tính tiền giờ trong $usedAsHourlyCount hóa đơn nên tuyệt đối không thể xóa!"
+            )
+        }
+
+        // 3. Ràng buộc cấu hình Bàn/Sân: Đang được gán làm món mặc định trên bất kỳ bàn/sân nào
+        val linkedTables = mutableListOf<String>()
         conn.prepare(
             """
-            SELECT COUNT(*) FROM chi_tiet_mon ct
-            INNER JOIN danh_sach_san s ON s.id_hdon_hien_tai = ct.id_hdon
-            WHERE ct.id_food = ? AND s.tinh_trang = 'DANG_THUE' AND COALESCE(ct.id_nvien_huy, 0) = 0
+            SELECT ten_ban FROM danh_sach_san
+            WHERE id_mon_mdinh = ?
+               OR (COALESCE(id_mon_mdinh, 0) = 0 AND ten_mon_mdinh != '' AND LOWER(TRIM(ten_mon_mdinh)) = LOWER(TRIM(?)))
             """.trimIndent()
         ).use { stmt ->
             stmt.bindLong(1, idFood)
-            if (stmt.step() && stmt.getLong(0) > 0L) {
-                throw Exception("Món này đang được phục vụ tại bàn đang mở, không thể xóa!")
-            }
+            stmt.bindText(2, existing?.tenFood.orEmpty())
+            while (stmt.step()) linkedTables.add(stmt.getText(0))
+        }
+        if (linkedTables.isNotEmpty()) {
+            val previewNames = linkedTables.take(3).joinToString(", ")
+            val more = if (linkedTables.size > 3) " (+${linkedTables.size - 3} bàn khác)" else ""
+            throw Exception(
+                "Món [$tenMon] đang được chọn làm món mặc định tại [$previewNames$more], không thể xóa! Vui lòng gỡ món mặc định khỏi bàn trước."
+            )
         }
 
-        val existing = getMonByIdInternal(conn, idFood)
+        // 4. Ràng buộc lịch sử Kho & Tồn kho: Đã phát sinh phiếu xuất/nhập/kiểm kê kho hoặc đang còn tồn kho
+        var usedInPhieuKhoCount = 0L
+        conn.prepare("SELECT COUNT(*) FROM phieu_kho WHERE COALESCE(id_food, 0) = ?").use { stmt ->
+            stmt.bindLong(1, idFood)
+            if (stmt.step()) usedInPhieuKhoCount = stmt.getLong(0)
+        }
+        if (usedInPhieuKhoCount > 0L) {
+            throw Exception(
+                "Mặt hàng [$tenMon] đã phát sinh $usedInPhieuKhoCount phiếu xuất/nhập kho nên tuyệt đối không thể xóa để bảo toàn sổ kho!"
+            )
+        }
+
         if (existing != null &&
             com.kitsoft.quanlysan.config.OperatingMode.demTon &&
             existing.quanLyTon != 0 &&
             existing.slTon > 0.0001
         ) {
             throw Exception(
-                "Mặt hàng [${existing.tenFood}] vẫn còn tồn kho (${formatSo(existing.slTon)} ${existing.dviTinh}). " +
-                    "Vui lòng vào menu Tồn kho để xuất kho / kiểm kê về 0 trước khi xóa!"
+                "Mặt hàng [$tenMon] vẫn còn tồn kho (${formatSo(existing.slTon)} ${existing.dviTinh}), không thể xóa!"
             )
         }
 
+        conn.prepare("DELETE FROM mon_khung_gio WHERE id_food = ?").use { stmt ->
+            stmt.bindLong(1, idFood)
+            stmt.step()
+        }
         conn.prepare("DELETE FROM thanh_phan_mon WHERE id_food = ?").use { stmt ->
             stmt.bindLong(1, idFood)
             stmt.step()
@@ -4788,7 +5365,9 @@ object LocalSqliteService {
             val sanDonGiaGio: Long,
             val sanMoLucMs: Long,
             val sanTgBd: String,
-            val sanTinhTrang: String
+            val sanTinhTrang: String,
+            val sanIdMonMdinh: Long,
+            val sanTenMonMdinh: String
         )
 
         val rawUnpaidCalc = mutableListOf<RawUnpaidCalcInv>()
@@ -4799,7 +5378,8 @@ object LocalSqliteService {
                    COALESCE(h.tien_gio, 0), COALESCE(h.tong_tien, 0),
                    COALESCE(h.giam_gia, 0), COALESCE(h.id_kmai, 0), COALESCE(h.ten_khuyen_mai, ''),
                    COALESCE(h.nguoi_tinh_tien, ''),
-                   COALESCE(s.don_gia_gio, 0), COALESCE(s.mo_luc_ms, 0), COALESCE(s.tg_bat_dau, ''), COALESCE(s.tinh_trang, '')
+                   COALESCE(s.don_gia_gio, 0), COALESCE(s.mo_luc_ms, 0), COALESCE(s.tg_bat_dau, ''), COALESCE(s.tinh_trang, ''),
+                   COALESCE(s.id_mon_mdinh, 0), COALESCE(s.ten_mon_mdinh, '')
             FROM hoa_don h
             LEFT JOIN danh_sach_san s ON s.id_hdon_hien_tai = h.id_hdon
             WHERE h.tinh_trang != 'DA_THANH_TOAN'
@@ -4832,7 +5412,9 @@ object LocalSqliteService {
                         sanDonGiaGio = st.getLong(13),
                         sanMoLucMs = st.getLong(14),
                         sanTgBd = st.getText(15),
-                        sanTinhTrang = st.getText(16)
+                        sanTinhTrang = st.getText(16),
+                        sanIdMonMdinh = st.getLong(17),
+                        sanTenMonMdinh = st.getText(18)
                     )
                 )
             }
@@ -4889,6 +5471,19 @@ object LocalSqliteService {
         var tienMat = 0L
         var chuyenKhoan = 0L
 
+        val printSummaryByHdon = mutableMapOf<Long, Pair<Int, String>>()
+        conn.prepare(
+            """
+            SELECT id_hdon, COUNT(*), MAX(thoi_gian_in)
+            FROM hoa_don_lich_su_in
+            GROUP BY id_hdon
+            """.trimIndent()
+        ).use { st ->
+            while (st.step()) {
+                printSummaryByHdon[st.getLong(0)] = st.getLong(1).toInt() to st.getText(2)
+            }
+        }
+
         val invoiceRows = rawInvoices.map { inv ->
             val items = itemsByHdon[inv.idHdon] ?: emptyList()
             val kmSumFromLines = items.filter { it.isKhuyenMaiLine }.sumOf { -it.thanhTien }.coerceAtLeast(0L)
@@ -4915,6 +5510,7 @@ object LocalSqliteService {
                 acc.dtThuc += inv.tongTien
             }
 
+            val printMeta = printSummaryByHdon[inv.idHdon]
             PaidInvoiceReportRow(
                 idHdon = inv.idHdon,
                 idBan = inv.idBan,
@@ -4934,6 +5530,8 @@ object LocalSqliteService {
                 hinhThucTt = inv.hinhThucTt,
                 nguoiThuTien = inv.nguoiThu,
                 taiKhoanThu = inv.tkThu,
+                soLanIn = printMeta?.first ?: 0,
+                lanInCuoiLuc = printMeta?.second.orEmpty(),
                 items = items
             )
         }
@@ -4997,13 +5595,23 @@ object LocalSqliteService {
             val resolvedGiam = maxOf(inv.giamGia, kmSumFromLines)
             val resolvedIdKm = if (inv.idKmai > 0L) inv.idKmai else (items.firstOrNull { it.isKhuyenMaiLine }?.idKmai ?: 0L)
             val liveTienGio = if (inv.sanTinhTrang == "DANG_THUE") {
-                computeTienGio(inv.sanDonGiaGio, computeElapsedMinutes(inv.sanMoLucMs, inv.sanTgBd))
+                computeEffectiveTienGioInternal(
+                    conn = conn,
+                    donGiaGioSan = inv.sanDonGiaGio,
+                    idMonMdinh = inv.sanIdMonMdinh,
+                    tenMonMdinh = inv.sanTenMonMdinh,
+                    moLucMs = inv.sanMoLucMs,
+                    tgBatDau = inv.sanTgBd,
+                    soPhutChoi = computeElapsedMinutes(inv.sanMoLucMs, inv.sanTgBd),
+                    isActiveSession = true
+                ).tienGio
             } else inv.tienGioDb
             val tienDvGoc = items.filter { !it.isKhuyenMaiLine }.sumOf { it.thanhTien }
             val tienTruocKm = liveTienGio + tienDvGoc
             val pendingTotal = (tienTruocKm - resolvedGiam).coerceAtLeast(0L).let {
                 if (it > 0L) it else inv.tongTienDb
             }
+            val printMeta = printSummaryByHdon[inv.idHdon]
             PaidInvoiceReportRow(
                 idHdon = inv.idHdon,
                 idBan = inv.idBan,
@@ -5026,6 +5634,8 @@ object LocalSqliteService {
                 daThuTien = false,
                 daChotTinhTien = true,
                 nguoiTinhTien = inv.nguoiTinhTien,
+                soLanIn = printMeta?.first ?: 0,
+                lanInCuoiLuc = printMeta?.second.orEmpty(),
                 items = items
             )
         }
@@ -5354,6 +5964,7 @@ object LocalSqliteService {
                 conn.execSQL("DELETE FROM chi_tiet_mon;")
                 conn.execSQL("DELETE FROM hoa_don;")
                 conn.execSQL("DELETE FROM danh_sach_san;")
+                conn.execSQL("DELETE FROM mon_khung_gio;")
                 conn.execSQL("DELETE FROM mon_dich_vu;")
             }
 
@@ -6408,12 +7019,22 @@ object LocalSqliteService {
         targetModel: BusinessModel,
         mapShopStockToVatTu: Boolean = true,
         createTablesCount: Int = 8,
-        defaultHourlyPrice: Long = 60_000L
-    ): SqliteDbStats = dbMutex.withLock {
+        defaultHourlyPrice: Long = 60_000L,
+        loadSamplePresetFromJson: Boolean = false
+    ): SqliteDbStats {
+        runCatching { BusinessPresetLoader.preloadPreset(targetModel, forceReload = true) }
+        return dbMutex.withLock {
         val conn = getOrOpenConnection()
         val allMons = getAllMonInternal(conn)
 
-        if (targetModel != BusinessModel.SHOP_BAN_HANG && mapShopStockToVatTu) {
+        if (loadSamplePresetFromJson) {
+            insertPresetDataInternal(conn, targetModel, clearExisting = false)
+            if (!targetModel.isRetailShop) {
+                runCatching { LocalKhoService.seedKhoIfNeeded(conn, force = false) }
+            }
+        }
+
+        if (!targetModel.isRetailShop && mapShopStockToVatTu) {
             // Chuyển từ Shop -> Cafe / Sân: ánh xạ các mặt hàng đang quản lý tồn 1-1 sang Vật tư + Công thức định lượng 1-1
             allMons.filter { it.coQuanLyTon && (it.slTon > 0.0 || it.giaVon > 0L) }.forEach { mon ->
                 val vtuId = 50_000L + mon.idFood
@@ -6444,8 +7065,8 @@ object LocalSqliteService {
                     st.step()
                 }
             }
-        } else if (targetModel == BusinessModel.SHOP_BAN_HANG) {
-            // Chuyển sang Shop: đồng bộ ngược tồn 1-1 từ vat_tu nếu có liên kết 1-1
+        } else if (targetModel.isRetailShop) {
+            // Chuyển sang Shop bán lẻ: đồng bộ ngược tồn 1-1 từ vat_tu nếu có liên kết 1-1
             conn.prepare(
                 """
                 SELECT tp.id_food, vt.sl_ton, vt.don_gia
@@ -6471,7 +7092,7 @@ object LocalSqliteService {
         }
 
         // Khởi tạo sơ đồ Bàn / Sân nếu chuyển sang Cafe / Sân mà chưa có bàn thường nào ngoài bàn 900
-        if (targetModel != BusinessModel.SHOP_BAN_HANG && createTablesCount > 0) {
+        if (!targetModel.isRetailShop && !loadSamplePresetFromJson && createTablesCount > 0) {
             var normalTableCount = 0
             conn.prepare("SELECT COUNT(*) FROM danh_sach_san WHERE id_ban != 900 AND COALESCE(is_mangve, 0) = 0").use { st ->
                 if (st.step()) normalTableCount = st.getLong(0).toInt()
@@ -6514,6 +7135,7 @@ object LocalSqliteService {
 
         PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
         readStatsInternal(conn)
+        }
     }
 
     suspend fun chotTonDauKyNhanh(
@@ -6595,5 +7217,195 @@ object LocalSqliteService {
         }
         PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
         updated
+    }
+
+    /**
+     * Ghi nhận 1..N phiếu in cho cùng ID_HDON vào bảng hoa_don_lich_su_in và trả về các dòng vừa cấp STT in.
+     * Quy tắc đánh nhãn Liên:
+     * - Nếu cấp từ 2 phiếu trở lên trong lượt in HOẶC STT in > 1 (đã có lượt in trước đó) -> "Liên <stt_in>".
+     * - Nếu tổng cộng chỉ có duy nhất 1 lượt (stt_in == 1 và copies == 1) -> "" (không làm rối bill đơn lẻ).
+     */
+    suspend fun recordHoaDonPrintBatch(
+        idHdon: Long,
+        idBan: Long = 0L,
+        copies: Int = 1,
+        loaiPhieu: String = "TAM_TINH",
+        hinhThucIn: String = "",
+        soBanMayIn: String = "",
+        actorUsername: String = "",
+        actorName: String = ""
+    ): List<HoaDonPrintLogRow> = dbMutex.withLock {
+        val safeCopies = copies.coerceIn(1, 10)
+        val conn = getOrOpenConnection()
+
+        var resolvedHdonId = idHdon
+        if (resolvedHdonId <= 0L && idBan > 0L) {
+            conn.prepare("SELECT id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { st ->
+                st.bindLong(1, idBan)
+                if (st.step()) resolvedHdonId = st.getLong(0)
+            }
+            if (resolvedHdonId <= 0L) {
+                conn.prepare(
+                    "SELECT id_hdon FROM hoa_don WHERE id_ban = ? ORDER BY COALESCE(NULLIF(paid_at, 0), created_at) DESC, id_hdon DESC LIMIT 1"
+                ).use { st ->
+                    st.bindLong(1, idBan)
+                    if (st.step()) resolvedHdonId = st.getLong(0)
+                }
+            }
+        }
+        if (resolvedHdonId <= 0L) {
+            return@withLock (1..safeCopies).map { idx ->
+                HoaDonPrintLogRow(
+                    idIn = 0L,
+                    idHdon = 0L,
+                    sttIn = idx,
+                    lienLabel = if (safeCopies > 1) "Liên $idx" else "",
+                    loaiPhieu = loaiPhieu,
+                    hinhThucIn = hinhThucIn,
+                    soBanMayIn = soBanMayIn
+                )
+            }
+        }
+
+        val (_, nvTk, nvTen) = resolveActorInternal(conn, 0L, actorUsername, actorName)
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val timeDisplay = currentDateTimeDisplay()
+        var currentMaxStt = 0
+        conn.prepare("SELECT COALESCE(MAX(stt_in), 0) FROM hoa_don_lich_su_in WHERE id_hdon = ?").use { st ->
+            st.bindLong(1, resolvedHdonId)
+            if (st.step()) currentMaxStt = st.getLong(0).toInt()
+        }
+
+        val results = mutableListOf<HoaDonPrintLogRow>()
+        val needLienLabel = safeCopies > 1 || currentMaxStt > 0
+        val cleanLoai = loaiPhieu.trim().ifBlank { "TAM_TINH" }
+        val cleanFormat = hinhThucIn.trim()
+        val cleanTarget = soBanMayIn.trim()
+
+        for (i in 1..safeCopies) {
+            val sttIn = currentMaxStt + i
+            val lien = if (needLienLabel) "Liên $sttIn" else ""
+            conn.prepare(
+                """
+                INSERT INTO hoa_don_lich_su_in (
+                    id_hdon, stt_in, lien_label, loai_phieu, hinh_thuc_in,
+                    so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent()
+            ).use { st ->
+                st.bindLong(1, resolvedHdonId)
+                st.bindLong(2, sttIn.toLong())
+                st.bindText(3, lien)
+                st.bindText(4, cleanLoai)
+                st.bindText(5, cleanFormat)
+                st.bindText(6, cleanTarget)
+                st.bindText(7, nvTen)
+                st.bindText(8, nvTk)
+                st.bindText(9, timeDisplay)
+                st.bindLong(10, nowMs)
+                st.step()
+            }
+            var insertedId = 0L
+            conn.prepare("SELECT last_insert_rowid()").use { st ->
+                if (st.step()) insertedId = st.getLong(0)
+            }
+            results.add(
+                HoaDonPrintLogRow(
+                    idIn = insertedId,
+                    idHdon = resolvedHdonId,
+                    sttIn = sttIn,
+                    lienLabel = lien,
+                    loaiPhieu = cleanLoai,
+                    hinhThucIn = cleanFormat,
+                    soBanMayIn = cleanTarget,
+                    nguoiIn = nvTen,
+                    taiKhoanIn = nvTk,
+                    thoiGianIn = timeDisplay,
+                    inLucMs = nowMs
+                )
+            )
+        }
+        results
+    }
+
+    /**
+     * Truy vấn lịch sử in hóa đơn từ bảng hoa_don_lich_su_in (theo ID_HDON cụ thể hoặc trong khoảng thời gian).
+     */
+    suspend fun getLichSuInHoaDon(
+        idHdon: Long = 0L,
+        fromEpochMs: Long = 0L,
+        toEpochMs: Long = Long.MAX_VALUE,
+        limit: Int = 300
+    ): List<HoaDonPrintLogRow> = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        val list = mutableListOf<HoaDonPrintLogRow>()
+        val safeLimit = limit.coerceIn(1, 1000)
+        if (idHdon > 0L) {
+            conn.prepare(
+                """
+                SELECT id_in, id_hdon, stt_in, lien_label, loai_phieu, hinh_thuc_in,
+                       so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms
+                FROM hoa_don_lich_su_in
+                WHERE id_hdon = ?
+                ORDER BY stt_in ASC, id_in ASC
+                LIMIT ?
+                """.trimIndent()
+            ).use { st ->
+                st.bindLong(1, idHdon)
+                st.bindLong(2, safeLimit.toLong())
+                while (st.step()) {
+                    list.add(
+                        HoaDonPrintLogRow(
+                            idIn = st.getLong(0),
+                            idHdon = st.getLong(1),
+                            sttIn = st.getLong(2).toInt(),
+                            lienLabel = st.getText(3),
+                            loaiPhieu = st.getText(4),
+                            hinhThucIn = st.getText(5),
+                            soBanMayIn = st.getText(6),
+                            nguoiIn = st.getText(7),
+                            taiKhoanIn = st.getText(8),
+                            thoiGianIn = st.getText(9),
+                            inLucMs = st.getLong(10)
+                        )
+                    )
+                }
+            }
+        } else {
+            conn.prepare(
+                """
+                SELECT p.id_in, p.id_hdon, p.stt_in, p.lien_label, p.loai_phieu, p.hinh_thuc_in,
+                       COALESCE(NULLIF(p.so_ban_may_in, ''), COALESCE(h.ten_ban, '')) AS ban_label,
+                       p.nguoi_in, p.tai_khoan_in, p.thoi_gian_in, p.in_luc_ms
+                FROM hoa_don_lich_su_in p
+                LEFT JOIN hoa_don h ON h.id_hdon = p.id_hdon
+                WHERE p.in_luc_ms >= ? AND p.in_luc_ms <= ?
+                ORDER BY p.in_luc_ms DESC, p.id_in DESC
+                LIMIT ?
+                """.trimIndent()
+            ).use { st ->
+                st.bindLong(1, fromEpochMs)
+                st.bindLong(2, toEpochMs)
+                st.bindLong(3, safeLimit.toLong())
+                while (st.step()) {
+                    list.add(
+                        HoaDonPrintLogRow(
+                            idIn = st.getLong(0),
+                            idHdon = st.getLong(1),
+                            sttIn = st.getLong(2).toInt(),
+                            lienLabel = st.getText(3),
+                            loaiPhieu = st.getText(4),
+                            hinhThucIn = st.getText(5),
+                            soBanMayIn = st.getText(6),
+                            nguoiIn = st.getText(7),
+                            taiKhoanIn = st.getText(8),
+                            thoiGianIn = st.getText(9),
+                            inLucMs = st.getLong(10)
+                        )
+                    )
+                }
+            }
+        }
+        list
     }
 }

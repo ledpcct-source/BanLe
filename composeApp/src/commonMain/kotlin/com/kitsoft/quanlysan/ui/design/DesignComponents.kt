@@ -533,7 +533,8 @@ fun KpiMetricCard(
     onClick: (() -> Unit)? = null
 ) {
     val windowInfo = LocalWindowSizeInfo.current
-    val pad = if (windowInfo.isFoldableCover) 9.dp else if (windowInfo.isPhone) 11.dp else 13.dp
+    val hPad = if (windowInfo.isFoldableCover) 7.dp else if (windowInfo.isPhone) 9.dp else 10.dp
+    val vPad = if (windowInfo.isFoldableCover) 5.dp else 7.dp
     PosCard(
         modifier = modifier,
         onClick = onClick,
@@ -541,34 +542,59 @@ fun KpiMetricCard(
         borderWidth = 1.dp,
         elevation = 0.dp
     ) {
-        Column(modifier = Modifier.padding(pad), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(if (windowInfo.isFoldableCover) 24.dp else 28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accentColor.copy(alpha = 0.11f)),
-                    contentAlignment = Alignment.Center
-                ) { Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp)) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad, vertical = vPad),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (windowInfo.isFoldableCover) 22.dp else 26.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(accentColor.copy(alpha = 0.11f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp))
             }
-            Text(
-                text = value,
-                fontSize = if (windowInfo.isFoldableCover) 15.5.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = if (windowInfo.isFoldableCover) 10.5.sp else 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!subtitle.isNullOrBlank() && !windowInfo.isCompactScreen) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 10.sp,
+                            color = PosColors.TextMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = value,
+                    fontSize = if (windowInfo.isFoldableCover) 13.5.sp else if (windowInfo.isPhone) 14.5.sp else 15.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -590,37 +616,110 @@ fun PosSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    height: Dp = 38.dp
 ) {
     Surface(
-        modifier = modifier.height(44.dp),
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.height(height),
+        shape = RoundedCornerShape(9.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Search, contentDescription = null, tint = PosColors.TextMuted, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(8.dp))
+        Row(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = PosColors.TextMuted, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    Text(placeholder, fontSize = 13.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(placeholder, fontSize = 12.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface),
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.Clear, contentDescription = "Xóa", tint = PosColors.TextMuted, modifier = Modifier.size(16.dp))
+                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Default.Clear, contentDescription = "Xóa", tint = PosColors.TextMuted, modifier = Modifier.size(15.dp))
                 }
             }
         }
     }
+}
+
+// =============================================================================
+// BẢNG DỮ LIỆU QUẢN LÝ GỌN CHUẨN "BÁN LẸ" (COMPACT MATERIAL DATA TABLE)
+// =============================================================================
+
+@Composable
+fun PosDataTableCard(
+    modifier: Modifier = Modifier,
+    headerContent: @Composable RowScope.() -> Unit,
+    bodyContent: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(11.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = headerContent
+            )
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            bodyContent()
+        }
+    }
+}
+
+@Composable
+fun PosTableHeaderCell(
+    text: String,
+    modifier: Modifier,
+    align: TextAlign = TextAlign.Start
+) {
+    Text(
+        text = text,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = align,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(end = 6.dp)
+    )
+}
+
+@Composable
+fun PosTableBodyCell(
+    text: String,
+    modifier: Modifier,
+    align: TextAlign = TextAlign.Start,
+    bold: Boolean = false,
+    color: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Text(
+        text = text,
+        fontSize = 12.5.sp,
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        color = color,
+        textAlign = align,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(end = 6.dp)
+    )
 }
 
 @Composable

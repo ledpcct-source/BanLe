@@ -365,6 +365,191 @@ class SanApiClient(
         }
     }
 
+    suspend fun suaSan(
+        idBan: Long,
+        tenBan: String,
+        loaiSan: String,
+        kichThuoc: String = "",
+        soCho: Int = 4,
+        donGiaGio: Long = 0,
+        idMonMdinh: Long = 0,
+        tenMonMdinh: String = "",
+        tenKvuc: String = "",
+        viTri: String = "",
+        stt: Int = 0,
+        isMangVe: Int = 0,
+        ghiChu: String = ""
+    ): Result<Boolean> {
+        return runCatching {
+            val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
+            if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
+                val ok = LocalSqliteService.suaSan(
+                    idBan = idBan,
+                    tenBan = tenBan,
+                    loaiSan = loaiSan,
+                    kichThuoc = kichThuoc,
+                    soCho = soCho,
+                    donGiaGio = donGiaGio,
+                    idMonMdinh = idMonMdinh,
+                    tenMonMdinh = tenMonMdinh,
+                    tenKvuc = tenKvuc,
+                    viTri = viTri,
+                    stt = stt,
+                    isMangVe = isMangVe,
+                    ghiChu = ghiChu,
+                    actorUsername = actor?.tenDangNhap.orEmpty()
+                )
+                if (ok) PosChangeBus.bump(PosChangeBus.SCOPE_SAN, remote = false)
+                lastDebugResponse = "[SQLite UPDATE danh_sach_san] Đã cập nhật bàn #$idBan ('$tenBan')"
+                return@runCatching ok
+            }
+            if (AppConfig.serverType == ServerType.MAY_QUAY) {
+                val elem = PosLanClient.call(
+                    "suaSan",
+                    buildJsonObject {
+                        put("idBan", idBan)
+                        put("tenBan", tenBan)
+                        put("loaiSan", loaiSan)
+                        put("kichThuoc", kichThuoc)
+                        put("soCho", soCho)
+                        put("donGiaGio", donGiaGio)
+                        put("idMonMdinh", idMonMdinh)
+                        put("tenMonMdinh", tenMonMdinh)
+                        put("tenKvuc", tenKvuc)
+                        put("viTri", viTri)
+                        put("stt", stt)
+                        put("isMangVe", isMangVe)
+                        put("ghiChu", ghiChu)
+                    }
+                )
+                return@runCatching elem.jsonPrimitive.booleanOrNull ?: true
+            }
+            if (AppConfig.serverType == ServerType.FIREBASE) {
+                val url = AppConfig.Endpoints.suaSan(idBan, baseUrl)
+                val patchPayload = buildJsonObject {
+                    put("tenBan", tenBan)
+                    put("ten_BAN", tenBan)
+                    put("TEN_BAN", tenBan)
+                    put("loaiSan", loaiSan)
+                    put("loai_SAN", loaiSan)
+                    put("LOAI_SAN", loaiSan)
+                    put("kichThuoc", kichThuoc)
+                    put("soCho", soCho)
+                    put("donGiaGio", donGiaGio)
+                    put("don_GIA_GIO", donGiaGio)
+                    put("DON_GIA_GIO", donGiaGio)
+                    put("idMonMdinh", idMonMdinh)
+                    put("id_MON_MDINH", idMonMdinh)
+                    put("tenMonMdinh", tenMonMdinh)
+                    put("monMacDinh", tenMonMdinh)
+                    put("ten_MON_MDINH", tenMonMdinh)
+                    put("tenKvuc", tenKvuc)
+                    put("ten_KVUC", tenKvuc)
+                    put("viTri", viTri)
+                    put("stt", stt)
+                    put("isMangVe", isMangVe)
+                    put("is_MANGVE", isMangVe)
+                    put("IS_MANGVE", isMangVe)
+                    put("ghiChu", ghiChu)
+                }
+                val response = client.patch(url) {
+                    contentType(ContentType.Application.Json)
+                    setBody(patchPayload)
+                }
+                val rawText = response.bodyAsText()
+                lastDebugResponse = "[PATCH Firebase sua-san] (HTTP ${response.status.value})\n$rawText"
+                if (!response.status.isSuccess()) {
+                    throw Exception("Lỗi cập nhật bàn trên Firebase (HTTP ${response.status.value}): $rawText")
+                }
+                true
+            } else {
+                val payload = buildJsonObject {
+                    put("idBan", JsonPrimitive(idBan))
+                    put("tenBan", JsonPrimitive(tenBan))
+                    put("loaiSan", JsonPrimitive(loaiSan))
+                    put("kichThuoc", JsonPrimitive(kichThuoc))
+                    put("soCho", JsonPrimitive(soCho))
+                    put("donGiaGio", JsonPrimitive(donGiaGio))
+                    put("idMonMdinh", JsonPrimitive(idMonMdinh))
+                    put("tenMonMdinh", JsonPrimitive(tenMonMdinh))
+                    put("tenKvuc", JsonPrimitive(tenKvuc))
+                    put("viTri", JsonPrimitive(viTri))
+                    put("stt", JsonPrimitive(stt))
+                    put("isMangVe", JsonPrimitive(isMangVe))
+                    put("ghiChu", JsonPrimitive(ghiChu))
+                }
+                val response = client.post(AppConfig.Endpoints.suaSan(idBan, baseUrl)) {
+                    contentType(ContentType.Application.Json)
+                    setBody(payload)
+                }
+                val rawText = response.bodyAsText()
+                lastDebugResponse = "[POST sua-san] (HTTP ${response.status.value})\n$rawText"
+                if (!response.status.isSuccess()) {
+                    throw Exception("Lỗi cập nhật bàn trên máy chủ (HTTP ${response.status.value}): $rawText")
+                }
+                true
+            }
+        }.onFailure { err ->
+            lastDebugResponse = "[POST sua-san LỖI]: ${err.message}"
+        }
+    }
+
+    suspend fun xoaSan(idBan: Long): Result<Boolean> {
+        return runCatching {
+            val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
+            if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
+                val ok = LocalSqliteService.xoaSan(
+                    idBan = idBan,
+                    actorUsername = actor?.tenDangNhap.orEmpty()
+                )
+                if (ok) PosChangeBus.bump(PosChangeBus.SCOPE_SAN, remote = false)
+                lastDebugResponse = "[SQLite DELETE danh_sach_san] Đã xóa bàn #$idBan"
+                return@runCatching ok
+            }
+            if (AppConfig.serverType == ServerType.MAY_QUAY) {
+                val elem = PosLanClient.call("xoaSan", buildJsonObject { put("idBan", idBan) })
+                return@runCatching elem.jsonPrimitive.booleanOrNull ?: true
+            }
+            if (AppConfig.serverType == ServerType.FIREBASE) {
+                val courtUrl = AppConfig.Endpoints.xoaSan(idBan, baseUrl)
+                val courtRaw = client.get(courtUrl).bodyAsText().trim()
+                if (courtRaw.isNotEmpty() && courtRaw != "null") {
+                    val existing = runCatching { jsonParser.decodeFromString(D_FOOD_BANSerializer, courtRaw) }.getOrNull()
+                    if (existing != null && existing.tinhTrangStr == "DANG_THUE") {
+                        throw Exception("[${existing.tenBan}] đang mở phục vụ khách, tuyệt đối không thể xóa!")
+                    }
+                    if (existing != null && existing.tinhTrangStr == "DAT_TRUOC") {
+                        throw Exception("[${existing.tenBan}] đang có lịch khách đặt trước, không thể xóa!")
+                    }
+                }
+                val ctRaw = client.get(AppConfig.Endpoints.firebaseShopPath("san_the_thao/chi_tiet_mon/$idBan", baseUrl)).bodyAsText().trim()
+                if (ctRaw.isNotEmpty() && ctRaw != "null" && ctRaw != "{}" && ctRaw != "[]") {
+                    throw Exception("Bàn/sân này đã có dữ liệu món phát sinh, không thể xóa!")
+                }
+                val delRes = client.delete(courtUrl)
+                if (!delRes.status.isSuccess()) {
+                    throw Exception("Lỗi xóa bàn trên Firebase (HTTP ${delRes.status.value})")
+                }
+                true
+            } else {
+                val response = client.post(AppConfig.Endpoints.xoaSan(idBan, baseUrl)) {
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject { put("idBan", idBan) })
+                }
+                val rawText = response.bodyAsText()
+                if (!response.status.isSuccess()) {
+                    val errMsg = runCatching {
+                        jsonParser.parseToJsonElement(rawText).jsonObject["error"]?.jsonPrimitive?.content
+                    }.getOrNull() ?: "Không thể xóa bàn/sân (HTTP ${response.status.value})"
+                    throw Exception(errMsg)
+                }
+                true
+            }
+        }.onFailure { err ->
+            lastDebugResponse = "[POST xoa-san LỖI]: ${err.message}"
+        }
+    }
+
     suspend fun getListMonDichVu(): Result<List<D_FOOD_MON>> {
         return runCatching {
             if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
@@ -1481,10 +1666,13 @@ class SanApiClient(
             }
             if (AppConfig.serverType == ServerType.MAY_QUAY) {
                 if (PosOutbox.count > 0) PosOutbox.flush()
+                val skipHostAutoPrint = com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&
+                    com.kitsoft.quanlysan.config.ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.LOCAL_BLUETOOTH
                 val elem = PosLanClient.call("chotTinhTien", buildJsonObject {
                     put("idBan", idBan)
                     put("actorUsername", actor?.tenDangNhap.orEmpty())
                     put("actorName", actor?.tenNhanVien.orEmpty())
+                    put("skipHostAutoPrint", skipHostAutoPrint)
                 })
                 return@runCatching elem.jsonPrimitive.booleanOrNull ?: true
             }
@@ -1746,6 +1934,30 @@ class SanApiClient(
         DoanhThuKhuyenMaiReport(fromEpochMs = fromEpochMs, toEpochMs = toEpochMs)
     }
 
+    suspend fun getLichSuInHoaDon(
+        idHdon: Long = 0L,
+        fromEpochMs: Long = 0L,
+        toEpochMs: Long = Long.MAX_VALUE,
+        limit: Int = 300
+    ): Result<List<HoaDonPrintLogRow>> = runCatching {
+        if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.NOI_BO) {
+            return@runCatching LocalSqliteService.getLichSuInHoaDon(idHdon, fromEpochMs, toEpochMs, limit)
+        }
+        if (AppConfig.serverType == ServerType.MAY_QUAY) {
+            val elem = PosLanClient.call("getLichSuInHoaDon", buildJsonObject {
+                put("idHdon", idHdon)
+                put("fromEpochMs", fromEpochMs)
+                put("toEpochMs", toEpochMs)
+                put("limit", limit)
+            })
+            return@runCatching PosJson.decodeFromJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(HoaDonPrintLogRow.serializer()),
+                elem
+            )
+        }
+        emptyList()
+    }
+
     suspend fun traSan(
         idBan: Long,
         hinhThuc: String = "TIEN_MAT",
@@ -1783,6 +1995,8 @@ class SanApiClient(
                         throw PosOfflineException("Còn ${PosOutbox.count} món lưu tạm chưa đồng bộ được lên Máy quầy. Vui lòng kết nối Wi-Fi trước khi thu tiền!")
                     }
                 }
+                val skipHostAutoPrint = com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&
+                    com.kitsoft.quanlysan.config.ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.LOCAL_BLUETOOTH
                 val ok = PosLanClient.call(
                     "traSan",
                     buildJsonObject {
@@ -1795,6 +2009,7 @@ class SanApiClient(
                         put("giamGia", giamGia)
                         put("tenKhuyenMai", tenKhuyenMai)
                         put("idKm", idKm)
+                        put("skipHostAutoPrint", skipHostAutoPrint)
                     }
                 ).jsonPrimitive.booleanOrNull ?: true
                 if (ok) PosLanOfflineCache.clearChiTiet(idBan)

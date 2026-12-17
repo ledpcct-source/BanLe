@@ -1,0 +1,178 @@
+{
+  "maMoHinh": "SAN_THE_THAO",
+  "tenMoHinh": "Sân thể thao / Bida",
+  "donViBan": "Sân",
+  "danhSachBan": [
+    {
+      "idBan": 300,
+      "tenBan": "Quầy nước mang về",
+      "loaiSan": "CAFE",
+      "tenKvuc": "Quầy căn tin",
+      "donGiaGio": 0,
+      "isMangVe": 1,
+      "soCho": 1,
+      "stt": 0
+    },
+    {
+      "idBan": 301,
+      "tenBan": "Sân Pickleball 01",
+      "loaiSan": "PICKLEBALL",
+      "tenKvuc": "Khu A",
+      "donGiaGio": 120000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 1,
+      "idMonMacDinh": 408
+    },
+    {
+      "idBan": 302,
+      "tenBan": "Sân Pickleball 02",
+      "loaiSan": "PICKLEBALL",
+      "tenKvuc": "Khu A",
+      "donGiaGio": 120000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 2,
+      "idMonMacDinh": 408
+    },
+    {
+      "idBan": 303,
+      "tenBan": "Sân Cầu Lông 01",
+      "loaiSan": "CAU_LONG",
+      "tenKvuc": "Khu B",
+      "donGiaGio": 80000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 3
+    },
+    {
+      "idBan": 304,
+      "tenBan": "Sân Cầu Lông 02",
+      "loaiSan": "CAU_LONG",
+      "tenKvuc": "Khu B",
+      "donGiaGio": 80000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 4
+    },
+    {
+      "idBan": 305,
+      "tenBan": "Bàn Bida 01",
+      "loaiSan": "BIDA",
+      "tenKvuc": "Phòng máy lạnh",
+      "donGiaGio": 60000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 5
+    },
+    {
+      "idBan": 306,
+      "tenBan": "Bàn Bida 02",
+      "loaiSan": "BIDA",
+      "tenKvuc": "Phòng máy lạnh",
+      "donGiaGio": 60000,
+      "isMangVe": 0,
+      "soCho": 4,
+      "stt": 6
+    }
+  ],
+  "danhSachMon": [
+    {
+      "idFood": 401,
+      "maFood": "NU001",
+      "tenFood": "Nước suối Aquafina",
+      "dviTinh": "Chai",
+      "donGia": 10000,
+      "loai": "Nước uống / Giải khát",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 402,
+      "maFood": "NU002",
+      "tenFood": "Revive Chanh Muối",
+      "dviTinh": "Chai",
+      "donGia": 15000,
+      "loai": "Nước uống / Giải khát",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 403,
+      "maFood": "NU003",
+      "tenFood": "Bò Húc RedBull",
+      "dviTinh": "Lon",
+      "donGia": 20000,
+      "loai": "Nước uống / Giải khát",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 404,
+      "maFood": "NU004",
+      "tenFood": "Trà đá ca lớn",
+      "dviTinh": "Ca",
+      "donGia": 15000,
+      "loai": "Nước uống / Giải khát",
+      "favourite": 1,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 405,
+      "maFood": "NU005",
+      "tenFood": "Cà phê sữa đá",
+      "dviTinh": "Ly",
+      "donGia": 22000,
+      "loai": "Nước uống / Giải khát",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 406,
+      "maFood": "PK001",
+      "tenFood": "Ống cầu lông Hải Yến",
+      "dviTinh": "Ống",
+      "donGia": 240000,
+      "loai": "Phụ kiện thể thao",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 407,
+      "maFood": "DV001",
+      "tenFood": "Thuê vợt Pickleball",
+      "dviTinh": "Cái",
+      "donGia": 30000,
+      "loai": "Dịch vụ thuê sân / Thiết bị",
+      "favourite": 0,
+      "quanLyTon": 0
+    },
+    {
+      "idFood": 408,
+      "maFood": "GIO_PKB",
+      "tenFood": "Giờ sân Pickleball theo ca",
+      "dviTinh": "Giờ",
+      "donGia": 120000,
+      "loai": "Dịch vụ tính giờ theo ca",
+      "favourite": 0,
+      "quanLyTon": 0,
+      "khungGio": 1,
+      "danhSachCa": [
+        {
+          "tenCa": "Ca ngày",
+          "gioBatDau": "05:00",
+          "gioKetThuc": "17:00",
+          "donGiaGio": 100000,
+          "thuApDung": "ALL"
+        },
+        {
+          "tenCa": "Ca tối cao điểm",
+          "gioBatDau": "17:00",
+          "gioKetThuc": "23:59",
+          "donGiaGio": 140000,
+          "thuApDung": "ALL"
+        }
+      ]
+    }
+  ]
+}

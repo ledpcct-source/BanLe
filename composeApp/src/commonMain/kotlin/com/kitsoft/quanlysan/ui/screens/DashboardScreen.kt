@@ -1096,11 +1096,11 @@ private fun DashboardMainBody(
 
                     if (!isBanHangDon && isFullDesktopHeader && AppConfig.serverType != ServerType.MAY_QUAY) {
                         val licSt by LicenseManager.statusFlow.collectAsState()
+                        val cloudAcc by com.kitsoft.quanlysan.license.LicenseCloudService.accountStateFlow.collectAsState()
                         val licAccent = when {
                             licSt.isClockTampered -> PosColors.Rose
                             licSt.isPaidActive -> PosColors.Emerald
-                            licSt.isTrialActive -> PosColors.Blue
-                            else -> PosColors.Amber
+                            else -> MaterialTheme.colorScheme.primary
                         }
                         Surface(
                             onClick = onOpenLicense,
@@ -1112,15 +1112,17 @@ private fun DashboardMainBody(
                             Text(
                                 text = when {
                                     licSt.isClockTampered -> "⛔ Lùi giờ"
-                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "👑 Pro Vĩnh viễn"
-                                    licSt.isPaidActive -> "${licSt.effectivePlan.emoji} ${licSt.effectivePlan.shortTitle} (${licSt.daysRemaining}N)"
-                                    licSt.isTrialActive -> "🚀 Trial Pro (${licSt.trialDaysRemaining}N)"
-                                    else -> "🌱 Free (${licSt.todayPaidInvoices}/${licSt.maxPaidInvoicesPerDay})"
+                                    !cloudAcc?.displayIdentifier.isNullOrBlank() -> "👤 ${cloudAcc!!.displayIdentifier}"
+                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "✅ Đang hoạt động"
+                                    licSt.isPaidActive -> "✅ Còn ${licSt.daysRemaining}N"
+                                    else -> "👤 Tài khoản"
                                 },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = licAccent,
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -2103,13 +2105,11 @@ private fun PhoneMoreMenuSheet(
             }
 
             if (AppConfig.serverType != ServerType.MAY_QUAY) {
+                val cloudAcc by com.kitsoft.quanlysan.license.LicenseCloudService.accountStateFlow.collectAsState()
                 MoreSheetActionRow(
-                    emoji = "🔑",
-                    title = when {
-                        licSt.isPaidActive -> "Bản quyền: ${licSt.effectivePlan.shortTitle}"
-                        licSt.isTrialActive -> "Đang dùng thử Pro (${licSt.trialDaysRemaining} ngày)"
-                        else -> "Gói Miễn phí (${licSt.todayPaidInvoices}/${licSt.maxPaidInvoicesPerDay} HĐ hôm nay)"
-                    },
+                    emoji = "👤",
+                    title = cloudAcc?.displayIdentifier?.takeIf { it.isNotBlank() }?.let { "Tài khoản: $it" }
+                        ?: "Tài khoản & Thiết bị",
                     onClick = onOpenLicense
                 )
             }

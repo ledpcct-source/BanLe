@@ -45,9 +45,11 @@ import com.kitsoft.quanlysan.getPlatform
 import com.kitsoft.quanlysan.license.LicenseManager
 import com.kitsoft.quanlysan.model.StaffPermission
 import com.kitsoft.quanlysan.printer.BluetoothPrinter
+import com.kitsoft.quanlysan.printer.ClientPrintTarget
 import com.kitsoft.quanlysan.printer.InvoicePaperFormat
 import com.kitsoft.quanlysan.printer.PosPrinterService
 import com.kitsoft.quanlysan.printer.PrintMode
+import com.kitsoft.quanlysan.printer.ReceiptTemplateStyle
 import com.kitsoft.quanlysan.theme.*
 import com.kitsoft.quanlysan.theme.DisplayMode
 import com.kitsoft.quanlysan.ui.components.AppUpdateManagementContent
@@ -108,14 +110,14 @@ enum class SettingGroupTab(
         title = "Chọn Máy chủ & Sao lưu",
         shortTitle = "Máy chủ & Sao lưu",
         icon = "📡",
-        subtitle = "Chọn máy chủ (Bản Pro), Máy quầy LAN & sao lưu",
+        subtitle = "Máy quầy LAN, đồng bộ & sao lưu dữ liệu",
         categoryHeader = "DỮ LIỆU & HỆ THỐNG"
     ),
     HE_THONG(
-        title = "Bản quyền & Hệ thống",
-        shortTitle = "Hệ thống",
-        icon = "🔑",
-        subtitle = "Gói Pro, máy con & cập nhật",
+        title = "Tài khoản & Hệ thống",
+        shortTitle = "Tài khoản",
+        icon = "👤",
+        subtitle = "Tài khoản, thiết bị & cập nhật",
         categoryHeader = "DỮ LIỆU & HỆ THỐNG"
     )
 }
@@ -377,7 +379,10 @@ fun SettingScreen(
                     }
                 ) {
                     var selectedPaperFmt by remember { mutableStateOf(ShopPreferences.invoicePaperFormat) }
+                    var selectedTemplateStyle by remember { mutableStateOf(ShopPreferences.receiptTemplateStyle) }
                     var selectedThermalMode by remember { mutableStateOf(ShopPreferences.thermalPrintMode) }
+                    var selectedClientTarget by remember { mutableStateOf(ShopPreferences.clientPrintTarget) }
+                    val isClientModeInSettings = AppConfig.serverType == ServerType.MAY_QUAY
                     var pairedPrinters by remember { mutableStateOf<List<BluetoothPrinter>>(emptyList()) }
                     var selectedPrinterAddr by remember { mutableStateOf(PosPrinterService.getLastConnectedPrinterAddress().orEmpty()) }
                     var isTestingPrinter by remember { mutableStateOf(false) }
@@ -484,7 +489,273 @@ fun SettingScreen(
                         }
                     }
 
-                    AnimatedVisibility(visible = selectedPaperFmt.isThermalRoll) {
+                    Text(
+                        text = "Mẫu bố cục phiếu in (Mẫu POS / Mẫu Hóa đơn):",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ReceiptTemplateStyle.entries.forEach { tpl ->
+                            val isTplSelected = selectedTemplateStyle == tpl
+                            Surface(
+                                onClick = {
+                                    selectedTemplateStyle = tpl
+                                    ShopPreferences.saveReceiptTemplateStyle(tpl)
+                                    onShowFlash(
+                                        "ĐÃ CHỌN ${tpl.shortLabel.uppercase()}",
+                                        tpl.subtitle
+                                    )
+                                },
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (isTplSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                border = BorderStroke(
+                                    width = if (isTplSelected) 1.5.dp else 1.dp,
+                                    color = if (isTplSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (tpl == ReceiptTemplateStyle.POS_BILL) "🧾 Mẫu POS" else "📄 Mẫu Hóa đơn",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isTplSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isTplSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = tpl.subtitle,
+                                        fontSize = 11.sp,
+                                        color = PosColors.TextSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Cấu hình số lượng phiếu in tự động sau khi bấm Tính tiền và Thu tiền (0 = Không in)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Số lượng phiếu in tự động (đặt 0 = Không in):",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            @Composable
+                            fun CopyStepperSettingRow(
+                                title: String,
+                                copies: Int,
+                                onChange: (Int) -> Unit
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { if (copies > 0) onChange(copies - 1) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (copies > 0) PosColors.Emerald.copy(alpha = 0.14f)
+                                            else MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (copies > 0) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.widthIn(min = 86.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (copies <= 0) "0 (Không in)" else "$copies phiếu",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (copies > 0) PosColors.EmeraldDark else PosColors.TextSecondary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { if (copies < 5) onChange(copies + 1) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            CopyStepperSettingRow(
+                                title = "🧾 Khi bấm Tính tiền",
+                                copies = ShopPreferences.printCopiesTinhTien,
+                                onChange = { next ->
+                                    ShopPreferences.savePrintCopiesTinhTien(next)
+                                    onShowFlash(
+                                        "PHIẾU IN KHI TÍNH TIỀN",
+                                        if (next <= 0) "Đã đặt 0 phiếu — bấm Tính tiền sẽ không tự động in."
+                                        else "Bấm Tính tiền sẽ in $next phiếu tạm tính."
+                                    )
+                                }
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            CopyStepperSettingRow(
+                                title = "💵 Khi bấm Thu tiền",
+                                copies = ShopPreferences.printCopiesThuTien,
+                                onChange = { next ->
+                                    ShopPreferences.savePrintCopiesThuTien(next)
+                                    onShowFlash(
+                                        "PHIẾU IN KHI THU TIỀN",
+                                        if (next <= 0) "Đã đặt 0 phiếu — bấm Thu tiền sẽ không tự động in."
+                                        else "Bấm Thu tiền sẽ in $next hóa đơn thanh toán."
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (isClientModeInSettings) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Nơi in phiếu khi thao tác trên Máy con (đã ghi nhớ):",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ClientPrintTarget.entries.forEach { target ->
+                                        val isSel = selectedClientTarget == target
+                                        Surface(
+                                            onClick = {
+                                                selectedClientTarget = target
+                                                ShopPreferences.saveClientPrintTarget(target, markChosen = true)
+                                                onShowFlash("ĐÃ LƯU NƠI IN MẶC ĐỊNH", target.shortLabel)
+                                                if (target == ClientPrintTarget.LOCAL_BLUETOOTH && selectedPaperFmt.isThermalRoll) {
+                                                    refreshPrintersAsync(requestPerm = true)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSel) PosColors.Emerald else MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(
+                                                width = if (isSel) 1.4.dp else 1.dp,
+                                                color = if (isSel) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = target.shortLabel,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (selectedClientTarget == ClientPrintTarget.HOST_SERVER) {
+                                    val hostLabel = AppConfig.mayQuayName.ifBlank { AppConfig.mayQuayHost }
+                                    Text(
+                                        text = "Khi bấm Tính tiền / Thu tiền, lệnh được truyền về Máy chủ ($hostLabel) và Máy chủ sẽ tự in nếu số lượng phiếu cài đặt > 0.",
+                                        fontSize = 11.5.sp,
+                                        color = PosColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = selectedPaperFmt.isThermalRoll &&
+                            (!isClientModeInSettings || selectedClientTarget == ClientPrintTarget.LOCAL_BLUETOOTH)
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
@@ -570,7 +841,14 @@ fun SettingScreen(
                                             onClick = {
                                                 selectedPrinterAddr = p.address
                                                 PosPrinterService.saveLastConnectedPrinterAddress(p.address)
-                                                onShowFlash("ĐÃ CHỌN MÁY IN", p.name)
+                                                val suggested = InvoicePaperFormat.suggestFromPrinterName(p.name)
+                                                if (suggested != null && suggested != selectedPaperFmt && selectedPaperFmt.isThermalRoll) {
+                                                    selectedPaperFmt = suggested
+                                                    ShopPreferences.saveInvoicePaperFormat(suggested, markChosenOnce = true)
+                                                    onShowFlash("ĐÃ CHỌN MÁY IN ${suggested.shortLabel}", "${p.name} • Tự động chuyển khổ ${suggested.badgeLabel}")
+                                                } else {
+                                                    onShowFlash("ĐÃ CHỌN MÁY IN", p.name)
+                                                }
                                             },
                                             shape = RoundedCornerShape(8.dp),
                                             color = if (active) PosColors.Emerald.copy(alpha = 0.12f) else Color.Transparent,
@@ -605,7 +883,7 @@ fun SettingScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        PrintMode.entries.forEach { pm ->
+                                        listOf(PrintMode.TEXT_NO_ACCENTS, PrintMode.TEXT_WITH_ACCENTS).forEach { pm ->
                                             FilterPill(
                                                 label = pm.shortLabel,
                                                 selected = selectedThermalMode == pm,
@@ -623,7 +901,7 @@ fun SettingScreen(
                                                 isTestingPrinter = true
                                                 coroutineScope.launch {
                                                     try {
-                                                        val res = PosPrinterService.printQuickTest(selectedPrinterAddr, selectedThermalMode)
+                                                        val res = PosPrinterService.printQuickTest(selectedPrinterAddr, selectedThermalMode, selectedPaperFmt)
                                                         res.onSuccess {
                                                             onShowFlash("IN THỬ THÀNH CÔNG", "Máy in phản hồi tốt!")
                                                         }.onFailure { err ->
@@ -793,6 +1071,161 @@ fun SettingScreen(
                     )
                 }
 
+                // Chọn Loại hình kinh doanh & Nạp dữ liệu mẫu trực tiếp từ file JSON trong source
+                SectionCard(
+                    title = "Loại hình kinh doanh & Dữ liệu mẫu",
+                    icon = "🏪",
+                    trailing = "${AppConfig.businessModel.icon} ${AppConfig.businessModel.title}"
+                ) {
+                    if (windowInfo.isPhone) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BusinessModel.entries.forEach { bm ->
+                                val isBmSelected = selectedBusinessModel == bm
+                                Surface(
+                                    onClick = {
+                                        selectedBusinessModel = bm
+                                        selectedUnitTitle = bm.unitTitle
+                                        selectedUnitLower = bm.unitLower
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                    border = BorderStroke(
+                                        if (isBmSelected) 1.5.dp else 1.dp,
+                                        if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(bm.icon, fontSize = 20.sp)
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = bm.title,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = bm.description,
+                                                fontSize = 11.5.sp,
+                                                color = PosColors.TextMuted,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isBmSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BusinessModel.entries.chunked(2).forEach { pair ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { bm ->
+                                        val isBmSelected = selectedBusinessModel == bm
+                                        Surface(
+                                            onClick = {
+                                                selectedBusinessModel = bm
+                                                selectedUnitTitle = bm.unitTitle
+                                                selectedUnitLower = bm.unitLower
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                            border = BorderStroke(
+                                                if (isBmSelected) 1.5.dp else 1.dp,
+                                                if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(bm.icon, fontSize = 20.sp)
+                                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = bm.title,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = bm.description,
+                                                        fontSize = 11.sp,
+                                                        color = PosColors.TextMuted,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (isBmSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(17.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val targetBm = selectedBusinessModel
+                            ServerConfigSync.doiMoHinhKinhDoanhAsync(
+                                model = targetBm,
+                                columns = selectedColumns,
+                                resetExistingData = true,
+                                repository = repository,
+                                onSuccess = { st ->
+                                    if (st != null) sqliteStats = st
+                                    onShowFlash(
+                                        "ĐÃ NẠP MẪU ${targetBm.title.uppercase()}",
+                                        "Đã nạp ${st?.sanCount ?: 0} ${targetBm.unitLower} & ${st?.menuCount ?: 0} mặt hàng từ ${targetBm.presetJsonFile}!"
+                                    )
+                                }
+                            )
+                        },
+                        enabled = !isModeSwitching,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Icon(Icons.Default.RestaurantMenu, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Chọn & Nạp dữ liệu mẫu (${selectedBusinessModel.presetJsonFile})",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 // Nhóm bật/tắt các cách nhập món (mặc định bật Giọng nói, tắt Mã vạch)
                 SectionCard(
                     title = "Cách nhập món",
@@ -902,7 +1335,11 @@ fun SettingScreen(
                             )
                         }
                         Text(
-                            text = "Tùy chỉnh BottomBar & Menu riêng theo chế độ",
+                            text = if (OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
+                                "Tùy chỉnh BottomBar & Menu điều hướng"
+                            } else {
+                                "Tùy chỉnh BottomBar & Menu riêng theo chế độ"
+                            },
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1307,24 +1744,23 @@ fun SettingScreen(
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = "Chức năng Chọn máy chủ chỉ mở cho Phiên bản Pro",
+                                    text = "Đang sử dụng chế độ lưu trữ cục bộ trên thiết bị",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Bạn đang dùng ${licStatus.effectivePlan.title} (lưu dữ liệu SQLite Trong Máy). Vui lòng kích hoạt Bản Pro để chọn Máy quầy Wi-Fi, Máy chủ nội bộ LAN hoặc Firebase Cloud.",
+                                    text = "Đồng bộ lại trạng thái tài khoản trong mục Tài khoản & Hệ thống nếu cần kết nối nhiều máy con nội bộ.",
                                     fontSize = 11.5.sp,
                                     color = PosColors.TextMuted
                                 )
                             }
-                            Button(
+                            OutlinedButton(
                                 onClick = { selectedTab = SettingGroupTab.HE_THONG },
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Text("🔑 Mở Pro", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("👤 Tài khoản", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -1344,7 +1780,7 @@ fun SettingScreen(
                         trailingContent = {
                             StatusPill(
                                 text = when {
-                                    !canSelectProServer -> "🔒 Bản Pro"
+                                    !canSelectProServer -> "🔒 Tạm khóa"
                                     isHostRunning -> "Đang chạy :$runningPort"
                                     else -> "Đang tắt"
                                 },
@@ -1933,26 +2369,33 @@ fun SettingScreen(
                                         }
                                     }
                                 } else {
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        BusinessModel.entries.forEach { bm ->
-                                            val isBmSelected = selectedBusinessModel == bm
-                                            Surface(
-                                                onClick = {
-                                                    selectedBusinessModel = bm
-                                                    selectedUnitTitle = bm.unitTitle
-                                                    selectedUnitLower = bm.unitLower
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-                                                border = BorderStroke(
-                                                    if (isBmSelected) 1.5.dp else 1.dp,
-                                                    if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                                ),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text("${bm.icon} ${bm.title}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Text(bm.description, fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        BusinessModel.entries.chunked(2).forEach { pair ->
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                pair.forEach { bm ->
+                                                    val isBmSelected = selectedBusinessModel == bm
+                                                    Surface(
+                                                        onClick = {
+                                                            selectedBusinessModel = bm
+                                                            selectedUnitTitle = bm.unitTitle
+                                                            selectedUnitLower = bm.unitLower
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                                        border = BorderStroke(
+                                                            if (isBmSelected) 1.5.dp else 1.dp,
+                                                            if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                                        ),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text("${bm.icon} ${bm.title}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(bm.description, fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                    }
+                                                }
+                                                if (pair.size == 1) {
+                                                    Spacer(Modifier.weight(1f))
                                                 }
                                             }
                                         }
@@ -1971,7 +2414,7 @@ fun SettingScreen(
                                                 if (st != null) sqliteStats = st
                                                 onShowFlash(
                                                     "ĐÃ NẠP DỮ LIỆU MẪU",
-                                                    "Đã khởi tạo ${st?.sanCount ?: 0} ${targetBm.unitLower} và ${st?.menuCount ?: 0} món mẫu!"
+                                                    "Đã nạp ${st?.sanCount ?: 0} ${targetBm.unitLower} và ${st?.menuCount ?: 0} món từ ${targetBm.presetJsonFile}!"
                                                 )
                                             }
                                         )
@@ -1982,7 +2425,12 @@ fun SettingScreen(
                                 ) {
                                     Icon(Icons.Default.RestaurantMenu, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Khởi tạo lại dữ liệu mẫu ${selectedBusinessModel.title}")
+                                    Text(
+                                        text = "Khởi tạo lại dữ liệu mẫu (${selectedBusinessModel.presetJsonFile})",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -2410,25 +2858,27 @@ private fun LeftSidebarMenuCustomizationCard(
     }
 
     SectionCard(
-        title = "BottomBar & Menu theo chế độ",
+        title = if (OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) "BottomBar & Menu điều hướng" else "BottomBar & Menu theo chế độ",
         icon = "🧭",
         trailing = if (targetArea == 0) "Đáy: ${activeBottomBarTabs.size}/4 + Thêm" else "Menu: $shownCount mục"
     ) {
-        // 1. Chọn chế độ vận hành cần cấu hình riêng
-        Row(
-            modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CheDoVanHanh.entries.forEach { mode ->
-                val isCurrentActive = mode == OperatingMode.cheDo
-                FilterPill(
-                    label = buildString {
-                        append("${mode.icon} ${mode.shortTitle}")
-                        if (isCurrentActive) append(" • Đang dùng")
-                    },
-                    selected = configMode == mode,
-                    onClick = { configMode = mode }
-                )
+        // 1. Chọn chế độ vận hành cần cấu hình riêng (ẩn khi khóa chế độ Production đơn giản)
+        if (!OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
+            Row(
+                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CheDoVanHanh.entries.forEach { mode ->
+                    val isCurrentActive = mode == OperatingMode.cheDo
+                    FilterPill(
+                        label = buildString {
+                            append("${mode.icon} ${mode.shortTitle}")
+                            if (isCurrentActive) append(" • Đang dùng")
+                        },
+                        selected = configMode == mode,
+                        onClick = { configMode = mode }
+                    )
+                }
             }
         }
 
