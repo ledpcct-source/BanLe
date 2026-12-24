@@ -1187,6 +1187,13 @@ class SanRepository(
     }
 
     fun addOrder(idBan: Long, item: MonDichVu, quantity: Int = 1) {
+        val targetSan = _sanList.value.firstOrNull { it.idBan == idBan }
+        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+        if (targetSan == null || targetSan.tinhTrang != TinhTrangSan.DANG_THUE || targetSan.idHdonHienTai <= 0L) {
+            KitLog.w("SanRepository", "[addOrder] Từ chối thêm món vì $unitLabel idBan=$idBan chưa mở hóa đơn hợp lệ")
+            return
+        }
+
         val map = _currentOrders.value.toMutableMap()
         val list = (map[idBan] ?: emptyList()).toMutableList()
         val existingIndex = list.indexOfFirst { it.idFood == item.idFood }
@@ -1200,7 +1207,6 @@ class SanRepository(
         _currentOrders.value = map
 
         // Cập nhật lại số lượng món trên sân
-        val targetSan = _sanList.value.firstOrNull { it.idBan == idBan }
         val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
             if (san.idBan == idBan) {
@@ -1213,7 +1219,7 @@ class SanRepository(
             } else san
         }
 
-        val hdonId = if (targetSan != null && targetSan.idHdonHienTai > 0) targetSan.idHdonHienTai else idBan
+        val hdonId = targetSan.idHdonHienTai
         scope.launch {
             apiClient.themMon(
                 idHdon = hdonId,
@@ -1265,19 +1271,17 @@ class SanRepository(
         customPrices: Map<Long, Long> = emptyMap()
     ): Result<Int> {
         val targetSan = _sanList.value.firstOrNull { it.idBan == idBan }
-        var idHdon = targetSan?.idHdonHienTai ?: 0L
+        val idHdon = targetSan?.idHdonHienTai ?: 0L
+        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
         KitLog.d("SanRepository", "[capNhatChiTietMon] Bắt đầu cho bàn idBan=$idBan, idHdon=$idHdon, tên='${targetSan?.tenBan}'")
 
-        if (idHdon <= 0L) {
-            KitLog.w("SanRepository", "[capNhatChiTietMon] Sân $idBan chưa có idHdon, tự động kích hoạt phiên...")
-            val resMoSan = moSanSync(
-                idBan = idBan,
-                tenKhach = targetSan?.khachDangThue?.ifBlank { "Khách chơi" } ?: "Khách chơi",
-                sdt = targetSan?.sdtKhach ?: "",
-                tgVao = targetSan?.tgBatDau ?: ""
+        // Quy tắc toàn vẹn dữ liệu: TUYỆT ĐỐI không tự mở bàn ngầm và không tự bịa idHdon khi cập nhật món
+        if (targetSan == null || targetSan.tinhTrang != TinhTrangSan.DANG_THUE || idHdon <= 0L) {
+            val targetLabel = targetSan?.tenBan ?: unitLabel
+            KitLog.w("SanRepository", "[capNhatChiTietMon] Từ chối ghi món vì '$targetLabel' chưa mở hóa đơn hợp lệ (tinhTrang=${targetSan?.tinhTrang}, idHdon=$idHdon)")
+            return Result.failure(
+                IllegalStateException("$targetLabel chưa mở! Vui lòng bấm nút 'Mở $unitLabel' trước khi chọn món.")
             )
-            idHdon = resMoSan.getOrNull() ?: idBan
-            KitLog.i("SanRepository", "[capNhatChiTietMon] Đã khởi tạo idHdon=$idHdon cho bàn $idBan")
         }
 
         val itemMap = menuList.associateBy { it.idFood }

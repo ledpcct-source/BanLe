@@ -432,6 +432,7 @@ fun DashboardScreen(
                                 onToggleExpand = { isSideDrawerExpanded = !isSideDrawerExpanded },
                                 onSelectTab = { selectTab(it) },
                                 onOpenBackup = { if (canManageSystem) showBackupDialog = true },
+                                onOpenStaffPermissions = { showStaffPermissionsDialog = true },
                                 onLogout = { SessionManager.logout() }
                             )
                         }
@@ -981,60 +982,57 @@ private fun DashboardMainBody(
                         IconButton(
                             onClick = onToggleSidebar,
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
                         ) {
                             Icon(
                                 imageVector = if (isDrawerExpanded) Icons.AutoMirrored.Filled.MenuOpen else Icons.Default.Menu,
                                 contentDescription = "Đóng / Mở thanh bên",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
                 } else null,
                 actions = {
-                    // 1. DẢI IP MÁY CHỦ NỘI BỘ TRÊN MÁY TÍNH (ẩn ở chế độ Bán hàng đơn để top bar gọn)
+                    // 1. CHỈ BÁO MÁY CHỦ LAN GỌN SẠCH PHONG CÁCH VINSCHOOL DEMO (Ẩn PIN công khai)
                     val headerLicSt by LicenseManager.statusFlow.collectAsState()
                     if (!isBanHangDon && isFullDesktopHeader && headerLicSt.canSelectServer && LanHostPlatform.canHostServer && (AppConfig.serverType == ServerType.SQLITE_LOCAL || LanServerConfig.enabled)) {
                         val isHostRunning by LanHostPlatform.isRunningFlow.collectAsState()
-                        val hostPort by LanHostPlatform.runningPortFlow.collectAsState()
-                        val hostIps by LanHostPlatform.localIpsFlow.collectAsState()
                         val hostClients by LanHostPlatform.connectedClientsFlow.collectAsState()
-                        val primaryIp = hostIps.firstOrNull().orEmpty().ifBlank { "127.0.0.1" }
 
                         Surface(
                             onClick = onOpenHostQr,
                             shape = RoundedCornerShape(20.dp),
-                            color = if (isHostRunning) PosColors.Emerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isHostRunning) PosColors.Emerald.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                             modifier = Modifier.padding(end = 6.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isHostRunning) Color(0xFF34D399) else Color(0xFF94A3B8))
+                                )
                                 Icon(
-                                    imageVector = if (isHostRunning) Icons.Default.QrCode2 else Icons.Default.Dns,
-                                    contentDescription = "IP Máy chủ & Mã QR",
-                                    tint = if (isHostRunning) PosColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Default.Wifi,
+                                    contentDescription = "Máy chủ LAN",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (isHostRunning) {
-                                        "IP: $primaryIp:$hostPort • PIN ${LanServerConfig.pin} (${hostClients.size} ĐT)"
-                                    } else {
-                                        "IP: $primaryIp • Bật Máy chủ"
-                                    },
+                                    text = if (isHostRunning) "LAN (${hostClients.size})" else "Bật LAN",
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isHostRunning) PosColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -1044,104 +1042,73 @@ private fun DashboardMainBody(
                     if (AppConfig.serverType == ServerType.MAY_QUAY) {
                         val st = LanConnectionState.status
                         val outboxCount = PosOutbox.items.size
-                        val pillColor = when (st) {
-                            LanConnectionState.Status.DA_KET_NOI -> PosColors.Emerald
-                            LanConnectionState.Status.MAT_KET_NOI -> PosColors.Rose
-                            else -> PosColors.Amber
+                        val dotColor = when (st) {
+                            LanConnectionState.Status.DA_KET_NOI -> Color(0xFF34D399)
+                            LanConnectionState.Status.MAT_KET_NOI -> Color(0xFFF87171)
+                            else -> Color(0xFFFBBF24)
                         }
                         Surface(
                             onClick = { repository.reconnectMayQuayNow() },
                             shape = RoundedCornerShape(20.dp),
-                            color = pillColor.copy(alpha = 0.13f),
-                            border = BorderStroke(1.dp, pillColor.copy(alpha = 0.40f)),
-                            modifier = Modifier.padding(end = 4.dp)
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.padding(end = 5.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = if (windowInfo.isFoldableCover) 6.dp else 9.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = if (windowInfo.isFoldableCover) 7.dp else 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(st.icon, fontSize = 11.sp)
+                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                                Icon(Icons.Default.Wifi, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 if (!windowInfo.isFoldableCover) {
                                     Text(
                                         text = buildString {
                                             append(
                                                 when (st) {
-                                                    LanConnectionState.Status.DA_KET_NOI -> if (isCompactHeader) "Quầy" else "Đã nối Quầy"
+                                                    LanConnectionState.Status.DA_KET_NOI -> "LAN"
                                                     LanConnectionState.Status.MAT_KET_NOI -> "Mất nối"
                                                     else -> "Đang nối"
                                                 }
                                             )
                                             if (outboxCount > 0) append(" ($outboxCount)")
                                         },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = pillColor,
-                                        maxLines = 1
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (!isBanHangDon && AppConfig.serverType == ServerType.SQLITE_LOCAL && !isCompactHeader) {
-                        if (!isBanHangDon && isFullDesktopHeader) {
-                            Surface(
-                                onClick = onOpenBackup,
-                                shape = RoundedCornerShape(20.dp),
-                                color = PosColors.Emerald.copy(alpha = 0.11f),
-                                border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.32f)),
-                                modifier = Modifier.padding(end = 6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Backup, contentDescription = null, tint = PosColors.Emerald, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Sao lưu", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.Emerald)
-                                }
-                            }
-                        } else {
-                            HeaderIconButton(
-                                icon = Icons.Default.Backup,
-                                contentDescription = "Sao lưu / Máy chủ",
-                                onClick = onOpenBackup
-                            )
-                            Spacer(Modifier.width(4.dp))
-                        }
-                    }
-
                     if (!isBanHangDon && isFullDesktopHeader && AppConfig.serverType != ServerType.MAY_QUAY) {
                         val licSt by LicenseManager.statusFlow.collectAsState()
                         val cloudAcc by com.kitsoft.quanlysan.license.LicenseCloudService.accountStateFlow.collectAsState()
-                        val licAccent = when {
-                            licSt.isClockTampered -> PosColors.Rose
-                            licSt.isPaidActive -> PosColors.Emerald
-                            else -> MaterialTheme.colorScheme.primary
-                        }
                         Surface(
                             onClick = onOpenLicense,
                             shape = RoundedCornerShape(20.dp),
-                            color = licAccent.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, licAccent.copy(alpha = 0.36f)),
+                            color = if (licSt.isClockTampered) PosColors.Crimson else Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                             modifier = Modifier.padding(end = 6.dp)
                         ) {
                             Text(
                                 text = when {
-                                    licSt.isClockTampered -> "⛔ Lùi giờ"
-                                    !cloudAcc?.displayIdentifier.isNullOrBlank() -> "👤 ${cloudAcc!!.displayIdentifier}"
-                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "✅ Đang hoạt động"
-                                    licSt.isPaidActive -> "✅ Còn ${licSt.daysRemaining}N"
-                                    else -> "👤 Tài khoản"
+                                    licSt.isClockTampered -> "Cảnh báo giờ"
+                                    !cloudAcc?.displayIdentifier.isNullOrBlank() -> cloudAcc!!.displayIdentifier
+                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "Bản quyền Pro"
+                                    licSt.isPaidActive -> "Pro • ${licSt.daysRemaining}N"
+                                    else -> "Tài khoản"
                                 },
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = licAccent,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1151,18 +1118,18 @@ private fun DashboardMainBody(
                         Surface(
                             onClick = { if (canOpenSetting) onOpenModePicker() },
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                             modifier = Modifier.padding(end = 6.dp)
                         ) {
                             Text(
-                                text = "${OperatingMode.cheDo.icon} ${OperatingMode.cheDo.shortTitle}" +
-                                    if (OperatingMode.soTuyChinh > 0) " •" else "",
+                                text = OperatingMode.cheDo.shortTitle + if (OperatingMode.soTuyChinh > 0) " •" else "",
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1170,119 +1137,45 @@ private fun DashboardMainBody(
                     if (!isBanHangDon && isFullDesktopHeader) {
                         val updateRes = com.kitsoft.quanlysan.update.AppUpdateService.lastResult
                         val hasNewUpdate = updateRes.status == com.kitsoft.quanlysan.update.UpdateCheckStatus.UPDATE_AVAILABLE
-                        Surface(
-                            onClick = onOpenAppUpdate,
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (hasNewUpdate) PosColors.Emerald.copy(alpha = 0.13f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (hasNewUpdate) PosColors.Emerald.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (hasNewUpdate) {
+                            Surface(
+                                onClick = onOpenAppUpdate,
+                                shape = RoundedCornerShape(20.dp),
+                                color = PosColors.Emerald,
+                                modifier = Modifier.padding(end = 6.dp)
                             ) {
                                 Text(
-                                    text = if (hasNewUpdate) "⬆️" else "v",
-                                    fontSize = if (hasNewUpdate) 10.5.sp else 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (hasNewUpdate) PosColors.Emerald else PosColors.TextMuted
-                                )
-                                Text(
-                                    text = "${com.kitsoft.quanlysan.update.AppUpdateService.currentVersion} • ${updateRes.platform.shortBadge}",
+                                    text = "Cập nhật mới",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (hasNewUpdate) PosColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
                     }
 
                     if (!isBanHangDonSheet || !isCompactHeader) {
-                        Surface(
+                        IconButton(
                             onClick = onToggleAiChatbot,
-                            shape = RoundedCornerShape(20.dp),
-                            color = if (isAiChatbotOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isAiChatbotOpen) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.padding(end = if (isCompactHeader) 4.dp else 6.dp)
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (isAiChatbotOpen) PosColors.Crimson else Color.White.copy(alpha = 0.12f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = if (windowInfo.isFoldableCover || isBanHangDonSheet) 7.dp else if (isCompactHeader) 8.dp else 10.dp,
-                                    vertical = 5.dp
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text("🤖", fontSize = 12.sp)
-                                if (!windowInfo.isFoldableCover && !isBanHangDonSheet) {
-                                    Text(
-                                        text = if (isFullDesktopHeader) "Trợ lý AI" else "AI",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isAiChatbotOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Trợ lý AI",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
                         }
                     }
 
-                    val user = SessionManager.currentUser
-                    if (!isBanHangDon && isFullDesktopHeader && user != null) {
-                        val roleBadgeColor = Color(user.role.badgeColorHex)
-                        val shortRole = user.role.shortTitle()
-                        Surface(
-                            onClick = onOpenStaffPermissions,
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = roleBadgeColor.copy(alpha = 0.14f),
-                                    border = BorderStroke(0.8.dp, roleBadgeColor.copy(alpha = 0.35f))
-                                ) {
-                                    Text(
-                                        text = "${user.role.icon} $shortRole",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = roleBadgeColor,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Text(
-                                    text = user.tenNhanVien,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 140.dp)
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.VerifiedUser,
-                                    contentDescription = "Xem quyền hạn",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    } else if (!isFullDesktopHeader || isBanHangDon) {
+                    if (!isFullDesktopHeader || isBanHangDon) {
                         HeaderIconButton(
                             icon = Icons.Default.Tune,
                             contentDescription = "Tiện ích & Cài đặt",
@@ -1347,9 +1240,9 @@ private fun DashboardMainBody(
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                    selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                    indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
                                     unselectedIconColor = PosColors.TextSecondary,
                                     unselectedTextColor = PosColors.TextSecondary
                                 )
@@ -1386,9 +1279,9 @@ private fun DashboardMainBody(
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                indicatorColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
                                 unselectedIconColor = PosColors.TextSecondary,
                                 unselectedTextColor = PosColors.TextSecondary
                             )
@@ -1554,6 +1447,7 @@ private fun DesktopLeftSidebar(
     onToggleExpand: () -> Unit,
     onSelectTab: (DashboardTab) -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenStaffPermissions: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val activeMode = OperatingMode.cheDo
@@ -1572,7 +1466,7 @@ private fun DesktopLeftSidebar(
             modifier = Modifier.weight(1f).smartphoneVerticalScroll(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Khối Thương hiệu phẳng nhẹ nhàng đồng bộ thanh tiêu đề
+            // Khối Thương hiệu chuẩn VinschoolOne Demo (Huy hiệu Navy BL + Tên cơ sở gọn sạch)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
@@ -1588,25 +1482,31 @@ private fun DesktopLeftSidebar(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(11.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                                modifier = Modifier.size(40.dp)
+                                color = PosColors.Navy,
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(if (isShopMode) "🛍️" else if (isBanMode) "☕" else "🏟️", fontSize = 19.sp)
+                                    Text(
+                                        text = "BL",
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = ShopPreferences.shopName.ifBlank { "QUẢN LÝ POS" },
+                                    text = ShopPreferences.shopName.ifBlank { "Bán Lẹ POS" },
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${AppConfig.serverType.icon} ${AppConfig.serverType.shortLabel}",
+                                    text = "Pro Edition • ${AppConfig.serverType.shortLabel}",
                                     color = PosColors.TextMuted,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -1619,12 +1519,18 @@ private fun DesktopLeftSidebar(
                             Surface(
                                 onClick = onToggleExpand,
                                 shape = RoundedCornerShape(11.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                                modifier = Modifier.size(40.dp)
+                                color = PosColors.Navy,
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(if (isShopMode) "🛍️" else if (isBanMode) "☕" else "🏟️", fontSize = 19.sp)
+                                    Text(
+                                        text = "BL",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
@@ -1670,8 +1576,7 @@ private fun DesktopLeftSidebar(
                     Surface(
                         onClick = { onSelectTab(tab) },
                         shape = RoundedCornerShape(11.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)) else null,
+                        color = if (isSelected) PosColors.Primary else Color.Transparent,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isExpanded) {
@@ -1683,14 +1588,14 @@ private fun DesktopLeftSidebar(
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = displayLabel,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
+                                    tint = if (isSelected) Color.White else PosColors.TextSecondary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
                                     text = displayLabel,
                                     fontSize = 13.5.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1699,17 +1604,17 @@ private fun DesktopLeftSidebar(
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (isSelected) {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                            Color.White.copy(alpha = 0.18f)
                                         } else {
                                             badgeAccent.copy(alpha = 0.14f)
                                         },
-                                        border = BorderStroke(0.8.dp, badgeAccent.copy(alpha = 0.28f))
+                                        border = if (isSelected) null else BorderStroke(0.8.dp, badgeAccent.copy(alpha = 0.28f))
                                     ) {
                                         Text(
                                             text = badgeText,
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = badgeAccent,
+                                            color = if (isSelected) Color.White else badgeAccent,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
@@ -1723,7 +1628,7 @@ private fun DesktopLeftSidebar(
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = displayLabel,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
+                                    tint = if (isSelected) Color.White else PosColors.TextSecondary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -1743,30 +1648,31 @@ private fun DesktopLeftSidebar(
             if (canManageSystem) {
                 Surface(
                     onClick = onOpenBackup,
-                    shape = RoundedCornerShape(10.dp),
-                    color = PosColors.EmeraldBg,
-                    border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.30f)),
+                    shape = RoundedCornerShape(11.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = if (isExpanded) 10.dp else 0.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = if (isExpanded) 11.dp else 0.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = if (isExpanded) Arrangement.Start else Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Backup,
+                            imageVector = Icons.Default.Inventory2,
                             contentDescription = "Sao lưu dữ liệu",
-                            tint = PosColors.EmeraldDark,
-                            modifier = Modifier.size(18.dp)
+                            tint = PosColors.Navy,
+                            modifier = Modifier.size(17.dp)
                         )
                         if (isExpanded) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Sao lưu dữ liệu",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = PosColors.EmeraldDark,
-                                maxLines = 1
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -1776,19 +1682,32 @@ private fun DesktopLeftSidebar(
             val user = SessionManager.currentUser
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isExpanded) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .clickable(enabled = user != null) { onOpenStaffPermissions() }
+                            .padding(horizontal = 9.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        EntityAvatar(
-                            name = user?.tenNhanVien ?: "QL",
-                            size = 32.dp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(PosColors.Crimson),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = com.kitsoft.quanlysan.ui.design.avatarInitials(user?.tenNhanVien ?: "QL"),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1864,15 +1783,21 @@ private fun TabletNavigationRail(
         containerColor = MaterialTheme.colorScheme.surface,
         header = {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                shape = RoundedCornerShape(12.dp),
+                color = PosColors.Primary,
                 modifier = Modifier
                     .padding(top = 8.dp, bottom = 4.dp)
-                    .size(44.dp)
+                    .size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(if (isShopMode) "🛍️" else if (isBanMode) "☕" else "🏟️", fontSize = 21.sp)
+                    Text(
+                        text = "BL",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -1934,8 +1859,10 @@ private fun TabletNavigationRail(
             }
         }
 
-        IconButton(onClick = onOpenBackup) {
-            Icon(Icons.Default.Backup, contentDescription = "Sao lưu", tint = PosColors.Emerald)
+        if (canManageSystem) {
+            IconButton(onClick = onOpenBackup) {
+                Icon(Icons.Default.Backup, contentDescription = "Sao lưu", tint = PosColors.Emerald)
+            }
         }
         IconButton(onClick = onLogout, modifier = Modifier.padding(bottom = 8.dp)) {
             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Đăng xuất", tint = PosColors.Rose)

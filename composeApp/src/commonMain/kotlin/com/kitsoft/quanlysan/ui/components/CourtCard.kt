@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,12 +44,12 @@ fun floorPlanCardHeight(isCompact: Boolean = false): Dp {
     val simpleMode = ThemePreferences.simpleTableCardMode
     val nameExtra = (ThemePreferences.entityNameSize.deltaSp * if (simpleMode) 0.7f else 1.0f).dp
     val base = when {
-        simpleMode && isCompact -> 100.dp
-        simpleMode && windowInfo.isPhone -> 106.dp
-        simpleMode -> 102.dp
-        isCompact -> 124.dp
-        windowInfo.isPhone -> 136.dp
-        else -> 130.dp
+        simpleMode && isCompact -> 98.dp
+        simpleMode && windowInfo.isPhone -> 104.dp
+        simpleMode -> 100.dp
+        isCompact -> 114.dp
+        windowInfo.isPhone -> 124.dp
+        else -> 120.dp
     }
     return base + nameExtra
 }
@@ -143,34 +145,20 @@ fun CourtCard(
 
     val statusColor = ThemePreferences.tableStatusColor(isDangThue, san.daChotTinhTien, isDatTruoc)
 
+    val isWaitingPay = isDangThue && san.daChotTinhTien == 1
     val borderColor = when {
-        isDragging -> MaterialTheme.colorScheme.primary
+        isDragging -> PosColors.Navy
         isReorderMode -> PosColors.Blue.copy(alpha = 0.65f)
-        isDangThue || isDatTruoc -> statusColor.copy(alpha = 0.52f)
-        ThemePreferences.effectiveTableColorScheme == com.kitsoft.quanlysan.theme.TableStatusColorScheme.VIVID -> statusColor.copy(alpha = 0.42f)
-        else -> MaterialTheme.colorScheme.outlineVariant
+        isWaitingPay -> PosColors.Crimson.copy(alpha = 0.35f)
+        isDangThue -> PosColors.Emerald.copy(alpha = 0.35f)
+        isDatTruoc -> PosColors.Amber.copy(alpha = 0.38f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
     }
 
     val borderWidth = when {
         isDragging -> 2.dp
         isReorderMode -> 1.5.dp
-        isDangThue || isDatTruoc -> 1.2.dp
         else -> 1.dp
-    }
-
-    val avatarGradient = when {
-        san.isMangVe == 1 -> listOf(PosColors.Amber, PosColors.Amber)
-        isDangThue || isDatTruoc -> listOf(statusColor, statusColor)
-        ThemePreferences.effectiveTableColorScheme == com.kitsoft.quanlysan.theme.TableStatusColorScheme.VIVID -> listOf(statusColor, statusColor)
-        else -> listOf(PosColors.Blue, PosColors.Blue)
-    }
-
-    val statusLabel = when {
-        isDangThue && san.daChotTinhTien == 1 -> "CHỜ THU TIỀN"
-        isDangThue && AppConfig.isShopMode -> "ĐANG LÊN ĐƠN"
-        isDangThue -> if (isBanMode) "ĐANG PHỤC VỤ" else "ĐANG CHƠI"
-        isDatTruoc -> "ĐẶT TRƯỚC"
-        else -> "TRỐNG"
     }
 
     Card(
@@ -180,465 +168,313 @@ fun CourtCard(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(borderWidth, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 3.dp else 0.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 5.dp else 2.dp)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isNarrowCard = isCompact || maxWidth < 215.dp
-        val customGuestText = san.meaningfulGuestNote()
-        val cornerBadgeText = when {
-            isDangThue -> {
-                val start = san.tgBatDau.trim()
-                val shortElapsed = compactElapsedText(san.thoiGianDaChoi)
-                val timePart = when {
-                    !simpleMode && maxWidth >= 235.dp && start.isNotEmpty() && shortElapsed.isNotEmpty() -> "$start • $shortElapsed"
-                    !simpleMode && maxWidth >= 205.dp && start.isNotEmpty() && shortElapsed.isNotEmpty() -> "$start•$shortElapsed"
-                    isBanTinhGio -> shortElapsed.ifBlank { start }.ifBlank { "Đang mở" }
-                    else -> shortElapsed.ifBlank { start }.ifBlank { "Đang mở" }
+            val isNarrowCard = isCompact || maxWidth < 200.dp
+            val customGuestText = san.meaningfulGuestNote()
+            val badgeText = when {
+                isWaitingPay -> if (isNarrowCard) "Chờ thu" else "Chờ thu tiền"
+                isDangThue -> when {
+                    isNarrowCard -> "Đang mở"
+                    AppConfig.isShopMode -> "Đang lên đơn"
+                    isBanTinhGio -> "Đang chơi"
+                    else -> "Đang phục vụ"
                 }
-                "⏱ $timePart"
+                isDatTruoc -> "Đặt trước"
+                else -> "Trống"
             }
-            isDatTruoc -> "📅 ${san.tgBatDau.ifBlank { "Đặt" }}"
-            else -> "Trống"
-        }
-        val handleBodyClick: () -> Unit = {
-            when {
-                onCardClick != null -> onCardClick(san)
-                isDangThue && com.kitsoft.quanlysan.config.OperatingMode.cheDo == com.kitsoft.quanlysan.config.CheDoVanHanh.CHUYEN_NGHIEP -> onOrderClick(san)
-                isDangThue -> onThanhToanClick(san)
-                else -> onMoSanClick(san)
+            val badgeTextColor = when {
+                isWaitingPay -> PosColors.Crimson
+                isDangThue -> PosColors.Emerald
+                isDatTruoc -> PosColors.Amber
+                else -> PosColors.TextMuted
             }
-        }
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Dải màu nhận diện trạng thái mỏng nhẹ trên đỉnh thẻ
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(
-                        when {
-                            isReorderMode -> PosColors.Blue.copy(alpha = 0.72f)
-                            isDangThue && san.daChotTinhTien == 1 -> PosColors.Orange.copy(alpha = 0.72f)
-                            isDangThue -> PosColors.Emerald.copy(alpha = 0.72f)
-                            isDatTruoc -> PosColors.Amber.copy(alpha = 0.72f)
-                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.32f)
-                        }
-                    )
-            )
-
-            // Vùng Đầu + Thân thẻ bấm được trực tiếp (Chế độ chuyên nghiệp: click vào bàn là vào thẳng Gọi món)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(
-                        if (!isReorderMode) {
-                            Modifier.combinedClickable(
-                                onClick = handleBodyClick,
-                                onLongClick = if (onEditSanClick != null) ({ onEditSanClick(san) }) else null
-                            )
-                        } else Modifier
-                    )
-            ) {
-            // Phần Đầu Thẻ: Avatar số bàn + TÊN BÀN TO RÕ + Thời gian / Trạng thái ở góc trên phải
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = if (simpleMode || isNarrowCard) 8.dp else 10.dp,
-                        vertical = if (simpleMode) 5.dp else if (isNarrowCard) 5.dp else 6.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (simpleMode || isNarrowCard) 6.dp else 8.dp)
-            ) {
-                if (!simpleMode || !isNarrowCard) {
-                    EntityAvatar(
-                        name = san.tenBan,
-                        seed = san.idBan,
-                        size = if (simpleMode) 26.dp else if (isNarrowCard) 28.dp else 32.dp,
-                        emoji = if (san.isMangVe == 1) "🥡" else null,
-                        gradient = avatarGradient,
-                        shapeRadius = 9.dp
-                    )
+            val badgeBgColor = when {
+                isWaitingPay -> PosColors.Crimson.copy(alpha = 0.11f)
+                isDangThue -> PosColors.Emerald.copy(alpha = 0.12f)
+                isDatTruoc -> PosColors.Amber.copy(alpha = 0.13f)
+                else -> PosColors.Slate.copy(alpha = 0.12f)
+            }
+            val topAccentColor = when {
+                isReorderMode -> PosColors.Blue
+                isWaitingPay -> PosColors.Crimson
+                isDangThue -> PosColors.Emerald
+                isDatTruoc -> PosColors.Amber
+                else -> Color.Transparent
+            }
+            val handleBodyClick: () -> Unit = {
+                if (onCardClick != null) {
+                    onCardClick(san)
+                } else {
+                    onOrderClick(san)
                 }
+            }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (isReorderMode) {
-                            StatusPill(text = "#$positionNumber", color = PosColors.Blue, filled = true, fontSize = 9.5f)
-                        }
-                        EntityNameText(
-                            text = san.tenBan,
-                            compact = simpleMode || isNarrowCard,
-                            maxLines = 1,
-                            color = when {
-                                isDangThue && san.daChotTinhTien == 1 -> PosColors.Orange
-                                isDangThue -> PosColors.EmeraldDark
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
+            val zoneLabel = san.tenKvuc.trim().ifBlank { san.loaiSan.tenHienThi }
+            val subtitleMeta = buildString {
+                if (san.isMangVe == 1) {
+                    append("Mang về")
+                    if (zoneLabel.isNotBlank()) append(" • $zoneLabel")
+                } else {
+                    append(zoneLabel)
+                }
+                when {
+                    isDatTruoc -> {
+                        val bookClock = san.tgBatDau.trim().ifBlank { "Hẹn giờ" }
+                        append(" • $bookClock")
+                        if (customGuestText != null) append(" • $customGuestText")
                     }
-
-                    if (!simpleMode) {
-                        val subMeta = when {
-                            isDangThue && customGuestText != null -> "👤 $customGuestText"
-                            san.isMangVe == 1 -> "Mang đi • ${san.tenKvuc.ifBlank { san.loaiSan.tenHienThi }}"
-                            else -> san.tenKvuc.ifBlank { san.loaiSan.tenHienThi }
-                        }
-                        Text(
-                            text = subMeta,
-                            fontSize = 10.5.sp,
-                            color = if (isDangThue && customGuestText != null) PosColors.TextSecondary else PosColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    isDangThue && customGuestText != null -> {
+                        append(" • $customGuestText")
+                    }
+                    !isDangThue && isBanTinhGio && effDonGiaGio > 0L -> {
+                        append(" • ${formatMoney(effDonGiaGio)}/h")
+                    }
+                    !isDangThue && san.soCho > 1 && san.isMangVe != 1 -> {
+                        append(" • ${san.soCho} chỗ")
                     }
                 }
+            }
 
-                StatusPill(
-                    text = cornerBadgeText,
-                    color = statusColor,
-                    filled = isDangThue || isDatTruoc,
-                    fontSize = if (simpleMode || isNarrowCard) 9.5f else 10.5f
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Dải màu nhận diện trạng thái trên đỉnh thẻ chuẩn VinschoolOne Demo
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(topAccentColor)
                 )
-            }
 
-            // Phần Thân Thẻ gọn 1 dòng thông tin trọng tâm (số món + tạm tính hoặc đơn giá giờ)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = if (simpleMode || isCompact) 8.dp else 10.dp)
-                    .padding(bottom = 4.dp),
-                verticalArrangement = Arrangement.Center
-            ) {
-                if (simpleMode) {
-                    when {
-                        isDangThue -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!isReorderMode) {
+                                Modifier.combinedClickable(
+                                    onClick = handleBodyClick,
+                                    onLongClick = if (onEditSanClick != null) ({ onEditSanClick(san) }) else null
+                                )
+                            } else Modifier
+                        )
+                        .padding(
+                            horizontal = if (simpleMode || isNarrowCard) 10.dp else 12.dp,
+                            vertical = if (simpleMode) 7.dp else 9.dp
+                        ),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Phần trên: Tên bàn in đậm + Badge trạng thái bo tròn + Khu vực / Ghi chú gọn sạch
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (isReorderMode) {
+                                    StatusPill(text = "#$positionNumber", color = PosColors.Blue, filled = true, fontSize = 9.5f)
+                                }
+                                EntityNameText(
+                                    text = san.tenBan,
+                                    compact = simpleMode || isNarrowCard,
+                                    maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = badgeBgColor
                             ) {
                                 Text(
-                                    text = if (san.soLuongMon > 0) {
-                                        if (AppConfig.isShopMode) "${san.soLuongMon} SP" else "${san.soLuongMon} món"
-                                    } else {
-                                        "Đang mở"
-                                    },
-                                    fontSize = 11.5.sp,
+                                    text = badgeText,
+                                    fontSize = if (simpleMode || isNarrowCard) 10.sp else 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = PosColors.TextSecondary,
+                                    color = badgeTextColor,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = formatMoney(san.tongTienTamTinh),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (san.daChotTinhTien == 1) PosColors.Orange else PosColors.EmeraldDark,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                                 )
                             }
                         }
-                        isDatTruoc -> {
+
+                        if (!simpleMode) {
                             Text(
-                                text = "👤 ${customGuestText ?: "Khách đặt trước"}",
+                                text = subtitleMeta,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFB45309),
+                                color = if (isDatTruoc) PosColors.Amber else PosColors.TextMuted,
+                                fontWeight = if (isDatTruoc) FontWeight.Medium else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        isBanTinhGio && effDonGiaGio > 0L -> {
-                            Text(
-                                text = "${formatMoney(effDonGiaGio)}/h",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1
-                            )
-                        }
-                        else -> Unit
                     }
-                } else if (isDangThue) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).padding(end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            val itemUnit = if (AppConfig.isShopMode) "SP" else "món"
-                            val itemBadgeText = when {
-                                san.daChotTinhTien == 1 && san.soLuongMon > 0 -> "Chờ thu • ${san.soLuongMon} $itemUnit"
-                                san.daChotTinhTien == 1 -> "Chờ thu tiền"
-                                san.soLuongMon > 0 -> "${san.soLuongMon} $itemUnit"
-                                AppConfig.isShopMode -> "Chưa chọn"
-                                else -> "Chưa gọi"
-                            }
-                            StatusPill(
-                                text = itemBadgeText,
-                                color = when {
-                                    san.daChotTinhTien == 1 -> PosColors.Orange
-                                    san.soLuongMon > 0 -> PosColors.Blue
-                                    else -> PosColors.Slate
-                                },
-                                fontSize = 10.5f
-                            )
-                            if (san.daTamThu > 0L) {
-                                Text(
-                                    text = "Cọc ${formatMoney(san.daTamThu)}",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PosColors.Orange,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+
+                    // Phần chân thẻ phân tách mảnh chuẩn Demo Mới:
+                    // - Bàn đang mở: Đồng hồ thời gian + Số món (trái) | Tổng tiền nổi bật (phải)
+                    // - Bàn trống / Đặt trước: Nút "▶ Mở bàn" Vinschool Navy / Emerald (mới tính bắt đầu)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            thickness = 0.8.dp
+                        )
+
+                        val btnHeight = when {
+                            simpleMode -> 27.dp
+                            isCompact -> 29.dp
+                            else -> 30.dp
+                        }
+                        val flatBtnElevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp
+                        )
+                        val btnTextSize = if (isNarrowCard) 11.sp else 11.5.sp
+                        val btnPad = PaddingValues(horizontal = if (isNarrowCard) 6.dp else 10.dp, vertical = 0.dp)
+
+                        if (isReorderMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { onEditSanClick?.invoke(san) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PosColors.Blue.copy(alpha = 0.14f),
+                                        contentColor = PosColors.Blue
+                                    ),
+                                    border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.35f)),
+                                    elevation = flatBtnElevation,
+                                    contentPadding = btnPad,
+                                    modifier = Modifier.weight(1f).height(btnHeight)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isNarrowCard) "Sửa" else "Sửa thông tin",
+                                        fontSize = btnTextSize,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Kéo thả đổi vị trí",
+                                    tint = PosColors.Blue.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                        }
-                        Text(
-                            text = formatMoney(san.tongTienTamTinh),
-                            fontSize = if (isNarrowCard) 14.sp else 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (san.daChotTinhTien == 1) PosColors.Orange else PosColors.EmeraldDark,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                } else if (isDatTruoc) {
-                    Text(
-                        text = "👤 ${customGuestText ?: "Khách đặt trước"}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF92400E),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val emptyHint = when {
-                            isHourlyDefault && defaultMon != null -> "⏱ ${defaultMon.tenFood}"
-                            san.monMacDinh.isNotBlank() -> "🥤 ${san.monMacDinh}"
-                            san.soCho > 1 && !isBanTinhGio && san.isMangVe != 1 -> "🪑 ${san.soCho} chỗ"
-                            else -> ""
-                        }
-                        if (emptyHint.isNotEmpty()) {
-                            Text(
-                                text = emptyHint,
-                                fontSize = 11.5.sp,
-                                color = if (isHourlyDefault) PosColors.EmeraldDark else PosColors.TextMuted,
-                                fontWeight = if (isHourlyDefault) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
+                        } else if (isDangThue) {
+                            val shortElapsed = compactElapsedText(san.thoiGianDaChoi).ifBlank { san.tgBatDau.trim() }.ifBlank { "1p" }
+                            val itemUnit = if (AppConfig.isShopMode) "SP" else "món"
+                            val leftMetaText = buildString {
+                                append(shortElapsed)
+                                append(" • ${san.soLuongMon} $itemUnit")
+                                if (san.daTamThu > 0L && !isNarrowCard) append(" • Cọc")
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(btnHeight),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = PosColors.TextMuted,
+                                        modifier = Modifier.size(13.5.dp)
+                                    )
+                                    Text(
+                                        text = leftMetaText,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = PosColors.TextMuted,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Text(
+                                    text = formatMoney(san.tongTienTamTinh),
+                                    fontSize = if (isNarrowCard) 12.5.sp else 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isWaitingPay) PosColors.Crimson else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         } else {
-                            Spacer(Modifier.width(1.dp))
-                        }
-                        if (isBanTinhGio && effDonGiaGio > 0L) {
-                            Text(
-                                text = "${formatMoney(effDonGiaGio)}/h",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { onMoSanClick(san) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isDatTruoc) PosColors.Emerald else PosColors.Navy,
+                                        contentColor = Color.White
+                                    ),
+                                    elevation = flatBtnElevation,
+                                    contentPadding = btnPad,
+                                    modifier = Modifier.weight(1f).height(btnHeight)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = "Mở ${ThemePreferences.tenDonViThuong}",
+                                        fontSize = btnTextSize,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), thickness = 0.7.dp)
-
-            // Phần Chân Thẻ gọn nhẹ
-            val btnHeight = when {
-                simpleMode -> 28.dp
-                isCompact -> 30.dp
-                windowInfo.isPhone -> 34.dp
-                else -> 32.dp
-            }
-
-            val flatBtnElevation = ButtonDefaults.buttonElevation(
-                defaultElevation = 0.dp,
-                pressedElevation = 0.dp,
-                focusedElevation = 0.dp,
-                hoveredElevation = 0.dp
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                    .background(if (isDangThue) PosColors.EmeraldBg.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = if (isNarrowCard) 6.dp else 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (isNarrowCard) 4.dp else 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val btnTextSize = if (isNarrowCard) 11.sp else 12.sp
-                val btnPad = if (isNarrowCard) PaddingValues(horizontal = 4.dp, vertical = 2.dp) else PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-                if (isReorderMode) {
-                    Button(
-                        onClick = { onEditSanClick?.invoke(san) },
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PosColors.Blue.copy(alpha = 0.14f),
-                            contentColor = PosColors.Blue
-                        ),
-                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.35f)),
-                        elevation = flatBtnElevation,
-                        contentPadding = btnPad,
-                        modifier = Modifier.weight(1f).height(btnHeight)
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isNarrowCard) "Sửa" else "Sửa thông tin",
-                            fontSize = btnTextSize,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Kéo thả đổi vị trí",
-                        tint = PosColors.Blue.copy(alpha = 0.75f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else if (isDangThue) {
-                    Button(
-                        onClick = { onOrderClick(san) },
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PosColors.Blue.copy(alpha = 0.13f),
-                            contentColor = PosColors.Blue
-                        ),
-                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.30f)),
-                        elevation = flatBtnElevation,
-                        contentPadding = btnPad,
-                        modifier = Modifier.weight(1f).height(btnHeight)
-                    ) {
-                        Text(
-                            text = when {
-                                isNarrowCard -> if (AppConfig.isShopMode) "+ Hàng" else "+ Món"
-                                AppConfig.isShopMode -> "+ Chọn hàng"
-                                !isBanTinhGio -> "+ Gọi món"
-                                else -> "+ Nước/DV"
-                            },
-                            fontSize = btnTextSize,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Button(
-                        onClick = { onThanhToanClick(san) },
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (san.daChotTinhTien == 1) PosColors.Emerald else PosColors.Orange,
-                            contentColor = Color.White
-                        ),
-                        elevation = flatBtnElevation,
-                        contentPadding = btnPad,
-                        modifier = Modifier.weight(1f).height(btnHeight)
-                    ) {
-                        Text(
-                            text = if (isNarrowCard) {
-                                if (san.daChotTinhTien == 1) "Thu" else "Tính tiền"
-                            } else {
-                                if (san.daChotTinhTien == 1) "💵 Thu tiền" else "🧾 Tính tiền"
-                            },
-                            fontSize = btnTextSize,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else if (isDatTruoc) {
-                    Button(
-                        onClick = { onMoSanClick(san) },
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PosColors.Emerald.copy(alpha = 0.15f),
-                            contentColor = PosColors.EmeraldDark
-                        ),
-                        border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.38f)),
-                        elevation = flatBtnElevation,
-                        contentPadding = btnPad,
-                        modifier = Modifier.fillMaxWidth().height(btnHeight)
-                    ) {
-                        Text(
-                            text = "Nhận ${ThemePreferences.tenDonViThuong}",
-                            fontSize = btnTextSize,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = { onMoSanClick(san) },
-                        shape = RoundedCornerShape(9.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
-                        elevation = flatBtnElevation,
-                        contentPadding = btnPad,
-                        modifier = Modifier.weight(1f).height(btnHeight)
-                    ) {
-                        Text(
-                            text = "Mở ${ThemePreferences.tenDonViThuong}",
-                            fontSize = btnTextSize,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (san.isMangVe != 1 && com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
-                        OutlinedButton(
-                            onClick = { onDatSanClick(san) },
-                            shape = RoundedCornerShape(9.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = if (isNarrowCard) 7.dp else 9.dp, vertical = 2.dp),
-                            modifier = Modifier.height(btnHeight)
-                        ) {
-                            Text(
-                                text = "Đặt",
-                                fontSize = if (isNarrowCard) 11.sp else 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PosColors.TextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                                if (!isDatTruoc && san.isMangVe != 1 && com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
+                                    OutlinedButton(
+                                        onClick = { onDatSanClick(san) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        contentPadding = PaddingValues(horizontal = if (isNarrowCard) 7.dp else 9.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(btnHeight)
+                                    ) {
+                                        Text(
+                                            text = "Đặt",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = PosColors.TextSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }

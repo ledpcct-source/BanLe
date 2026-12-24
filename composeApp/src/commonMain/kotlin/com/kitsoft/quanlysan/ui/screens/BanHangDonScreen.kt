@@ -76,7 +76,6 @@ import com.kitsoft.quanlysan.ui.components.RecentPriceHistory
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
 import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoney
-import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoneyDots
 import com.kitsoft.quanlysan.ui.components.formatPriceChipLabel
 import com.kitsoft.quanlysan.ui.design.FilterPill
@@ -115,16 +114,16 @@ import kotlin.math.roundToLong
 
 // Bảng màu cố định cho tờ giấy Hóa đơn thực tế (luôn hiển thị chuẩn giấy trắng mực đen như bản in)
 private val PaperWhite = Color(0xFFFFFFFF)
-private val PaperWorkspaceBg = Color(0xFFF1F5F9)
+private val PaperWorkspaceBg = Color(0xFFF5F7FA)
 private val PaperInk = Color(0xFF111827)
 private val PaperSecondary = Color(0xFF334155)
 private val PaperPlaceholder = Color(0xFF94A3B8)
 private val PaperGridBorder = Color(0xFF475569)
 private val PaperHeaderFill = Color(0xFFF1F5F9)
-private val BtnAddRowGreen = Color(0xFF10B981)
-private val BtnResetRed = Color(0xFFEF4444)
-private val BtnPrintBlue = Color(0xFF2563EB)
-private val BtnSaveTeal = Color(0xFF0D9488)
+private val BtnAddRowGreen: Color get() = PosColors.Emerald
+private val BtnResetRed: Color get() = PosColors.Accent
+private val BtnPrintBlue: Color get() = PosColors.Primary
+private val BtnSaveTeal: Color get() = PosColors.Emerald
 
 private const val DEFAULT_INVOICE_ROW_COUNT = 15
 private const val KEY_BHD_DRAFT_V1 = "KS_BAN_HANG_DON_DRAFT_V1"
@@ -202,6 +201,7 @@ private data class AggregatedProductSummaryRow(
  */
 class BanHangDonHeaderController {
     var hasBillableRows by mutableStateOf(false)
+    var isTamTinh by mutableStateOf(false)
     var isSaved by mutableStateOf(false)
     var isSaving by mutableStateOf(false)
     var isListening by mutableStateOf(false)
@@ -345,8 +345,22 @@ fun BanHangDonTopBarCorner(
                     .background(MaterialTheme.colorScheme.outlineVariant)
             )
 
-            // 4. Nút chính "Tính Tiền" (hoặc "In lại" khi đang xem lại đơn đã thu)
-            val ctaColor = if (controller.isSaved) BtnSaveTeal else BtnPrintBlue
+            // 4. Nút chính theo quy trình 2 bước: Bước 1 "Tạm tính" -> Bước 2 "Thu tiền" (hoặc "In lại" khi đã thu)
+            val ctaColor = when {
+                controller.isSaved -> BtnSaveTeal
+                controller.isTamTinh -> PosColors.Crimson
+                else -> BtnPrintBlue
+            }
+            val ctaLabel = when {
+                controller.isSaved -> "In lại"
+                controller.isTamTinh -> "Thu tiền"
+                else -> "Tạm tính"
+            }
+            val ctaIcon = when {
+                controller.isSaved -> Icons.Default.Print
+                controller.isTamTinh -> Icons.Default.Payments
+                else -> Icons.Default.ReceiptLong
+            }
             Surface(
                 onClick = { if (!controller.isSaving) controller.onCheckoutInvoice?.invoke() },
                 shape = RoundedCornerShape(8.dp),
@@ -360,14 +374,14 @@ fun BanHangDonTopBarCorner(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
-                        imageVector = if (controller.isSaved) Icons.Default.Print else Icons.Default.Payments,
-                        contentDescription = if (controller.isSaved) "In lại" else "Tính Tiền",
+                        imageVector = ctaIcon,
+                        contentDescription = ctaLabel,
                         tint = Color.White,
                         modifier = Modifier.size(iconSize)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (controller.isSaved) "In lại" else "Tính Tiền",
+                        text = ctaLabel,
                         fontSize = if (windowInfo.isFoldableCover) 11.sp else 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -509,6 +523,7 @@ fun BanHangDonScreen(
     var sdtKhach by remember { mutableStateOf(initialDraft?.sdtKhach.orEmpty()) }
     var diaChiKhach by remember { mutableStateOf(initialDraft?.diaChiKhach.orEmpty()) }
     var savedHdonId by remember { mutableStateOf(initialDraft?.savedHdonId ?: 0L) }
+    var daTamTinh by remember { mutableStateOf(false) }
 
     var rows by remember {
         val loaded = initialDraft?.rows.orEmpty()
@@ -667,6 +682,7 @@ fun BanHangDonScreen(
     }
 
     fun markUnsavedIfEdited() {
+        daTamTinh = false
         if (savedHdonId > 0L) {
             savedHdonId = 0L
         }
@@ -680,6 +696,7 @@ fun BanHangDonScreen(
         sdtKhach = ""
         diaChiKhach = ""
         savedHdonId = 0L
+        daTamTinh = false
         lastVoiceRowUid = null
         showCheckoutDialog = false
         rows = buildInitialBlankRows(DEFAULT_INVOICE_ROW_COUNT)
@@ -700,8 +717,9 @@ fun BanHangDonScreen(
     }
 
     fun updateRow(uid: Long, transform: (InvoiceFormRowState) -> InvoiceFormRowState) {
+        daTamTinh = false
         if (savedHdonId > 0L) {
-            // Đơn cũ đã tính tiền -> khởi tạo luôn hóa đơn mới với dòng vừa gõ (giữ nguyên uid để không mất con trỏ bàn phím)
+            // Đơn cũ đã thu tiền -> khởi tạo luôn hóa đơn mới với dòng vừa gõ (giữ nguyên uid để không mất con trỏ bàn phím)
             val nextSoHd = nextSequenceCode()
             soHoaDon = nextSoHd
             ngayHoaDon = currentDateFormatted()
@@ -720,6 +738,7 @@ fun BanHangDonScreen(
 
     fun clearRow(uid: Long) {
         if (savedHdonId > 0L) return
+        daTamTinh = false
         if (lastVoiceRowUid == uid) lastVoiceRowUid = null
         val remaining = rows.filterNot { it.uid == uid }
         rows = compactRowsAndEnsureTrailing(remaining)
@@ -730,6 +749,7 @@ fun BanHangDonScreen(
             resetInvoiceForm()
             return
         }
+        daTamTinh = false
         rows = rows + InvoiceFormRowState(uid = nextRowUid())
     }
 
@@ -896,26 +916,6 @@ fun BanHangDonScreen(
                             it.tenFood.removeVietnameseAccents().lowercase() == normName
                         }
                     }
-                } else if (matchedMon != null && !matchedMon.isGiaDong && matchedMon.donGia != unitPrice && unitPrice > 0L && canManageCatalog) {
-                    val m = matchedMon
-                    runCatching {
-                        repository.suaMonDichVu(
-                            idFood = m.idFood,
-                            maFood = m.maFood,
-                            tenFood = m.tenFood,
-                            dviTinh = cleanUnit,
-                            donGia = unitPrice,
-                            loai = m.loai,
-                            ghiChu = m.ghiChu,
-                            khungGio = m.khungGio == 1,
-                            giaVon = m.giaVon,
-                            slToiThieu = m.slToiThieu,
-                            tenNcc = m.tenNcc,
-                            quanLyTon = m.quanLyTon,
-                            giaDong = m.isGiaDong,
-                            hinhAnh = m.hinhAnh
-                        )
-                    }
                 }
 
                 if (unitPrice > 0L) {
@@ -973,6 +973,7 @@ fun BanHangDonScreen(
             )
 
                 savedHdonId = hdonId
+                daTamTinh = false
                 LicenseManager.recordPaidInvoiceCreatedNow()
                 scope.launch(Dispatchers.Default) {
                     runCatching { repository.refreshMenu() }
@@ -1435,6 +1436,24 @@ fun BanHangDonScreen(
                 showProUpgradeDialog = true
                 return
             }
+            // Bước 1: Chốt Tạm tính trước khi chuyển sang Bước 2 Thu tiền
+            if (!daTamTinh) {
+                daTamTinh = true
+                val tamTinhCopies = if (ShopPreferences.usePrinter) ShopPreferences.printCopiesTinhTien else 0
+                if (tamTinhCopies > 0) {
+                    val previewReceipt = buildCurrentReceiptData(
+                        daThu = false,
+                        methodCode = paymentMethod,
+                        paperFormat = ShopPreferences.invoicePaperFormat
+                    )
+                    dispatchPrintNonBlocking(previewReceipt, ShopPreferences.invoicePaperFormat, tamTinhCopies)
+                }
+                onShowFlash(
+                    "ĐÃ TẠM TÍNH • ${formatMoney(totalAmount)}",
+                    "Bước 1 hoàn tất (${billableRows.size} mặt hàng) • Bấm 'Thu tiền' (Bước 2) để xác nhận số tiền cần thu."
+                )
+                return
+            }
         }
         showCheckoutDialog = true
     }
@@ -1449,6 +1468,7 @@ fun BanHangDonScreen(
     if (headerController != null) {
         SideEffect {
             headerController.hasBillableRows = billableRows.isNotEmpty()
+            headerController.isTamTinh = daTamTinh && savedHdonId == 0L
             headerController.isSaved = savedHdonId > 0L
             headerController.isSaving = isSavingInvoice
             headerController.isListening = voiceState.isListening
@@ -1532,8 +1552,16 @@ fun BanHangDonScreen(
                                 Icon(Icons.Default.Refresh, contentDescription = "Làm mới", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                             ToolbarActionButton(
-                                text = if (savedHdonId > 0L) "In lại" else "Tính Tiền",
-                                containerColor = if (savedHdonId > 0L) BtnSaveTeal else BtnPrintBlue,
+                                text = when {
+                                    savedHdonId > 0L -> "In lại"
+                                    daTamTinh -> "Thu tiền"
+                                    else -> "Tạm tính"
+                                },
+                                containerColor = when {
+                                    savedHdonId > 0L -> BtnSaveTeal
+                                    daTamTinh -> PosColors.Crimson
+                                    else -> BtnPrintBlue
+                                },
                                 compact = isCompact,
                                 enabled = !isSavingInvoice,
                                 onClick = { triggerCheckoutAction() }
@@ -1744,9 +1772,15 @@ fun BanHangDonScreen(
 
                         if (savedHdonId > 0L) {
                             StatusPill(
-                                text = "✓ ĐÃ TÍNH TIỀN",
+                                text = "✓ ĐÃ THU TIỀN",
                                 color = PosColors.Emerald,
                                 filled = false
+                            )
+                        } else if (daTamTinh) {
+                            StatusPill(
+                                text = "ĐÃ TẠM TÍNH • CHỜ THU TIỀN",
+                                color = PosColors.Amber,
+                                filled = true
                             )
                         }
 
@@ -3358,13 +3392,15 @@ private fun DialogTinhTienBanHangDon(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                var isAmountConfirmed by remember(totalAmount, alreadySaved) { mutableStateOf(alreadySaved) }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (alreadySaved) "🖨️ In lại Hóa đơn" else "💰 Tính Tiền",
+                        text = if (alreadySaved) "In lại Hóa đơn" else "Bước 2: Xác nhận Thu tiền",
                         fontSize = 17.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.weight(1f)
@@ -3555,10 +3591,49 @@ private fun DialogTinhTienBanHangDon(
                     }
                 }
 
+                // Bước 2: Dấu check xác nhận đúng số tiền cần thu (bắt buộc trước khi Thu tiền)
+                if (!alreadySaved) {
+                    Surface(
+                        onClick = { isAmountConfirmed = !isAmountConfirmed },
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (isAmountConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                        border = BorderStroke(1.3.dp, if (isAmountConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = isAmountConfirmed,
+                                onCheckedChange = { isAmountConfirmed = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = PosColors.Crimson,
+                                    uncheckedColor = PosColors.Slate
+                                )
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Xác nhận thu đủ ${formatMoney(totalAmount)}",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isAmountConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Thao tác quan trọng: tích dấu check xác nhận số tiền cần thu để mở khóa Thu tiền",
+                                    fontSize = 11.sp,
+                                    color = if (isAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Nút chia sẻ ảnh Bill qua mạng xã hội (Zalo, Messenger, Facebook...)
                 OutlinedButton(
                     onClick = onShareBillImage,
-                    enabled = !isProcessing,
+                    enabled = !isProcessing && (alreadySaved || isAmountConfirmed),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.2.dp, BtnPrintBlue),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = BtnPrintBlue),
@@ -3571,7 +3646,7 @@ private fun DialogTinhTienBanHangDon(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (alreadySaved) "Chia sẻ ảnh Bill (Zalo / MXH)" else "Tính Tiền & Chia sẻ ảnh Bill",
+                        text = if (alreadySaved) "Chia sẻ ảnh Bill (Zalo / MXH)" else "Thu tiền & Chia sẻ ảnh Bill",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -3580,7 +3655,7 @@ private fun DialogTinhTienBanHangDon(
                     )
                 }
 
-                // Nút Hủy & Nút chính "Tính Tiền"
+                // Nút Hủy & Nút chính "Thu tiền"
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -3589,18 +3664,18 @@ private fun DialogTinhTienBanHangDon(
                         onClick = onDismiss,
                         enabled = !isProcessing,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
+                        modifier = Modifier.weight(0.95f).height(46.dp)
                     ) {
                         Text("Hủy", maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = { onConfirmCheckout(selectedCopies, selectedPaperFormat) },
-                        enabled = !isProcessing,
+                        enabled = !isProcessing && (alreadySaved || isAmountConfirmed),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selectedCopies > 0) BtnPrintBlue else BtnSaveTeal
+                            containerColor = if (alreadySaved) BtnSaveTeal else PosColors.Crimson
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1.45f).height(46.dp)
+                        modifier = Modifier.weight(1.5f).height(46.dp)
                     ) {
                         if (isProcessing) {
                             CircularProgressIndicator(
@@ -3619,9 +3694,10 @@ private fun DialogTinhTienBanHangDon(
                                 text = when {
                                     alreadySaved && selectedCopies > 1 -> "In $selectedCopies phiếu (${selectedPaperFormat.shortLabel})"
                                     alreadySaved -> "In ${selectedPaperFormat.badgeLabel}"
-                                    selectedCopies > 1 -> "Tính Tiền & In ${selectedCopies}p (${selectedPaperFormat.shortLabel})"
-                                    selectedCopies == 1 -> "Tính Tiền & In (${selectedPaperFormat.shortLabel})"
-                                    else -> "Tính Tiền"
+                                    !isAmountConfirmed -> "Tích xác nhận số tiền"
+                                    selectedCopies > 1 -> "Thu tiền & In ${selectedCopies}p (${selectedPaperFormat.shortLabel})"
+                                    selectedCopies == 1 -> "Thu tiền & In (${selectedPaperFormat.shortLabel})"
+                                    else -> "Thu tiền ${formatMoney(totalAmount)}"
                                 },
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,

@@ -240,13 +240,15 @@ fun ThanhToanScreen(
             isApplyingPromo = false
             res.onSuccess { data ->
                 orderList = data.chiTietMon
+                daChotTinhTien = data.daChotTinhTien == 1
+                daTamThuServer = data.daTamThu
                 selectedKmId = data.idKmai
                 serverKmName = data.tenKhuyenMai
                 val kmLinesCount = data.chiTietMon.count { it.isKhuyenMaiLine }
                 checkoutSuccessNote = if (targetKmId <= 0L) {
-                    "Đã gỡ các dòng khuyến mãi khỏi hóa đơn!"
+                    "Đã gỡ khuyến mãi • Vui lòng bấm 'Tạm tính' lại trước khi Thu tiền!"
                 } else {
-                    "Đã tách $kmLinesCount dòng khuyến mãi (-${formatMoney(data.giamGiaKm)}) vào chi tiết hóa đơn!"
+                    "Đã áp khuyến mãi (-${formatMoney(data.giamGiaKm)}) • Vui lòng bấm 'Tạm tính' lại trước khi Thu tiền!"
                 }
             }.onFailure { err ->
                 checkoutError = err.message ?: "Không thể áp dụng khuyến mãi!"
@@ -313,7 +315,8 @@ fun ThanhToanScreen(
     val appliedKmLabel = serverKmName.ifBlank { selectedPromo?.tenKm.orEmpty() }
 
     var hinhThucThanhToan by remember(san.idBan) { mutableStateOf("TIEN_MAT") }
-    var isConfirmed by remember(san.idBan, quickMode) { mutableStateOf(quickMode) }
+    // Bước 2 (Thu tiền) là thao tác quan trọng: luôn yêu cầu tích dấu check xác nhận đúng số tiền cần thu (tự reset khi số tiền đổi)
+    var isConfirmed by remember(san.idBan, daChotTinhTien, conPhaiThu) { mutableStateOf(false) }
     var showPrintDialog by remember(san.idBan) { mutableStateOf(false) }
     var printDialogCopies by remember(san.idBan) { mutableStateOf(1) }
     var paidReceiptToPreview by remember(san.idBan) { mutableStateOf<ReceiptData?>(null) }
@@ -427,7 +430,7 @@ fun ThanhToanScreen(
                 if (repository != null) {
                     val chotRes = repository.chotTinhTien(san.idBan)
                     if (chotRes.isFailure) {
-                        checkoutError = chotRes.exceptionOrNull()?.message ?: "Không thể chốt Tính tiền!"
+                        checkoutError = chotRes.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!"
                         return@launch
                     }
                     daChotTinhTien = true
@@ -435,14 +438,14 @@ fun ThanhToanScreen(
                     checkoutSuccessNote = if (isMayQuay && !shouldOpenLocalPrint) {
                         when {
                             !ShopPreferences.usePrinter ->
-                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ (Máy chủ đang tắt máy in)."
+                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ."
                             ShopPreferences.printCopiesTinhTien <= 0 ->
-                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ (Số phiếu Tính tiền trên Máy chủ = 0 nên không tự in)."
+                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ (không tự in)."
                             else ->
-                                "Đã gửi lệnh Tính tiền (${formatMoney(conPhaiThu)}) về Máy chủ! Máy chủ sẽ tự in ${ShopPreferences.printCopiesTinhTien} phiếu."
+                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ! Máy chủ tự in ${ShopPreferences.printCopiesTinhTien} phiếu."
                         }
                     } else {
-                        "Đã chốt Tính tiền (${formatMoney(conPhaiThu)})! Khách kiểm đơn xong bấm Thu tiền (nếu sai/dư món bấm Hủy để ghi lý do)."
+                        "Đã hoàn tất Bước 1 Tạm tính (${formatMoney(conPhaiThu)})! Tích dấu check xác nhận số tiền để thực hiện Bước 2 Thu tiền."
                     }
                 } else {
                     daChotTinhTien = true
@@ -521,34 +524,65 @@ fun ThanhToanScreen(
 
     @Composable
     fun LeftInvoiceDetailsColumn() {
-        // QUY TẮC 1: Banner Tên Bàn / Sân cực lớn, dễ phân biệt ngay lập tức tránh thu nhầm bàn
+        // Khối tiêu đề Phiếu thanh toán chuẩn VinschoolOne Demo (không lặp lại tên bàn đã hiển thị trên AppHeader Navy)
         val customGuestNote = com.kitsoft.quanlysan.ui.components.resolveCustomGuestText(san)
-        EntityNameBanner(
-            entityName = san.tenBan,
-            subtitle = buildString {
-                if (customGuestNote != null) append("Khách: $customGuestNote • ")
-                append("Vào lúc ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi")
-            },
-            emoji = san.loaiSan.icon,
-            trailing = {
-                StatusPill(
-                    text = when {
-                        daChotTinhTien -> "ĐÃ TÍNH TIỀN"
-                        san.isMangVe == 1 -> "MANG VỀ"
-                        else -> "ĐANG MỞ"
-                    },
-                    color = if (daChotTinhTien) PosColors.Orange else PosColors.Emerald,
-                    filled = true
-                )
+        val billCode = if (san.idHdonHienTai > 0L) "#HD-${san.idHdonHienTai}" else "#HD-${san.idBan}"
+        PosCard(elevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Phiếu thanh toán $billCode",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PosColors.TextMuted,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            append(customGuestNote ?: if (san.isMangVe == 1) "Khách mang về" else "Khách lẻ")
+                            append(" • Vào lúc ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi")
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (daChotTinhTien) PosColors.Amber.copy(alpha = 0.14f) else PosColors.Emerald.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = if (daChotTinhTien) "Chờ thu tiền" else "Đang phục vụ",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (daChotTinhTien) PosColors.Amber else PosColors.Emerald,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
-        )
+        }
 
         PosCard(
             containerColor = MaterialTheme.colorScheme.surface,
             borderWidth = 0.dp,
-            elevation = 3.dp
+            elevation = 2.dp
         ) {
-            val hintColor = if (daChotTinhTien) PosColors.Orange else PosColors.Blue
+            val hintColor = if (daChotTinhTien) PosColors.Amber else PosColors.Navy
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -571,12 +605,12 @@ fun ThanhToanScreen(
                 Text(
                     text = if (daChotTinhTien) {
                         buildString {
-                            append("Đã chốt Tính tiền")
+                            append("Bước 2/2 — Đã tạm tính")
                             if (nguoiTinhTien.isNotBlank()) append(" ($nguoiTinhTien)")
-                            append(" • Khách kiểm bill phát hiện sai/dư món: bấm (-) hoặc [Hủy] để nhập lý do hủy trước khi Thu tiền.")
+                            append(": Tích dấu check xác nhận số tiền cần thu bên dưới rồi bấm Thu tiền. Nếu khách đổi/hủy món, bấm (-) để ghi lý do.")
                         }
                     } else {
-                        "Chưa chốt Tính tiền: chỉnh số lượng/xóa món lúc này chỉ sửa đơn nháp. Khi khách gọi tính tiền, hãy bấm \"🧾 Tính tiền\"."
+                        "Bước 1/2 — Chưa tạm tính: Kiểm tra danh sách món, khuyến mãi và bấm \"Tạm tính\" trước khi chuyển sang Bước 2 Thu tiền."
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -1001,54 +1035,73 @@ fun ThanhToanScreen(
 
     @Composable
     fun RightPaymentSummaryColumn(includeInlineActions: Boolean) {
-        // Khối 3: Hình thức thanh toán
-        SectionCard(title = "Hình thức thanh toán", icon = "💳") {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val isCash = hinhThucThanhToan == "TIEN_MAT"
-                val isQr = hinhThucThanhToan == "CHUYEN_KHOAN"
+        // Khối 3: Hình thức thanh toán dạng Segmented Switcher chuẩn VinschoolOne Demo
+        SectionCard(title = "Hình thức thanh toán") {
+            val isCash = hinhThucThanhToan == "TIEN_MAT"
+            val isQr = hinhThucThanhToan == "CHUYEN_KHOAN"
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Surface(
-                    onClick = { hinhThucThanhToan = "TIEN_MAT" },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isCash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, if (isCash) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.weight(1f)
+                    onClick = { hinhThucThanhToan = "CHUYEN_KHOAN" },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (isQr) PosColors.Navy else Color.Transparent,
+                    modifier = Modifier.weight(1.15f).height(38.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 11.dp, horizontal = 10.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("💵", fontSize = 15.sp)
+                        Icon(
+                            imageVector = Icons.Default.QrCode2,
+                            contentDescription = null,
+                            tint = if (isQr) Color.White else PosColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Tiền mặt",
-                            fontSize = 13.sp,
+                            text = "VietQR Ngân hàng",
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isCash) Color.White else MaterialTheme.colorScheme.onSurface
+                            color = if (isQr) Color.White else PosColors.TextMuted,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
                 Surface(
-                    onClick = { hinhThucThanhToan = "CHUYEN_KHOAN" },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isQr) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, if (isQr) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.weight(1.2f)
+                    onClick = { hinhThucThanhToan = "TIEN_MAT" },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (isCash) PosColors.Navy else Color.Transparent,
+                    modifier = Modifier.weight(0.85f).height(38.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 11.dp, horizontal = 10.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("📲", fontSize = 15.sp)
+                        Icon(
+                            imageVector = Icons.Default.Payments,
+                            contentDescription = null,
+                            tint = if (isCash) Color.White else PosColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Chuyển khoản QR",
-                            fontSize = 13.sp,
+                            text = "Tiền mặt",
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isQr) Color.White else MaterialTheme.colorScheme.onSurface
+                            color = if (isCash) Color.White else PosColors.TextMuted,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1056,19 +1109,33 @@ fun ThanhToanScreen(
 
             if (hinhThucThanhToan == "CHUYEN_KHOAN") {
                 Surface(
-                    color = PosColors.BlueBg,
+                    color = MaterialTheme.colorScheme.background,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.3f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null, tint = PosColors.Blue, modifier = Modifier.size(38.dp))
-                        Column {
-                            Text("Quét mã VietQR thanh toán", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = PosColors.Blue)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, tint = PosColors.Navy, modifier = Modifier.size(30.dp))
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "VIETQR TỰ ĐỘNG ĐIỀN SỐ TIỀN",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.5.sp,
+                                color = PosColors.Navy
+                            )
                             Text(
                                 text = "Số tiền: ${formatMoney(conPhaiThu)} • Nội dung: ${san.tenBan}",
                                 fontSize = 12.sp,
@@ -1203,34 +1270,39 @@ fun ThanhToanScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), thickness = 1.dp)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (daTamThu > 0L) "Cần thanh toán thêm" else "Cần thanh toán",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildString {
+                                    append("${regularItems.size} mặt hàng")
+                                    if (kmSplitItems.isNotEmpty()) append(" (+${kmSplitItems.size} KM)")
+                                    append(" • ${if (hinhThucThanhToan == "CHUYEN_KHOAN") "VietQR" else "Tiền mặt"}")
+                                },
+                                fontSize = 11.5.sp,
+                                color = PosColors.TextMuted
+                            )
+                        }
                         Text(
-                            text = if (daTamThu > 0L) "CÒN PHẢI THU THÊM" else "TỔNG CỘNG PHẢI THU",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = buildString {
-                                append("${regularItems.size} mặt hàng")
-                                if (kmSplitItems.isNotEmpty()) append(" (+${kmSplitItems.size} dòng KM)")
-                                append(" • ${if (hinhThucThanhToan == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt"}")
-                                if (daChotTinhTien) append(" • Đã chốt tính tiền")
-                            },
-                            fontSize = 11.5.sp,
-                            color = PosColors.TextMuted
+                            text = formatMoney(conPhaiThu),
+                            style = PosText.moneyLarge,
+                            color = PosColors.Crimson
                         )
                     }
-                    Text(
-                        text = formatMoney(conPhaiThu),
-                        style = PosText.moneyLarge,
-                        color = PosColors.Orange
-                    )
                 }
             }
         }
@@ -1458,7 +1530,7 @@ fun ThanhToanScreen(
                         }
 
                         MiniCopyBox(
-                            label = "Tính tiền",
+                            label = "Tạm tính",
                             copies = ShopPreferences.printCopiesTinhTien,
                             onUpdate = { ShopPreferences.savePrintCopiesTinhTien(it) },
                             modifier = Modifier.weight(1f)
@@ -1474,42 +1546,48 @@ fun ThanhToanScreen(
             }
         }
 
-        // Khối 5: Dấu tích xác nhận tránh bấm nhầm (Material Card nền sạch có shadow)
-        if (!quickMode) PosCard(
-            onClick = { isConfirmed = !isConfirmed },
-            containerColor = MaterialTheme.colorScheme.surface,
-            borderColor = if (isConfirmed) PosColors.Emerald else Color.Transparent,
-            borderWidth = if (isConfirmed) 1.4.dp else 0.dp,
-            elevation = 3.5.dp
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Khối 5: Bước 2 — Dấu check bắt buộc xác nhận đúng số tiền cần thu (luôn hiển thị ở mọi chế độ sau Bước 1 Tạm tính)
+        if (daChotTinhTien) {
+            PosCard(
+                onClick = { isConfirmed = !isConfirmed },
+                containerColor = if (isConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surface,
+                borderColor = if (isConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.55f),
+                borderWidth = 1.4.dp,
+                elevation = 2.5.dp
             ) {
-                Checkbox(
-                    checked = isConfirmed,
-                    onCheckedChange = { isConfirmed = it },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = PosColors.Emerald,
-                        uncheckedColor = PosColors.Slate
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Checkbox(
+                        checked = isConfirmed,
+                        onCheckedChange = { isConfirmed = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = PosColors.Crimson,
+                            uncheckedColor = PosColors.Slate
+                        )
                     )
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (isConfirmed) "ĐÃ KIỂM TRA ĐÚNG HÓA ĐƠN" else "XÁC NHẬN KIỂM TRA TRƯỚC KHI THU",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                        color = if (isConfirmed) PosColors.EmeraldDark else MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (isConfirmed)
-                            "Sẵn sàng hoàn tất thanh toán và trừ kho định lượng"
-                        else
-                            "Chạm vào đây để mở khóa nút thu tiền (chống bấm nhầm)",
-                        fontSize = 11.5.sp,
-                        color = if (isConfirmed) PosColors.EmeraldDark else PosColors.TextMuted
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Xác nhận thu đủ ${formatMoney(conPhaiThu)}",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp,
+                            color = if (isConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when {
+                                daTamThu > 0L ->
+                                    "Tổng đơn ${formatMoney(tongThanhToan)} • Đã tạm thu ${formatMoney(daTamThu)} • Còn thu ${formatMoney(conPhaiThu)}"
+                                isConfirmed ->
+                                    "Đã xác nhận đúng số tiền cần thu — sẵn sàng bấm Thu tiền để hoàn tất"
+                                else ->
+                                    "Thao tác quan trọng: Tích dấu check xác nhận số tiền cần thu để mở khóa nút Thu tiền"
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (isConfirmed) PosColors.Crimson else PosColors.TextMuted
+                        )
+                    }
                 }
             }
         }
@@ -1522,10 +1600,10 @@ fun ThanhToanScreen(
                 if (!daChotTinhTien) {
                     Button(
                         onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
-                        enabled = canTinhTien,
+                        enabled = canTinhTien && !isChotting,
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
-                        modifier = Modifier.weight(0.95f).height(50.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                        modifier = Modifier.weight(1.05f).height(50.dp)
                     ) {
                         Icon(
                             imageVector = if (autoTinhTienCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
@@ -1535,9 +1613,10 @@ fun ThanhToanScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = when {
-                                autoTinhTienCopies <= 0 -> "🧾 Tính tiền"
-                                autoTinhTienCopies == 1 -> "🧾 Tính tiền & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
-                                else -> "🧾 Tính tiền & In ${autoTinhTienCopies}p (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                isChotting -> "Đang tạm tính..."
+                                autoTinhTienCopies <= 0 -> "Bước 1: Tạm tính"
+                                autoTinhTienCopies == 1 -> "Tạm tính & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                else -> "Tạm tính & In ${autoTinhTienCopies}p (${ShopPreferences.invoicePaperFormat.shortLabel})"
                             },
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -1548,10 +1627,10 @@ fun ThanhToanScreen(
                 } else {
                     OutlinedButton(
                         onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
-                        enabled = canTinhTien,
+                        enabled = canTinhTien && !isChotting,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PosColors.Blue),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
+                        border = BorderStroke(1.dp, PosColors.Navy),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
                         modifier = Modifier.height(50.dp)
                     ) {
                         Icon(
@@ -1561,7 +1640,7 @@ fun ThanhToanScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "Đã tính tiền",
+                            text = if (usePrinter) "In tạm tính (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Đã tạm tính",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
@@ -1573,17 +1652,17 @@ fun ThanhToanScreen(
                     onClick = { executeSafeCheckout() },
                     enabled = canProceedCheckout,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Emerald else PosColors.Orange),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Crimson else PosColors.Slate),
                     modifier = Modifier.weight(1.15f).height(50.dp)
                 ) {
                     if (isPaying) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("ĐANG CHỐT TẠI QUẦY...", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp)
+                        Text("Đang thu tiền...", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
                     } else {
                         Icon(
                             imageVector = when {
-                                !daChotTinhTien -> Icons.Default.ReceiptLong
+                                !daChotTinhTien -> Icons.Default.Lock
                                 !canThuTien -> Icons.Default.LockPerson
                                 !isMayQuayOnline -> Icons.Default.WifiOff
                                 isConfirmed -> Icons.Default.CheckCircle
@@ -1595,15 +1674,17 @@ fun ThanhToanScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = when {
-                                !daChotTinhTien -> "BẤM TÍNH TIỀN TRƯỚC"
-                                !canThuTien -> "CHƯA CÓ QUYỀN THU TIỀN"
-                                !isMayQuayOnline -> "CẦN KẾT NỐI MÁY QUẦY"
-                                isConfirmed && quickMode -> "💵 THU TIỀN ${formatMoney(conPhaiThu)}"
-                                isConfirmed -> "THU ${formatMoney(conPhaiThu)} & TRẢ ${unitTitle.uppercase()}"
-                                else -> "TÍCH XÁC NHẬN ĐỂ THU"
+                                !daChotTinhTien -> "Bước 2: Thu tiền"
+                                !canThuTien -> "Chưa có quyền Thu tiền"
+                                !isMayQuayOnline -> "Cần kết nối Máy quầy"
+                                isConfirmed -> "Thu tiền ${formatMoney(conPhaiThu)}"
+                                else -> "Tích xác nhận số tiền"
                             },
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1616,19 +1697,17 @@ fun ThanhToanScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // HEADER GRADIENT NAVY CHUẨN BANLE POS
+        // HEADER NAVY CHUẨN VINSCHOOLONE DEMO
         AppHeader(
-            title = "Thanh toán",
-            subtitle = if (daTamThu > 0L) "Còn thu: ${formatMoney(conPhaiThu)} (Đã tạm thu: ${formatMoney(daTamThu)})"
-            else "Tổng cộng: ${formatMoney(tongThanhToan)} • ${orderList.size} món",
+            title = "Thanh toán • ${san.tenBan}",
             onBack = onDismiss,
             actions = {
                 if (onOpenQuickOrder != null && canAddOrder) {
                     Surface(
                         onClick = { onOpenQuickOrder(san) },
                         shape = RoundedCornerShape(20.dp),
-                        color = PosColors.Blue.copy(alpha = 0.13f),
-                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.36f)),
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                         modifier = Modifier.padding(end = 6.dp)
                     ) {
                         Row(
@@ -1637,34 +1716,12 @@ fun ThanhToanScreen(
                         ) {
                             Text(
                                 text = if (AppConfig.isShopMode) "+ Chọn hàng" else "+ Gọi món",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = PosColors.Blue,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
                                 maxLines = 1,
                                 softWrap = false
                             )
-                        }
-                    }
-                }
-                if (canTamThu) {
-                    Surface(
-                        onClick = {
-                            if (!isMayQuayOnline) {
-                                checkoutError = "Cần kết nối Wi-Fi tới Máy quầy trước khi Tạm thu!"
-                            } else {
-                                showTamThuDialog = true
-                            }
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        color = PosColors.Emerald.copy(alpha = 0.13f),
-                        border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.38f)),
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("💵 Tạm thu", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.Emerald)
                         }
                     }
                 }
@@ -1681,45 +1738,18 @@ fun ThanhToanScreen(
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.padding(end = 6.dp)
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                        modifier = Modifier.padding(end = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = "Chia sẻ ảnh bill", tint = PosColors.Blue, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Share, contentDescription = "Chia sẻ ảnh bill", tint = Color.White, modifier = Modifier.size(15.dp))
                             if (!windowInfo.isPhone) {
                                 Spacer(Modifier.width(5.dp))
-                                Text("Gửi bill", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PosColors.Blue, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
-                }
-                if (canTinhTien && usePrinter) {
-                    Surface(
-                        onClick = {
-                            if (regularItems.isEmpty() && tienGio <= 0L) {
-                                showCloseEmptyInvoiceDialog = true
-                            } else {
-                                printDialogCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
-                                showPrintDialog = true
-                            }
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Print, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(15.dp))
-                            if (!windowInfo.isPhone) {
-                                Spacer(Modifier.width(5.dp))
-                                Text("In phiếu", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                Text("Gửi bill", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -1778,12 +1808,11 @@ fun ThanhToanScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 val checkoutBtnLabel = when {
-                    !daChotTinhTien -> if (windowInfo.isNarrowPhone) "Tính tiền trước" else "BẤM TÍNH TIỀN TRƯỚC"
-                    !canThuTien -> "KHÓA THU TIỀN"
-                    !isMayQuayOnline -> "MẤT KẾT NỐI QUẦY"
-                    isConfirmed && quickMode -> "💵 THU ${formatMoney(conPhaiThu)}"
-                    isConfirmed -> "THU ${formatMoney(conPhaiThu)}"
-                    else -> if (windowInfo.isNarrowPhone) "Tích xác nhận" else "TÍCH XÁC NHẬN Ở TRÊN"
+                    !daChotTinhTien -> "Bước 2: Thu tiền"
+                    !canThuTien -> "Khóa Thu tiền"
+                    !isMayQuayOnline -> "Mất kết nối Quầy"
+                    isConfirmed -> "Thu tiền ${formatMoney(conPhaiThu)}"
+                    else -> if (windowInfo.isNarrowPhone) "Tích xác nhận" else "Tích xác nhận số tiền"
                 }
 
                 if (windowInfo.isFoldableCover) {
@@ -1798,13 +1827,17 @@ fun ThanhToanScreen(
                         if (!daChotTinhTien) {
                             Button(
                                 onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
-                                enabled = canTinhTien,
+                                enabled = canTinhTien && !isChotting,
                                 shape = RoundedCornerShape(11.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
                                 modifier = Modifier.fillMaxWidth().height(44.dp)
                             ) {
                                 Text(
-                                    text = if (autoTinhTienCopies > 0) "🧾 Tính tiền & In (${ShopPreferences.invoicePaperFormat.shortLabel})" else "🧾 Tính tiền",
+                                    text = when {
+                                        isChotting -> "Đang tạm tính..."
+                                        autoTinhTienCopies > 0 -> "Tạm tính & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                        else -> "Bước 1: Tạm tính"
+                                    },
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -1814,14 +1847,14 @@ fun ThanhToanScreen(
                         } else {
                             OutlinedButton(
                                 onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
-                                enabled = canTinhTien,
+                                enabled = canTinhTien && !isChotting,
                                 shape = RoundedCornerShape(11.dp),
-                                border = BorderStroke(1.dp, PosColors.Blue),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
+                                border = BorderStroke(1.dp, PosColors.Navy),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
                                 modifier = Modifier.fillMaxWidth().height(40.dp)
                             ) {
                                 Text(
-                                    text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "✓ Đã tính tiền",
+                                    text = if (usePrinter) "In tạm tính (${ShopPreferences.invoicePaperFormat.shortLabel})" else "✓ Đã tạm tính",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -1833,13 +1866,13 @@ fun ThanhToanScreen(
                             onClick = { executeSafeCheckout() },
                             enabled = canProceedCheckout,
                             shape = RoundedCornerShape(11.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Emerald else PosColors.Orange),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Crimson else PosColors.Slate),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
                             if (isPaying) {
                                 CircularProgressIndicator(modifier = Modifier.size(17.dp), color = Color.White, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("ĐANG CHỐT...", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                Text("Đang thu tiền...", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                             } else {
                                 Text(
                                     text = checkoutBtnLabel,
@@ -1865,10 +1898,10 @@ fun ThanhToanScreen(
                         if (!daChotTinhTien) {
                             Button(
                                 onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
-                                enabled = canTinhTien,
+                                enabled = canTinhTien && !isChotting,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Blue),
-                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier.height(48.dp)
                             ) {
                                 Icon(
@@ -1878,7 +1911,11 @@ fun ThanhToanScreen(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (autoTinhTienCopies > 0 && !windowInfo.isNarrowPhone) "Tính tiền (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Tính tiền",
+                                    text = when {
+                                        isChotting -> "Đang tạm tính..."
+                                        autoTinhTienCopies > 0 && !windowInfo.isNarrowPhone -> "Tạm tính (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                        else -> "Bước 1: Tạm tính"
+                                    },
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.sp,
                                     maxLines = 1,
@@ -1888,10 +1925,10 @@ fun ThanhToanScreen(
                         } else {
                             OutlinedButton(
                                 onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
-                                enabled = canTinhTien,
+                                enabled = canTinhTien && !isChotting,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, PosColors.Blue),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
+                                border = BorderStroke(1.dp, PosColors.Navy),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(48.dp)
                             ) {
@@ -1902,7 +1939,7 @@ fun ThanhToanScreen(
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (usePrinter) "In ${ShopPreferences.invoicePaperFormat.shortLabel}" else "Đã tính",
+                                    text = if (usePrinter) "In (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Đã tạm tính",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.5.sp,
                                     maxLines = 1,
@@ -1915,18 +1952,18 @@ fun ThanhToanScreen(
                             onClick = { executeSafeCheckout() },
                             enabled = canProceedCheckout,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Emerald else PosColors.Orange),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Crimson else PosColors.Slate),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) {
                             if (isPaying) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("ĐANG CHỐT...", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                Text("Đang thu tiền...", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                             } else {
                                 Icon(
                                     imageVector = when {
-                                        !daChotTinhTien -> Icons.Default.ReceiptLong
+                                        !daChotTinhTien -> Icons.Default.Lock
                                         !canThuTien -> Icons.Default.LockPerson
                                         !isMayQuayOnline -> Icons.Default.WifiOff
                                         isConfirmed -> Icons.Default.CheckCircle

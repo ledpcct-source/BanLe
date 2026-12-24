@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -186,169 +187,79 @@ fun ChiPhiScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (windowInfo.isCompactScreen) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Danh sách chi phí (${filteredExpenses.size})",
-                                fontSize = if (windowInfo.isFoldableCover) 14.5.sp else 15.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (allExpenses.isEmpty()) {
-                                    "Chưa có khoản chi phí nào"
-                                } else {
-                                    "Hôm nay: ${formatMoney(activeDailySum)}/ngày • Tổng: ${formatMoney(filteredTotalSum)}"
-                                },
-                                fontSize = 11.5.sp,
-                                color = PosColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { scope.launch { reloadExpenses() } },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Làm mới",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { openCreateDialog(LoaiChiPhiVanHanh.LUONG_NHAN_VIEN) },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "+ Chi phí NV",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Button(
-                            onClick = { openCreateDialog() },
-                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Thêm chi phí",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Danh sách chi phí (${filteredExpenses.size})",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (allExpenses.isEmpty()) {
-                                    "Chưa có khoản chi phí nào được nhập"
-                                } else {
-                                    "Đang áp dụng hôm nay: ${activeTodayExpenses.size} khoản (${formatMoney(activeDailySum)}/ngày) • Tổng tiền: ${formatMoney(filteredTotalSum)}"
-                                },
-                                fontSize = 12.sp,
-                                color = PosColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            IconButton(
-                                onClick = { scope.launch { reloadExpenses() } },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Làm mới",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = { openCreateDialog(LoaiChiPhiVanHanh.LUONG_NHAN_VIEN) },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.6f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
-                            ) {
-                                Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "+ Chi phí NV",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-
-                            Button(
-                                onClick = { openCreateDialog() },
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Thêm chi phí", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
-                            }
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Danh sách chi phí (${filteredExpenses.size})",
+                        fontSize = if (windowInfo.isFoldableCover) 14.5.sp else 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (allExpenses.isNotEmpty()) {
+                        Text(
+                            text = "Hôm nay: ${formatMoney(activeDailySum)}/ngày • Tổng: ${formatMoney(filteredTotalSum)}",
+                            fontSize = 11.5.sp,
+                            color = PosColors.TextMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
-                PosSearchField(
-                    value = searchKey,
-                    onValueChange = { searchKey = it },
-                    placeholder = "Tìm tên nhân viên, khoản chi (lương, thưởng, mặt bằng, điện, bọc...), ghi chú...",
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PosSearchField(
+                        value = searchKey,
+                        onValueChange = { searchKey = it },
+                        placeholder = "Tìm khoản chi, tên nhân viên, ghi chú...",
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    IconButton(
+                        onClick = { scope.launch { reloadExpenses() } },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Làm mới",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val preset = LoaiChiPhiVanHanh.entries.firstOrNull {
+                                it.code.equals(scopeFilter, ignoreCase = true)
+                            }
+                            openCreateDialog(preset)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Thêm chi phí",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier
@@ -394,10 +305,8 @@ fun ChiPhiScreen(
                         if (allExpenses.isEmpty()) {
                             EmptyStateView(
                                 title = "Chưa có khoản chi phí nào",
-                                subtitle = "Bấm '+ Chi phí NV' để ghi lương/thưởng/phụ cấp nhân viên, hoặc '+ Thêm chi phí' để nhập tiền mặt bằng, điện nước, mua vật tư...",
-                                emoji = "💸",
-                                actionLabel = "+ Thêm chi phí nhân viên",
-                                onActionClick = { openCreateDialog(LoaiChiPhiVanHanh.LUONG_NHAN_VIEN) }
+                                subtitle = "Nhấn nút 'Thêm chi phí' trên thanh công cụ để ghi lương nhân viên, mặt bằng, điện nước hoặc mua vật tư.",
+                                emoji = "💸"
                             )
                         } else {
                             EmptyStateView(

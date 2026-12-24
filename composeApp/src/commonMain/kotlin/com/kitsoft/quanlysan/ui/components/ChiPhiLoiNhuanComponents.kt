@@ -154,39 +154,7 @@ fun ChiPhiVaLoiNhuanTabContent(
                     ) {
                         Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("+ Nhập chi phí", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Ghi nhanh:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = PosColors.TextMuted)
-                    listOf(
-                        LoaiChiPhiVanHanh.THUE_MAT_BANG,
-                        LoaiChiPhiVanHanh.DIEN_NUOC_NET,
-                        LoaiChiPhiVanHanh.MUA_VAT_TU_LE,
-                        LoaiChiPhiVanHanh.LUONG_NHAN_VIEN
-                    ).forEach { loai ->
-                        Surface(
-                            onClick = {
-                                editingExpense = null
-                                presetLoai = loai
-                                showCreateDialog = true
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Text(
-                                text = "${loai.icon} + ${loai.shortTitle}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                        Text("+ Nhập chi phí", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }

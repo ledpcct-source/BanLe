@@ -1111,68 +1111,56 @@ fun DialogInPhieuPos58(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (supportsPdf) {
-                            OutlinedButton(
-                                onClick = { handleExportPdf() },
-                                enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1.05f).height(40.dp)
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Xuất PDF",
-                                    fontSize = (12 * fontScale).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (selectedPaperFormat.isThermalRoll && !selectedMac.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = { handleQuickTest() },
-                                enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF047857)),
-                                border = BorderStroke(1.dp, Color(0xFF10B981)),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(0.95f).height(40.dp)
-                            ) {
-                                Text(
-                                    text = "⚡ In Test",
-                                    fontSize = (12 * fontScale).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onDismissRequest,
-                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(0.85f).height(40.dp)
+                    val showSecondaryPdf = supportsPdf && (selectedPaperFormat.isThermalRoll || useRemoteHostPrint || selectedCopies <= 0)
+                    val showQuickTest = selectedPaperFormat.isThermalRoll && !selectedMac.isNullOrBlank()
+                    if (showSecondaryPdf || showQuickTest) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Đóng",
-                                fontSize = (12 * fontScale).sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            if (showSecondaryPdf) {
+                                OutlinedButton(
+                                    onClick = { handleExportPdf() },
+                                    enabled = !isPrinting && !isExportingPdf && !isSharingImage,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1.05f).height(40.dp)
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Xuất PDF",
+                                        fontSize = (12 * fontScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            if (showQuickTest) {
+                                OutlinedButton(
+                                    onClick = { handleQuickTest() },
+                                    enabled = !isPrinting && !isExportingPdf && !isSharingImage,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF047857)),
+                                    border = BorderStroke(1.dp, Color(0xFF10B981)),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(0.95f).height(40.dp)
+                                ) {
+                                    Text(
+                                        text = "⚡ In Test",
+                                        fontSize = (12 * fontScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }

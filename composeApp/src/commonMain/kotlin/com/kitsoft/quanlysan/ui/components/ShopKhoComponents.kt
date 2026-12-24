@@ -1342,11 +1342,6 @@ private fun ShopXntTableRow(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isTrackStock && monObj != null && canNhapKho) {
-                    IconButton(onClick = onNhap, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.AddCircleOutline, contentDescription = "Nhập", tint = PosColors.Emerald, modifier = Modifier.size(17.dp))
-                    }
-                }
                 if (isTrackStock && monObj != null && (canKiemKe || canNhapKho)) {
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {

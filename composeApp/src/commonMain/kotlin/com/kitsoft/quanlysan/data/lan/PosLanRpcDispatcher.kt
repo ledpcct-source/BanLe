@@ -546,41 +546,23 @@ object PosLanRpcDispatcher {
                     val currentSan = if (idBan > 0L) LocalSqliteService.getChiTietSan(idBan).san else null
                     val currentActiveHdon = currentSan?.idHdonHienTai ?: 0L
                     ensureOfflineInvoiceNotAlreadyPaid(req.q, requestedHdon, currentActiveHdon)
-                    val realHdon = currentActiveHdon.takeIf { it > 0L } ?: requestedHdon
-                    if (idBan > 0L && currentSan != null && currentSan.tinhTrangStr != "DANG_THUE") {
-                        // Tự mở bàn nếu điện thoại vừa tạo đơn nhanh trong lúc chập chờn mạng (đã chặn trường hợp đơn cũ đã thanh toán)
-                        val openedHdon = LocalSqliteService.moSan(
-                            idBan = idBan,
-                            tenKhach = "",
-                            sdt = "",
-                            gioBd = "",
-                            actorUsername = actor,
-                            actorName = a.str("actorName")
-                        )
-                        LocalSqliteService.themMon(
-                            idHdon = openedHdon,
-                            idFood = a.lng("idFood"),
-                            tenFood = a.str("tenFood"),
-                            dviTinh = a.str("dviTinh"),
-                            donGia = a.lng("donGia"),
-                            soLuong = a.int("soLuong", 1),
-                            idBan = idBan,
-                            ghiChu = a.str("ghiChu"),
-                            actorUsername = actor
-                        )
-                    } else {
-                        LocalSqliteService.themMon(
-                            idHdon = realHdon,
-                            idFood = a.lng("idFood"),
-                            tenFood = a.str("tenFood"),
-                            dviTinh = a.str("dviTinh"),
-                            donGia = a.lng("donGia"),
-                            soLuong = a.int("soLuong", 1),
-                            idBan = idBan,
-                            ghiChu = a.str("ghiChu"),
-                            actorUsername = actor
-                        )
+                    // Quy tắc toàn vẹn dữ liệu: TUYỆT ĐỐI không tự động mở đơn/bàn ngầm khi thêm món
+                    if (idBan > 0L && (currentSan == null || currentSan.tinhTrangStr != "DANG_THUE" || currentActiveHdon <= 0L)) {
+                        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                        throw IllegalStateException("${currentSan?.tenBan ?: unitLabel} chưa mở! Vui lòng bấm 'Mở $unitLabel' trước khi chọn món.")
                     }
+                    val realHdon = currentActiveHdon.takeIf { it > 0L } ?: requestedHdon
+                    LocalSqliteService.themMon(
+                        idHdon = realHdon,
+                        idFood = a.lng("idFood"),
+                        tenFood = a.str("tenFood"),
+                        dviTinh = a.str("dviTinh"),
+                        donGia = a.lng("donGia"),
+                        soLuong = a.int("soLuong", 1),
+                        idBan = idBan,
+                        ghiChu = a.str("ghiChu"),
+                        actorUsername = actor
+                    )
                     mutatedScope = PosChangeBus.SCOPE_SAN
                     JsonPrimitive(true)
                 }
@@ -593,8 +575,13 @@ object PosLanRpcDispatcher {
                 "thayDoiSoLuong" -> {
                     val idBan = a.lng("idBan")
                     val requestedHdon = a.lng("idHdon")
-                    val currentActiveHdon = if (idBan > 0L) LocalSqliteService.getChiTietSan(idBan).san?.idHdonHienTai ?: 0L else 0L
+                    val currentSan = if (idBan > 0L) LocalSqliteService.getChiTietSan(idBan).san else null
+                    val currentActiveHdon = currentSan?.idHdonHienTai ?: 0L
                     ensureOfflineInvoiceNotAlreadyPaid(req.q, requestedHdon, currentActiveHdon)
+                    if (idBan > 0L && (currentSan == null || currentSan.tinhTrangStr != "DANG_THUE" || currentActiveHdon <= 0L)) {
+                        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                        throw IllegalStateException("${currentSan?.tenBan ?: unitLabel} chưa mở! Không thể thay đổi số lượng món.")
+                    }
                     val realHdon = currentActiveHdon.takeIf { it > 0L } ?: requestedHdon
                     val ok = LocalSqliteService.thayDoiSoLuong(
                         idHdCt = a.lng("idHdCt"),
@@ -614,8 +601,13 @@ object PosLanRpcDispatcher {
                 "capNhatGiaMon" -> {
                     val idBan = a.lng("idBan")
                     val requestedHdon = a.lng("idHdon")
-                    val currentActiveHdon = if (idBan > 0L) LocalSqliteService.getChiTietSan(idBan).san?.idHdonHienTai ?: 0L else 0L
+                    val currentSan = if (idBan > 0L) LocalSqliteService.getChiTietSan(idBan).san else null
+                    val currentActiveHdon = currentSan?.idHdonHienTai ?: 0L
                     ensureOfflineInvoiceNotAlreadyPaid(req.q, requestedHdon, currentActiveHdon)
+                    if (idBan > 0L && (currentSan == null || currentSan.tinhTrangStr != "DANG_THUE" || currentActiveHdon <= 0L)) {
+                        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                        throw IllegalStateException("${currentSan?.tenBan ?: unitLabel} chưa mở! Không thể cập nhật giá món.")
+                    }
                     val realHdon = currentActiveHdon.takeIf { it > 0L } ?: requestedHdon
                     val ok = LocalSqliteService.capNhatGiaMon(
                         idHdCt = a.lng("idHdCt"),

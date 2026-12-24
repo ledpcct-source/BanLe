@@ -693,10 +693,16 @@ class SanApiClient(
         ghiChu: String = ""
     ): Result<Boolean> {
         return runCatching {
-            val targetHdon = if (idHdon > 0) idHdon else if (idBan > 0) idBan else Clock.System.now().toEpochMilliseconds()
-            val targetBan = if (idBan > 0) idBan else targetHdon
-            KitLog.d("SanApiClient", "[themMon] Bắt đầu: idBan=$targetBan, idHdon=$targetHdon, idFood=$idFood, tenFood='$tenFood', soLuong=$soLuong, donGia=$donGia")
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
+            if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.MAY_QUAY) {
+                val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                if (idBan <= 0L && idHdon <= 0L) {
+                    throw IllegalStateException("Chưa mở $unitLabel (thiếu mã hóa đơn) — không thể thêm món!")
+                }
+            }
+            val targetHdon = if (idHdon > 0L) idHdon else if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.MAY_QUAY) 0L else if (idBan > 0L) idBan else Clock.System.now().toEpochMilliseconds()
+            val targetBan = if (idBan > 0L) idBan else if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.MAY_QUAY) 0L else targetHdon
+            KitLog.d("SanApiClient", "[themMon] Bắt đầu: idBan=$targetBan, idHdon=$targetHdon, idFood=$idFood, tenFood='$tenFood', soLuong=$soLuong, donGia=$donGia")
             if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
                 val ok = LocalSqliteService.themMon(
                     idHdon = targetHdon,
@@ -733,6 +739,11 @@ class SanApiClient(
                     if (!com.kitsoft.quanlysan.data.SessionManager.hasPermission(StaffPermission.MO_BAN_GOI_MON)) {
                         throw Exception("Tài khoản của bạn không có quyền gọi thêm món/hàng!")
                     }
+                    val cachedSan = PosLanOfflineCache.loadSans().firstOrNull { it.idBan == targetBan }
+                    if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) {
+                        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                        throw IllegalStateException("${cachedSan?.tenBan ?: unitLabel} chưa mở! Vui lòng mở $unitLabel trước khi chọn món.")
+                    }
                     if (AppConfig.isShopMode &&
                         com.kitsoft.quanlysan.config.OperatingMode.demTon &&
                         com.kitsoft.quanlysan.config.OperatingMode.chanBanHetHang
@@ -742,8 +753,12 @@ class SanApiClient(
                             throw Exception("Mặt hàng '$tenFood' đã HẾT HÀNG, không thể bán!")
                         }
                     }
-                    PosOutbox.enqueue(PosOutboxItem(rid, "themMon", args, targetBan, Clock.System.now().toEpochMilliseconds(), "+$soLuong $tenFood"))
-                    PosLanOfflineCache.applyOfflineThemMon(targetBan, targetHdon, idFood, tenFood, dviTinh, donGia, soLuong, ghiChu)
+                    val offlineHdon = cachedSan.idHdonHienTai
+                    val safeArgs = buildJsonObject {
+                        args.forEach { (k, v) -> put(k, if (k == "idHdon") JsonPrimitive(offlineHdon) else v) }
+                    }
+                    PosOutbox.enqueue(PosOutboxItem(rid, "themMon", safeArgs, targetBan, Clock.System.now().toEpochMilliseconds(), "+$soLuong $tenFood"))
+                    PosLanOfflineCache.applyOfflineThemMon(targetBan, offlineHdon, idFood, tenFood, dviTinh, donGia, soLuong, ghiChu)
                     true
                 }
             }
@@ -995,7 +1010,7 @@ class SanApiClient(
     ): Result<Boolean> {
         return runCatching {
             KitLog.d("SanApiClient", "[thayDoiSoLuong] idHdCt=$idHdCt, idHdon=$idHdon, idBan=$idBan, idFood=$idFood, delta=$delta, newSoLuong=$newSoLuong, thanhTien=$thanhTien, donGia=$donGia")
-            val targetHdon = if (idHdon > 0) idHdon else if (idBan > 0) idBan else 0L
+            val targetHdon = if (idHdon > 0L) idHdon else if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.MAY_QUAY) 0L else if (idBan > 0L) idBan else 0L
             val itemKey = if (idFood > 0) idFood.toString() else idHdCt.toString()
 
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
@@ -1033,6 +1048,13 @@ class SanApiClient(
                 } catch (e: PosOfflineException) {
                     if (delta < 0 && !com.kitsoft.quanlysan.data.SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
                         throw Exception("Tài khoản của bạn không được cấp quyền giảm/xóa món đã gọi!")
+                    }
+                    if (idBan > 0L) {
+                        val cachedSan = PosLanOfflineCache.loadSans().firstOrNull { it.idBan == idBan }
+                        if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) {
+                            val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                            throw IllegalStateException("${cachedSan?.tenBan ?: unitLabel} chưa mở! Không thể thay đổi số lượng món.")
+                        }
                     }
                     PosOutbox.enqueue(PosOutboxItem(rid, "thayDoiSoLuong", args, idBan, Clock.System.now().toEpochMilliseconds(), "Đổi SL món #$idFood"))
                     PosLanOfflineCache.applyOfflineThayDoiSoLuong(idBan, idHdCt, idFood, delta, newSoLuong, donGia)
@@ -1119,7 +1141,7 @@ class SanApiClient(
     ): Result<Boolean> {
         return runCatching {
             val cleanGia = donGia.coerceAtLeast(0L)
-            val targetHdon = if (idHdon > 0) idHdon else if (idBan > 0) idBan else 0L
+            val targetHdon = if (idHdon > 0L) idHdon else if (AppConfig.serverType == ServerType.SQLITE_LOCAL || AppConfig.serverType == ServerType.MAY_QUAY) 0L else if (idBan > 0L) idBan else 0L
             val itemKey = if (idFood > 0) idFood.toString() else idHdCt.toString()
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
 
@@ -1149,6 +1171,13 @@ class SanApiClient(
                 return@runCatching try {
                     PosLanClient.call("capNhatGiaMon", args, rid).jsonPrimitive.booleanOrNull ?: true
                 } catch (e: PosOfflineException) {
+                    if (idBan > 0L) {
+                        val cachedSan = PosLanOfflineCache.loadSans().firstOrNull { it.idBan == idBan }
+                        if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) {
+                            val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+                            throw IllegalStateException("${cachedSan?.tenBan ?: unitLabel} chưa mở! Không thể cập nhật giá món.")
+                        }
+                    }
                     PosOutbox.enqueue(PosOutboxItem(rid, "capNhatGiaMon", args, idBan, Clock.System.now().toEpochMilliseconds(), "Đổi giá món #$idFood"))
                     PosLanOfflineCache.applyOfflineCapNhatGiaMon(idBan, idHdCt, idFood, cleanGia)
                     true
@@ -1668,7 +1697,14 @@ class SanApiClient(
                 return@runCatching ok
             }
             if (AppConfig.serverType == ServerType.MAY_QUAY) {
-                if (PosOutbox.count > 0) PosOutbox.flush()
+                if (PosOutbox.count > 0) {
+                    PosOutbox.flush().getOrElse {
+                        throw PosOfflineException("Còn ${PosOutbox.count} món lưu tạm chưa đồng bộ lên Máy quầy. Vui lòng kiểm tra Wi-Fi trước khi bấm Tạm tính!")
+                    }
+                    if (PosOutbox.lastBatchHadRejections) {
+                        throw Exception("Có thao tác lưu tạm offline bị Máy quầy từ chối (${PosOutbox.lastFlushError}). Vui lòng kiểm tra lại đơn trước khi Tạm tính!")
+                    }
+                }
                 val skipHostAutoPrint = com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&
                     com.kitsoft.quanlysan.config.ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.LOCAL_BLUETOOTH
                 val elem = PosLanClient.call("chotTinhTien", buildJsonObject {

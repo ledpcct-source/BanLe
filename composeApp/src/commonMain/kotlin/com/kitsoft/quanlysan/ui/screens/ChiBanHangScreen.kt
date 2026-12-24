@@ -56,7 +56,6 @@ import com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
 import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoney
-import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoneyDots
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
@@ -133,6 +132,7 @@ fun ChiBanHangScreen(
 
     var showConfirmPayDialog by remember { mutableStateOf(false) }
     var showCloseEmptyInvoiceDialog by remember { mutableStateOf(false) }
+    var showNeedOpenSaleWarningDialog by remember { mutableStateOf(false) }
     var highlightZeroPriceRows by remember { mutableStateOf(false) }
     var khachDuaStr by remember { mutableStateOf("") }
     var confirmPayError by remember { mutableStateOf<String?>(null) }
@@ -321,6 +321,10 @@ fun ChiBanHangScreen(
     }
 
     fun updateCartItem(idFood: Long, delta: Int) {
+        if (!isSellingOpen && !isOpeningSaleInFlight) {
+            showNeedOpenSaleWarningDialog = true
+            return
+        }
         val liveMenuMap = repository.menuList.value.associateBy { it.idFood }.ifEmpty { menuMap }
         val liveCart = repository.chiBanHangCart.value
         val livePrices = repository.chiBanHangPrices.value
@@ -662,6 +666,15 @@ fun ChiBanHangScreen(
                     onShowFlash("LỖI LƯU ĐƠN", saveRes.exceptionOrNull()?.message ?: "Không thể lưu chi tiết món!")
                     return@launch
                 }
+                if (selectedKmId > 0L) {
+                    val kmRes = repository.apKhuyenMaiChoBan(targetBan.idBan, selectedKmId)
+                    if (kmRes.isFailure) {
+                        onShowFlash("LỖI KHUYẾN MÃI", kmRes.exceptionOrNull()?.message ?: "Không thể áp dụng khuyến mãi!")
+                        return@launch
+                    }
+                } else if (serverItems.any { it.isKhuyenMaiLine }) {
+                    repository.huyKhuyenMaiBan(targetBan.idBan)
+                }
                 val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
                 val shouldOpenLocalPrint = if (isMayQuayClient) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
                 val chotRes = repository.chotTinhTien(targetBan.idBan)
@@ -689,15 +702,15 @@ fun ChiBanHangScreen(
                             )
                         }
                         onShowFlash(
-                            "🧾 ĐÃ TÍNH TIỀN • ${formatMoney(previewTotal)}",
+                            "ĐÃ TẠM TÍNH • ${formatMoney(previewTotal)}",
                             if (isMayQuayClient && !shouldOpenLocalPrint)
-                                "Đã gửi lệnh Tính tiền về Máy chủ (${targetBan.tenBan})"
+                                "Đã gửi lệnh Tạm tính về Máy chủ (${targetBan.tenBan})"
                             else
-                                "Đã chốt phiếu tạm tính cho ${targetBan.tenBan}"
+                                "Đã hoàn tất Bước 1 Tạm tính — tiếp theo bấm 'Thu tiền' (Bước 2)"
                         )
                     }
                 } else {
-                    onShowFlash("LỖI TÍNH TIỀN", chotRes.exceptionOrNull()?.message ?: "Không thể chốt Tính tiền!")
+                    onShowFlash("LỖI TẠM TÍNH", chotRes.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!")
                 }
             } finally {
                 isProcessing = false
@@ -1098,14 +1111,7 @@ fun ChiBanHangScreen(
 
                 when {
                     !currentlyOpen && hasValidVoiceOrder -> {
-                        startOpeningSale(initialCart = positiveAdditions, silentFlash = true)
-                        phoneSaleTab = 1
-                        if (actionSummaries.isNotEmpty()) {
-                            onShowFlash(
-                                if (anyAutoCreated) "✨ ĐÃ MỞ BÁN & TẠO MÓN MỚI" else "🎙️ ĐÃ MỞ BÁN & ĐƯA LÊN ĐƠN",
-                                actionSummaries.joinToString(", ")
-                            )
-                        }
+                        showNeedOpenSaleWarningDialog = true
                     }
 
                     currentlyOpen && daChotTinhTien -> {
@@ -1200,10 +1206,9 @@ fun ChiBanHangScreen(
                 onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không có quyền gọi món!")
                 return
             }
-            // Tự động mở bàn/đơn bán trước nếu chưa mở khi bắt đầu ghi âm nhập hóa đơn
             if (!isSellingOpen && !isOpeningSaleInFlight) {
-                startOpeningSale(silentFlash = true)
-                onShowFlash("🎙️ ĐÃ MỞ BÁN & BẬT MICRO", "Hãy đọc tên món & số lượng — món chưa có sẽ tự thêm vào dịch vụ!")
+                showNeedOpenSaleWarningDialog = true
+                return
             }
             if (VoiceOrderPlatform.isSupported) {
                 showManualVoiceBar = true
@@ -1225,10 +1230,10 @@ fun ChiBanHangScreen(
                 (it.maFood.isNotBlank() && it.maFood.equals(c, ignoreCase = true))
         } ?: return false
         if (!isSellingOpen && !isOpeningSaleInFlight) {
-            startOpeningSale(initialCart = mapOf(mon.idFood to 1), silentFlash = true)
-        } else {
-            updateCartItem(mon.idFood, +1)
+            showNeedOpenSaleWarningDialog = true
+            return true
         }
+        updateCartItem(mon.idFood, +1)
         phoneSaleTab = 1
         onShowFlash("🔖 ĐÃ QUÉT MÃ", "+1 ${mon.tenFood}")
         return true
@@ -1243,15 +1248,19 @@ fun ChiBanHangScreen(
     }
 
     val onScanBarcodeAction: () -> Unit = {
-        com.kitsoft.quanlysan.data.lan.LanHostPlatform.startBarcodeScan(
-            onResult = { code ->
-                if (!addByBarcode(code)) {
-                    searchKey = code
-                    onShowFlash("KHÔNG TÌM THẤY MÃ", "Chưa có mặt hàng mang mã $code")
-                }
-            },
-            onError = { msg -> onShowFlash("QUÉT MÃ VẠCH", msg) }
-        )
+        if (!isSellingOpen && !isOpeningSaleInFlight) {
+            showNeedOpenSaleWarningDialog = true
+        } else {
+            com.kitsoft.quanlysan.data.lan.LanHostPlatform.startBarcodeScan(
+                onResult = { code ->
+                    if (!addByBarcode(code)) {
+                        searchKey = code
+                        onShowFlash("KHÔNG TÌM THẤY MÃ", "Chưa có mặt hàng mang mã $code")
+                    }
+                },
+                onError = { msg -> onShowFlash("QUÉT MÃ VẠCH", msg) }
+            )
+        }
     }
 
     fun undoVoiceLogChip(chip: VoiceOrderLogChip) {
@@ -1375,8 +1384,12 @@ fun ChiBanHangScreen(
                             }
                         }
 
-                        // Nút Micro gọi món liên tục gọn gàng không bị ép giãn (chỉ hiện khi bật trong Cài đặt)
-                        if (useVoiceInput) {
+                        // Chỉ hiện nút Micro trên thanh trên ở Mobile khi đang xem tab Hóa đơn (hoặc đang nghỉ nhưng có hóa đơn cũ mà khung dưới không vẽ Micro)
+                        val showCompactTopMic = useVoiceInput && (
+                            (isSellingOpen && !useTwoColumns && phoneSaleTab == 1) ||
+                                (!isSellingOpen && lastPaidReceipt != null && !windowInfo.canSplitTwoPanes)
+                            )
+                        if (showCompactTopMic) {
                             if (voiceState.isListening) {
                                 Button(
                                     onClick = { toggleContinuousVoiceListening() },
@@ -1425,7 +1438,7 @@ fun ChiBanHangScreen(
                         }
                     }
 
-                    // Hàng 2 gọn: Doanh thu hôm nay + nút MỞ BÁN khi chưa mở (khi đang mở đã có thanh đáy / khung phải)
+                    // Hàng 2 gọn: Doanh thu hôm nay + nút MỞ BÁN (chỉ hiện trên Mobile khi khung dưới đang hiện Hóa đơn cũ chưa có nút Mở bán)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1451,7 +1464,7 @@ fun ChiBanHangScreen(
                         )
                     }
 
-                    if (!isSellingOpen && canOpenAndOrder) {
+                    if (!isSellingOpen && canOpenAndOrder && lastPaidReceipt != null && !windowInfo.canSplitTwoPanes) {
                         Button(
                             onClick = { startOpeningSale() },
                             enabled = !isProcessing,
@@ -1555,121 +1568,48 @@ fun ChiBanHangScreen(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (useVoiceInput) {
-                                if (voiceState.isListening) {
-                                    Button(
-                                        onClick = { toggleContinuousVoiceListening() },
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                                    ) {
-                                        Icon(Icons.Default.GraphicEq, contentDescription = "Đang thu âm liên tục", modifier = Modifier.size(19.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Đang nghe (Dừng)", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { toggleContinuousVoiceListening() },
-                                        enabled = canOpenAndOrder,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Mic,
-                                            contentDescription = "Micro gọi món liên tục",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = "Micro gọi món",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
+                            if (isSellingOpen && (!daChotTinhTien || totalQty == 0)) {
+                                OutlinedButton(
+                                    onClick = { cancelOpenSale() },
+                                    enabled = !isProcessing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp)
+                                ) {
+                                    Text(
+                                        text = if (daChotTinhTien) "Đóng lượt" else "Hủy lượt",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = PosColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
-
-                            if (!isSellingOpen) {
-                                Button(
-                                    onClick = { startOpeningSale() },
-                                    enabled = !isProcessing && canOpenAndOrder,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("MỞ BÁN", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                            } else {
-                                if (!daChotTinhTien || totalQty == 0) {
-                                    OutlinedButton(
-                                        onClick = { cancelOpenSale() },
-                                        enabled = !isProcessing,
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp)
-                                    ) {
-                                        Text(
-                                            text = if (daChotTinhTien) "Đóng lượt" else "Hủy lượt",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = PosColors.TextSecondary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                            // Chỉ hiện nút thanh toán ở thanh trên nếu màn hình không chia 2 cột (trên 2 cột đã có cụm nút ở chân cột phải)
+                            if (isSellingOpen && !useTwoColumns) {
                                 if (!daChotTinhTien) {
                                     Button(
                                         onClick = { executeChotTinhTien(false) },
                                         enabled = !isProcessing && totalQty > 0 && canTinhTien,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                                     ) {
                                         Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = if (totalQty > 0 && !com.kitsoft.quanlysan.config.OperatingMode.thuTienNhanh)
-                                                "TÍNH TIỀN • ${formatMoney(finalTotalMoney)}" else "TÍNH TIỀN",
+                                            text = if (totalQty > 0) "TẠM TÍNH • ${formatMoney(finalTotalMoney)}" else "TẠM TÍNH",
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     }
-                                    if (com.kitsoft.quanlysan.config.OperatingMode.thuTienNhanh && canTinhTien && canCollectMoney) {
-                                        Button(
-                                            onClick = { executeChotTinhTien(true) },
-                                            enabled = !isProcessing && totalQty > 0,
-                                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                                            shape = RoundedCornerShape(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                                        ) {
-                                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (totalQty > 0) "THU NHANH • ${formatMoney(finalTotalMoney)}" else "THU NHANH",
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
                                 } else {
                                     Button(
                                         onClick = { openConfirmCollectDialog() },
                                         enabled = !isProcessing && totalQty > 0 && canCollectMoney,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                                     ) {
@@ -1901,13 +1841,12 @@ fun ChiBanHangScreen(
                     }
                 }
 
-                // Thanh chốt đơn cố định đáy dành cho Điện thoại & Điện thoại gập ngoài (không bao giờ bị che hay kéo giãn)
+                // Thanh hành động cố định đáy dành cho Điện thoại & Điện thoại gập ngoài (Bước 1 Tạm tính -> Bước 2 Thu tiền)
                 PosCard(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    borderColor = if (daChotTinhTien) PosColors.Orange.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+                    borderColor = if (daChotTinhTien) PosColors.Amber.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
                     elevation = 3.dp
                 ) {
-                    val showQuickCollect = !daChotTinhTien && com.kitsoft.quanlysan.config.OperatingMode.thuTienNhanh && canTinhTien && canCollectMoney
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(
                             horizontal = if (windowInfo.isFoldableCover) 9.dp else 11.dp,
@@ -1941,9 +1880,9 @@ fun ChiBanHangScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = if (discountMoney > 0L) "Tổng (đã giảm -${formatMoney(discountMoney)})" else if (phoneSaleTab == 0) "Chạm xem hóa đơn" else "Tổng thanh toán",
+                                        text = if (discountMoney > 0L) "Tổng (đã giảm -${formatMoney(discountMoney)})" else if (daChotTinhTien) "Đã tạm tính • Chờ thu" else "Chạm xem hóa đơn",
                                         fontSize = 10.5.sp,
-                                        color = if (discountMoney > 0L) PosColors.Amber else PosColors.TextMuted,
+                                        color = if (discountMoney > 0L || daChotTinhTien) PosColors.Amber else PosColors.TextMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1951,115 +1890,70 @@ fun ChiBanHangScreen(
                                         text = formatMoney(finalTotalMoney),
                                         fontSize = if (windowInfo.isFoldableCover) 16.sp else 18.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = PosColors.Rose,
+                                        color = PosColors.Crimson,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                             }
 
-                            if (!showQuickCollect) {
-                                if (!daChotTinhTien) {
+                            if (!daChotTinhTien) {
+                                Button(
+                                    onClick = { executeChotTinhTien(false) },
+                                    enabled = !isProcessing && totalQty > 0 && canTinhTien,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.height(44.dp)
+                                ) {
+                                    Text(
+                                        text = if (isProcessing) "Đang tính..." else "Tạm tính",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedIconButton(
+                                        onClick = {
+                                            activePrintCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
+                                            activePrintReceipt = buildChiBanHangReceipt(
+                                                daThuTien = false,
+                                                tableName = currentName,
+                                                entries = selectedEntries.toList(),
+                                                subtotal = subtotalMoney,
+                                                discount = discountMoney,
+                                                kmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else "",
+                                                total = finalTotalMoney,
+                                                methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
+                                                cashierName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: ""
+                                            )
+                                        },
+                                        enabled = !isProcessing && totalQty > 0,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, PosColors.Navy.copy(alpha = 0.55f)),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(Icons.Default.Print, contentDescription = "Xem & In phiếu tạm tính", tint = PosColors.Navy, modifier = Modifier.size(19.dp))
+                                    }
                                     Button(
-                                        onClick = { executeChotTinhTien(false) },
-                                        enabled = !isProcessing && totalQty > 0 && canTinhTien,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
+                                        onClick = { openConfirmCollectDialog() },
+                                        enabled = !isProcessing && totalQty > 0 && canCollectMoney,
+                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                         modifier = Modifier.height(44.dp)
                                     ) {
                                         Text(
-                                            text = if (isProcessing) "..." else "🧾 TÍNH TIỀN",
+                                            text = if (isProcessing) "..." else "Thu tiền",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     }
-                                } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedIconButton(
-                                            onClick = {
-                                                activePrintCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
-                                                activePrintReceipt = buildChiBanHangReceipt(
-                                                    daThuTien = false,
-                                                    tableName = currentName,
-                                                    entries = selectedEntries.toList(),
-                                                    subtotal = subtotalMoney,
-                                                    discount = discountMoney,
-                                                    kmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else "",
-                                                    total = finalTotalMoney,
-                                                    methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
-                                                    cashierName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: ""
-                                                )
-                                            },
-                                            enabled = !isProcessing && totalQty > 0,
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, PosColors.Orange.copy(alpha = 0.6f)),
-                                            modifier = Modifier.size(44.dp)
-                                        ) {
-                                            Icon(Icons.Default.Print, contentDescription = "Xem & In phiếu", tint = PosColors.Orange, modifier = Modifier.size(19.dp))
-                                        }
-                                        Button(
-                                            onClick = { openConfirmCollectDialog() },
-                                            enabled = !isProcessing && totalQty > 0 && canCollectMoney,
-                                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                            modifier = Modifier.height(44.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isProcessing) "..." else "💵 THU TIỀN",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (showQuickCollect) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { executeChotTinhTien(false) },
-                                    enabled = !isProcessing && totalQty > 0 && canTinhTien,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.2.dp, PosColors.Orange),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Orange),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp)
-                                ) {
-                                    Text(
-                                        text = if (isProcessing) "..." else "🧾 TÍNH TIỀN",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Button(
-                                    onClick = { executeChotTinhTien(true) },
-                                    enabled = !isProcessing && totalQty > 0,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp)
-                                ) {
-                                    Text(
-                                        text = if (isProcessing) "..." else "⚡ THU NHANH",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                             }
                         }
@@ -2104,6 +1998,7 @@ fun ChiBanHangScreen(
         val collectorName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: "Nhân viên"
         val smartCashSuggestions = remember(khachDuaStr) { buildSmartPriceCompletions(khachDuaStr) }
         val maxPayDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp)
+        var isPayAmountConfirmed by remember(finalTotalMoney) { mutableStateOf(false) }
 
         Dialog(
             onDismissRequest = { if (!isProcessing) showConfirmPayDialog = false },
@@ -2368,8 +2263,44 @@ fun ChiBanHangScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("SỐ TIỀN THỰC THU:", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-                            Text(formatMoney(finalTotalMoney), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.Rose)
+                            Text("SỐ TIỀN CẦN THU:", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(formatMoney(finalTotalMoney), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.Crimson)
+                        }
+
+                        Surface(
+                            onClick = { isPayAmountConfirmed = !isPayAmountConfirmed },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (isPayAmountConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                            border = BorderStroke(1.3.dp, if (isPayAmountConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = isPayAmountConfirmed,
+                                    onCheckedChange = { isPayAmountConfirmed = it },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = PosColors.Crimson,
+                                        uncheckedColor = PosColors.Slate
+                                    )
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "Xác nhận thu đủ ${formatMoney(finalTotalMoney)}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isPayAmountConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Thao tác quan trọng: tích dấu check để mở khóa nút Thu tiền",
+                                        fontSize = 11.sp,
+                                        color = if (isPayAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
+                                    )
+                                }
+                            }
                         }
 
                         if (confirmPayError != null) {
@@ -2391,23 +2322,28 @@ fun ChiBanHangScreen(
                             onClick = { showConfirmPayDialog = false },
                             enabled = !isProcessing,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(0.9f).height(44.dp)
+                            modifier = Modifier.weight(0.85f).height(44.dp)
                         ) {
                             Text("Kiểm tra lại", fontSize = 12.5.sp, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = { executeCollectPayment() },
-                            enabled = !isProcessing,
+                            enabled = !isProcessing && isPayAmountConfirmed,
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                            modifier = Modifier.weight(1.3f).height(44.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
+                            modifier = Modifier.weight(1.35f).height(44.dp)
                         ) {
                             Text(
-                                text = if (isProcessing) "Đang lưu..." else "✅ Xác nhận thu tiền",
+                                text = when {
+                                    isProcessing -> "Đang thu tiền..."
+                                    isPayAmountConfirmed -> "Thu tiền ${formatMoney(finalTotalMoney)}"
+                                    else -> "Tích xác nhận số tiền"
+                                },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -2771,6 +2707,111 @@ fun ChiBanHangScreen(
             }
         )
     }
+
+    if (showNeedOpenSaleWarningDialog) {
+        Dialog(
+            onDismissRequest = { showNeedOpenSaleWarningDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            PosCard(
+                elevation = 6.dp,
+                borderColor = PosColors.Amber.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .systemBarsPadding()
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 420.dp)
+                    .heightIn(max = (windowInfo.heightDp * 0.95f).coerceAtLeast(240.dp))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = PosColors.AmberBg,
+                        border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = PosColors.Amber,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Chưa mở đơn bán!",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = PosColors.TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = "Bạn chưa mở bán (chưa tạo hóa đơn) nên không thể chọn món.\nVui lòng bấm 'Mở bán' trước để bắt đầu gọi món.",
+                        fontSize = 13.5.sp,
+                        color = PosColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showNeedOpenSaleWarningDialog = false },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PosColors.Border),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text(
+                                text = "Đóng",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PosColors.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (canOpenAndOrder) {
+                            Button(
+                                onClick = {
+                                    showNeedOpenSaleWarningDialog = false
+                                    startOpeningSale()
+                                },
+                                enabled = !isOpeningSaleInFlight && !isProcessing,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PosColors.Primary,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier.weight(1.3f).height(42.dp)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Mở bán ngay",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -2839,7 +2880,7 @@ private fun ChiBanHangMenuTablePane(
                         shape = RoundedCornerShape(10.dp),
                         color = PosColors.BlueBg,
                         border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.45f)),
-                        modifier = Modifier.height(42.dp)
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp),
@@ -2864,7 +2905,7 @@ private fun ChiBanHangMenuTablePane(
                             1.dp,
                             if (isVoiceListening) PosColors.Rose else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                         ),
-                        modifier = Modifier.height(42.dp)
+                        modifier = Modifier.height(38.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = if (windowInfo.isFoldableCover) 9.dp else 10.dp),
@@ -2925,10 +2966,8 @@ private fun ChiBanHangMenuTablePane(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyStateView(
                         title = "Không có món phù hợp",
-                        subtitle = "Chạm Thêm món để tạo món bán mới.",
-                        emoji = "☕",
-                        actionLabel = if (canManageCatalog) "+ Thêm món" else null,
-                        onActionClick = if (canManageCatalog) onCreateDish else null
+                        subtitle = "Chạm Thêm món ở góc trên khung này để tạo món bán mới.",
+                        emoji = "☕"
                     )
                 }
             } else {
@@ -3627,39 +3666,25 @@ private fun ChiBanHangSelectedTablePane(
                             )
                         }
                         if (!daChotTinhTien) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onRequestChotTinhTien,
-                                    enabled = !isProcessing && totalQty > 0 && canTinhTien,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
-                                    shape = RoundedCornerShape(11.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                    modifier = Modifier.weight(1f).height(46.dp)
-                                ) {
-                                    Text(if (isProcessing) "..." else "🧾 TÍNH TIỀN", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                                if (com.kitsoft.quanlysan.config.OperatingMode.thuTienNhanh && canTinhTien && canCollectMoney) {
-                                    Button(
-                                        onClick = onRequestQuickCollect,
-                                        enabled = !isProcessing && totalQty > 0,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                                        shape = RoundedCornerShape(11.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier.weight(1f).height(46.dp)
-                                    ) {
-                                        Text(if (isProcessing) "..." else "⚡ THU NHANH", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                    }
-                                }
+                            Button(
+                                onClick = onRequestChotTinhTien,
+                                enabled = !isProcessing && totalQty > 0 && canTinhTien,
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                                shape = RoundedCornerShape(11.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                            ) {
+                                Text(if (isProcessing) "Đang tạm tính..." else "Bước 1: Tạm tính", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                             }
                         } else {
                             Button(
                                 onClick = onRequestCollectMoney,
                                 enabled = !isProcessing && totalQty > 0 && canCollectMoney,
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
                                 shape = RoundedCornerShape(11.dp),
                                 modifier = Modifier.fillMaxWidth().height(46.dp)
                             ) {
-                                Text(if (isProcessing) "Đang thu..." else "💵 THU TIỀN", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                Text(if (isProcessing) "Đang thu..." else "Bước 2: Thu tiền", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -3684,33 +3709,19 @@ private fun ChiBanHangSelectedTablePane(
                                 text = formatMoney(finalTotalMoney),
                                 fontSize = 21.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = PosColors.Rose
+                                color = PosColors.Crimson
                             )
                         }
                         if (!daChotTinhTien) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onRequestChotTinhTien,
-                                    enabled = !isProcessing && totalQty > 0 && canTinhTien,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(if (isProcessing) "Đang chốt..." else "🧾 TÍNH TIỀN", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                                if (com.kitsoft.quanlysan.config.OperatingMode.thuTienNhanh && canTinhTien && canCollectMoney) {
-                                    Button(
-                                        onClick = onRequestQuickCollect,
-                                        enabled = !isProcessing && totalQty > 0,
-                                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                                        modifier = Modifier.height(48.dp)
-                                    ) {
-                                        Text(if (isProcessing) "..." else "⚡ THU NHANH", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                    }
-                                }
+                            Button(
+                                onClick = onRequestChotTinhTien,
+                                enabled = !isProcessing && totalQty > 0 && canTinhTien,
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(if (isProcessing) "Đang tạm tính..." else "Bước 1: Tạm tính", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3718,24 +3729,24 @@ private fun ChiBanHangSelectedTablePane(
                                     onClick = onPrintCurrentReceipt,
                                     enabled = !isProcessing && totalQty > 0,
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.2.dp, PosColors.Orange),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Orange),
+                                    border = BorderStroke(1.2.dp, PosColors.Navy),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     modifier = Modifier.height(48.dp)
                                 ) {
                                     Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("In phiếu", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text("In tạm tính", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                                 Button(
                                     onClick = onRequestCollectMoney,
                                     enabled = !isProcessing && totalQty > 0 && canCollectMoney,
-                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text(if (isProcessing) "Đang thu..." else "💵 THU TIỀN", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                    Text(if (isProcessing) "Đang thu..." else "Bước 2: Thu tiền", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

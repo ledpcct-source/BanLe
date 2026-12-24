@@ -102,9 +102,7 @@ fun DatSanScreen(
                 EmptyStateView(
                     title = if (searchQuery.isBlank()) "Chưa có lịch đặt $unitLower hôm nay" else "Không tìm thấy \"$searchQuery\"",
                     subtitle = "Khách gọi điện đặt trước sẽ hiển thị tại đây để nhân viên chủ động giữ $unitLower.",
-                    emoji = "📅",
-                    actionLabel = "+ Nhận khách mở $unitLower",
-                    onActionClick = { showPickSanSheet = true }
+                    emoji = "📅"
                 )
             }
         } else {

@@ -9,12 +9,12 @@ import com.kitsoft.quanlysan.config.CheDoVanHanh
 import com.kitsoft.quanlysan.config.OperatingMode
 import com.kitsoft.quanlysan.utils.KitStorage
 
-enum class ThemePreset(val displayName: String, val primaryColorHex: Long) {
-    NAVY("Xanh Slate Dịu (Mặc định)", 0xFF426D9C),
-    EMERALD("Xanh Mint Nhẹ", 0xFF2F8F72),
-    OCEAN("Xanh Sky Dịu", 0xFF4388B8),
-    SUNSET("Cam Đất Ấm", 0xFFD47844),
-    MIDNIGHT("Đêm Dịu Mắt (Dark)", 0xFF48AE8E)
+enum class ThemePreset(val displayName: String, val primaryColorHex: Long, val accentColorHex: Long) {
+    NAVY("Vinschool Navy & Đỏ Đô (Mặc định)", 0xFF202744, 0xFFCF2E2E),
+    EMERALD("Xanh Ngọc Emerald", 0xFF1F8A68, 0xFF0F766E),
+    OCEAN("Xanh Sky Dịu", 0xFF3678A8, 0xFF0284C7),
+    SUNSET("Cam Đất Ấm", 0xFFC46435, 0xFFD9531E),
+    MIDNIGHT("Đêm Dịu Mắt (Dark)", 0xFF267D62, 0xFF329677)
 }
 
 enum class GridColumnCount(val count: Int, val label: String) {
@@ -93,7 +93,7 @@ object ThemePreferences {
     private const val KEY_TEN_DON_VI_THUONG = "KEY_TEN_DON_VI_THUONG"
     private const val KEY_DISPLAY_MODE = "KEY_DISPLAY_MODE"
     private const val KEY_ENTITY_NAME_SIZE = "KEY_ENTITY_NAME_SIZE"
-    private const val KEY_NAVY_MIGRATED = "KEY_THEME_NAVY_MIGRATED_V1"
+    private const val KEY_NAVY_MIGRATED = "KEY_THEME_VINSCHOOL_A_MIGRATED_V1"
     private const val KEY_HIDDEN_MENU_TABS = "KEY_HIDDEN_MENU_TABS_V1"
     private const val KEY_HIDDEN_MENU_TABS_BY_MODE = "KEY_HIDDEN_MENU_TABS_BY_MODE_V2"
     private const val KEY_HIDDEN_BOTTOM_TABS_BY_MODE = "KEY_HIDDEN_BOTTOM_TABS_BY_MODE_V2"

@@ -1013,55 +1013,45 @@ private fun StaffManagementAndPermissionsTab(
     @Composable
     fun LeftStaffListPane(paneModifier: Modifier) {
         Column(modifier = paneModifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Danh sách nhân viên (${staffList.size})",
+                style = PosText.sectionTitle,
+                fontSize = 15.5.sp
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Danh sách nhân viên (${staffList.size})", style = PosText.sectionTitle, fontSize = 15.5.sp)
-                    Text("Quản lý hồ sơ, phân quyền & thêm chi phí cho nhân viên", fontSize = 12.sp, color = PosColors.TextMuted)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = {
-                            val currentSel = staffList.firstOrNull { it.idNhanVien == selectedId }
-                                ?: staffList.firstOrNull { it.dangHoatDong }
-                                ?: staffList.firstOrNull()
-                            openAddExpenseForStaff(currentSel)
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Blue),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("+ Chi phí NV", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = {
-                            isCreatingNew = true
-                            selectedId = null
-                            if (!isWideSplit) showPhoneEditorDialog = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Thêm NV", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
+                PosSearchField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = "Tìm họ tên, tài khoản hoặc SĐT...",
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        isCreatingNew = true
+                        selectedId = null
+                        if (!isWideSplit) showPhoneEditorDialog = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Thêm NV",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
-
-            PosSearchField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = "Tìm họ tên, tài khoản hoặc SĐT nhân viên...",
-                modifier = Modifier.fillMaxWidth()
-            )
 
             val staffListState = rememberLazyListState()
             LazyColumn(
@@ -1141,20 +1131,6 @@ private fun StaffManagementAndPermissionsTab(
                                         color = if (nv.dangHoatDong) PosColors.Emerald else PosColors.Rose,
                                         filled = !nv.dangHoatDong
                                     )
-                                    Surface(
-                                        onClick = { openAddExpenseForStaff(nv) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = PosColors.Blue.copy(alpha = 0.10f),
-                                        border = BorderStroke(0.8.dp, PosColors.Blue.copy(alpha = 0.45f))
-                                    ) {
-                                        Text(
-                                            text = "💸 + Thêm chi phí",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = PosColors.Blue,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
                                 }
                             }
                         }

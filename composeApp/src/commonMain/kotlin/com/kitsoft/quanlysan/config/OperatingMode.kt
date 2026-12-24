@@ -50,7 +50,7 @@ enum class TinhNang(
     val macDinhDonGian: Boolean,
     val macDinhChuyenNghiep: Boolean
 ) {
-    THU_TIEN_NHANH("THU_TIEN_NHANH", "Thu nhanh sau Tính tiền", "Sau khi đã bấm Tính tiền (báo khách), cho phép Thu tiền ngay không cần tích xác nhận phụ", "⚡", true, true, false),
+    THU_TIEN_NHANH("THU_TIEN_NHANH", "Thu nhanh sau Tạm tính", "Tắt mặc định để luôn yêu cầu tích dấu check xác nhận số tiền cần thu ở Bước 2 Thu tiền", "⚡", false, false, false),
     TAM_THU("TAM_THU", "Tạm thu / Đặt cọc", "Thu trước một phần tiền trên bàn / đơn đang mở", "💵", false, false, true),
     DINH_LUONG("DINH_LUONG", "Trừ kho theo định lượng", "Quán: trừ nguyên vật liệu theo công thức món khi thu tiền", "⚖️", false, false, true),
     DEM_TON("DEM_TON", "Đếm tồn theo mặt hàng", "Trừ tồn 1-1 theo mặt hàng đã bán, nhập thêm & kiểm kê đơn giản", "📦", false, true, true),

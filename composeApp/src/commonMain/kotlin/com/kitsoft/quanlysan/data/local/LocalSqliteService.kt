@@ -2731,6 +2731,68 @@ object LocalSqliteService {
         return giaVon
     }
 
+    /**
+     * Quy tắc toàn vẹn dữ liệu bắt buộc: Mọi thao tác thêm món, đổi số lượng hoặc sửa giá món
+     * chỉ được phép thực hiện trên bàn/đơn ĐANG MỞ ('DANG_THUE') gắn với hóa đơn 'DANG_PHUC_VU' hợp lệ.
+     * Tuyệt đối không tự mở bàn ngầm và không tự bịa mã hóa đơn (id_hdon = id_ban / timestamp).
+     */
+    private fun requireActiveInvoiceForOrderMutationInternal(
+        conn: SQLiteConnection,
+        idBan: Long,
+        idHdon: Long
+    ): Pair<Long, Long> {
+        var resolvedBan = idBan
+        var resolvedHdon = idHdon
+        val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+
+        if (resolvedBan > 0L) {
+            var foundBan = false
+            var tenBan = ""
+            var tinhTrangBan = ""
+            var activeHdon = 0L
+            conn.prepare("SELECT ten_ban, tinh_trang, id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
+                stmt.bindLong(1, resolvedBan)
+                if (stmt.step()) {
+                    foundBan = true
+                    tenBan = stmt.getText(0)
+                    tinhTrangBan = stmt.getText(1)
+                    activeHdon = stmt.getLong(2)
+                }
+            }
+            if (!foundBan) {
+                throw IllegalStateException("Không tìm thấy $unitLabel (#$resolvedBan)!")
+            }
+            if (tinhTrangBan != "DANG_THUE" || activeHdon <= 0L) {
+                throw IllegalStateException("$tenBan chưa mở! Vui lòng bấm nút 'Mở $unitLabel' trước khi chọn hoặc sửa món.")
+            }
+            if (resolvedHdon > 0L && resolvedHdon != activeHdon) {
+                throw IllegalStateException("Hóa đơn #$resolvedHdon không khớp phiên đang mở của $tenBan — vui lòng tải lại dữ liệu!")
+            }
+            resolvedHdon = activeHdon
+        } else if (resolvedHdon <= 0L) {
+            throw IllegalStateException("Chưa mở $unitLabel (chưa có hóa đơn hợp lệ) — không thể chọn hoặc sửa món!")
+        }
+
+        var foundHdon = false
+        var tinhTrangHdon = ""
+        var hdonBanId = 0L
+        conn.prepare("SELECT id_ban, tinh_trang FROM hoa_don WHERE id_hdon = ?").use { stmt ->
+            stmt.bindLong(1, resolvedHdon)
+            if (stmt.step()) {
+                foundHdon = true
+                hdonBanId = stmt.getLong(0)
+                tinhTrangHdon = stmt.getText(1)
+            }
+        }
+        if (!foundHdon || tinhTrangHdon != "DANG_PHUC_VU") {
+            throw IllegalStateException("Hóa đơn chưa được mở hoặc đã đóng — không thể chọn hoặc sửa món!")
+        }
+        if (resolvedBan <= 0L && hdonBanId > 0L) {
+            resolvedBan = hdonBanId
+        }
+        return resolvedBan to resolvedHdon
+    }
+
     suspend fun themMon(
         idHdon: Long,
         idFood: Long,
@@ -2752,18 +2814,7 @@ object LocalSqliteService {
         if (donGia < 0L) {
             throw Exception("Đơn giá không được âm!")
         }
-        var realHdon = idHdon
-        var realBan = idBan
-
-        if (realBan > 0L && realHdon <= 0L) {
-            conn.prepare("SELECT id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
-                stmt.bindLong(1, realBan)
-                if (stmt.step()) realHdon = stmt.getLong(0)
-            }
-        }
-        if (realHdon <= 0L) {
-            realHdon = if (realBan > 0L) realBan else Clock.System.now().toEpochMilliseconds()
-        }
+        val (realBan, realHdon) = requireActiveInvoiceForOrderMutationInternal(conn, idBan, idHdon)
 
         // Chỉ gộp dòng cùng món VÀ cùng đơn giá để không ghi đè giá của món Giá động
         val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
@@ -3015,13 +3066,18 @@ object LocalSqliteService {
         actorUsername: String = ""
     ): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
-        var realHdon = idHdon
-        if (realHdon <= 0L && idBan > 0L) {
-            conn.prepare("SELECT id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
-                stmt.bindLong(1, realHdon.let { idBan })
-                if (stmt.step()) realHdon = stmt.getLong(0)
+        var lookupBan = idBan
+        var lookupHdon = idHdon
+        if (lookupBan <= 0L && lookupHdon <= 0L && idHdCt > 0L) {
+            conn.prepare("SELECT id_ban, id_hdon FROM chi_tiet_mon WHERE id_hdct = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
+                stmt.bindLong(1, idHdCt)
+                if (stmt.step()) {
+                    lookupBan = stmt.getLong(0)
+                    lookupHdon = stmt.getLong(1)
+                }
             }
         }
+        val (resolvedBan, realHdon) = requireActiveInvoiceForOrderMutationInternal(conn, lookupBan, lookupHdon)
         val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
 
         var targetIdHdct = idHdCt
@@ -3089,12 +3145,12 @@ object LocalSqliteService {
         }
 
         if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, idBan, activeKmId, strictValidate = false)
+            rebuildKhuyenMaiLinesInternal(conn, realHdon, resolvedBan, activeKmId, strictValidate = false)
         }
 
-        if (idBan > 0L) {
+        if (resolvedBan > 0L) {
             conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
-                s.bindLong(1, idBan)
+                s.bindLong(1, resolvedBan)
                 s.step()
             }
             if (realHdon > 0L) {
@@ -3103,7 +3159,7 @@ object LocalSqliteService {
                     s.step()
                 }
             }
-            recalculateSanSummaryInternal(conn, idBan, realHdon)
+            recalculateSanSummaryInternal(conn, resolvedBan, realHdon)
         }
         true
     }
@@ -3121,13 +3177,18 @@ object LocalSqliteService {
             requirePermissionInternal(conn, actorUsername, StaffPermission.MO_BAN_GOI_MON)
         }
         val cleanGia = donGia.coerceAtLeast(0L)
-        var realHdon = idHdon
-        if (realHdon <= 0L && idBan > 0L) {
-            conn.prepare("SELECT id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { stmt ->
-                stmt.bindLong(1, idBan)
-                if (stmt.step()) realHdon = stmt.getLong(0)
+        var lookupBan = idBan
+        var lookupHdon = idHdon
+        if (lookupBan <= 0L && lookupHdon <= 0L && idHdCt > 0L) {
+            conn.prepare("SELECT id_ban, id_hdon FROM chi_tiet_mon WHERE id_hdct = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
+                stmt.bindLong(1, idHdCt)
+                if (stmt.step()) {
+                    lookupBan = stmt.getLong(0)
+                    lookupHdon = stmt.getLong(1)
+                }
             }
         }
+        val (resolvedBan, realHdon) = requireActiveInvoiceForOrderMutationInternal(conn, lookupBan, lookupHdon)
         var targetIdHdct = idHdCt
         var currentQty = 1.0
         if (idFood > 0L && realHdon > 0L) {
@@ -3140,11 +3201,11 @@ object LocalSqliteService {
                 }
             }
         } else if (targetIdHdct > 0L) {
-            conn.prepare("SELECT so_luong, id_hdon FROM chi_tiet_mon WHERE id_hdct = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
+            conn.prepare("SELECT so_luong FROM chi_tiet_mon WHERE id_hdct = ? AND id_hdon = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
                 stmt.bindLong(1, targetIdHdct)
+                stmt.bindLong(2, realHdon)
                 if (stmt.step()) {
                     currentQty = stmt.getDouble(0)
-                    if (realHdon <= 0L) realHdon = stmt.getLong(1)
                 }
             }
         }
@@ -3160,11 +3221,11 @@ object LocalSqliteService {
 
         val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
         if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, idBan, activeKmId, strictValidate = false)
+            rebuildKhuyenMaiLinesInternal(conn, realHdon, resolvedBan, activeKmId, strictValidate = false)
         }
-        if (idBan > 0L) {
+        if (resolvedBan > 0L) {
             conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
-                s.bindLong(1, idBan)
+                s.bindLong(1, resolvedBan)
                 s.step()
             }
             if (realHdon > 0L) {
@@ -3173,7 +3234,7 @@ object LocalSqliteService {
                     s.step()
                 }
             }
-            recalculateSanSummaryInternal(conn, idBan, realHdon)
+            recalculateSanSummaryInternal(conn, resolvedBan, realHdon)
         }
         true
     }
@@ -3737,21 +3798,33 @@ object LocalSqliteService {
             st.bindLong(1, idBan)
             if (st.step()) idHdon = st.getLong(0)
         }
-        conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 1 WHERE id_ban = ?").use { st ->
-            st.bindLong(1, idBan)
-            st.step()
-        }
-        if (idHdon > 0L) {
-            conn.prepare(
-                "UPDATE hoa_don SET da_chot_tinh_tien = 1, nguoi_tinh_tien = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ? WHERE id_hdon = ?"
-            ).use { st ->
-                st.bindText(1, nvTen)
-                st.bindText(2, deviceAudit.maThietBi)
-                st.bindText(3, deviceAudit.tenThietBi)
-                st.bindText(4, deviceAudit.canhBaoTb)
-                st.bindLong(5, idHdon)
+        var txCommitted = false
+        conn.execSQL("BEGIN IMMEDIATE TRANSACTION;")
+        try {
+            conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 1 WHERE id_ban = ?").use { st ->
+                st.bindLong(1, idBan)
                 st.step()
             }
+            if (idHdon > 0L) {
+                conn.prepare(
+                    "UPDATE hoa_don SET da_chot_tinh_tien = 1, nguoi_tinh_tien = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ? WHERE id_hdon = ?"
+                ).use { st ->
+                    st.bindText(1, nvTen)
+                    st.bindText(2, deviceAudit.maThietBi)
+                    st.bindText(3, deviceAudit.tenThietBi)
+                    st.bindText(4, deviceAudit.canhBaoTb)
+                    st.bindLong(5, idHdon)
+                    st.step()
+                }
+            }
+            recalculateSanSummaryInternal(conn, idBan, idHdon)
+            conn.execSQL("COMMIT;")
+            txCommitted = true
+        } catch (ex: Throwable) {
+            if (!txCommitted) {
+                runCatching { conn.execSQL("ROLLBACK;") }
+            }
+            throw ex
         }
         true
     }
@@ -3828,7 +3901,7 @@ object LocalSqliteService {
             }
         }
         if (daChotSan <= 0 && daChotHdon <= 0) {
-            throw Exception("Vui lòng bấm 'Tính tiền' để chốt hóa đơn cho khách kiểm tra trước khi Thu tiền!")
+            throw Exception("Vui lòng bấm 'Tạm tính' (Bước 1) để kiểm tra hóa đơn trước khi Thu tiền!")
         }
 
         // Khi có bật Đếm tồn & Chặn bán hết hàng: kiểm tra lại tồn kho toàn bộ mặt hàng quản lý tồn trực tiếp trước khi chốt đơn

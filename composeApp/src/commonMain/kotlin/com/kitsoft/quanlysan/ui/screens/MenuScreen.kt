@@ -566,10 +566,8 @@ private fun MonListPane(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     EmptyStateView(
                         title = if (searchKey.isBlank() && selectedCategory == "TAT_CA") "Thực đơn đang trống" else "Không tìm thấy món phù hợp",
-                        subtitle = "Nhấn nút \"+ Thêm món\" để tạo món ăn hoặc đồ uống mới.",
-                        emoji = "☕",
-                        actionLabel = if (canManageCatalog) "+ Thêm món mới" else null,
-                        onActionClick = if (canManageCatalog) onThemMon else null
+                        subtitle = "Nhấn nút \"+ Thêm món\" trên thanh công cụ để tạo món mới.",
+                        emoji = "☕"
                     )
                 }
             } else {

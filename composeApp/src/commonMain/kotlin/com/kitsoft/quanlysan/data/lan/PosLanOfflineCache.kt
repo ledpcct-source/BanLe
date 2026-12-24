@@ -151,9 +151,13 @@ object PosLanOfflineCache {
         soLuong: Int,
         ghiChu: String
     ) {
-        val current = loadChiTiet(idBan) ?: ChiTietSanResponse(
-            san = loadSans().firstOrNull { it.idBan == idBan }
-        )
+        val cachedSan = loadSans().firstOrNull { it.idBan == idBan }
+        if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) {
+            val unitLabel = com.kitsoft.quanlysan.theme.ThemePreferences.tenDonViThuong
+            throw IllegalStateException("${cachedSan?.tenBan ?: unitLabel} chưa mở! Không thể thêm món khi chưa mở $unitLabel.")
+        }
+        val current = loadChiTiet(idBan) ?: ChiTietSanResponse(san = cachedSan)
+        val effectiveHdon = if (idHdon > 0L) idHdon else cachedSan.idHdonHienTai
         val list = current.chiTietMon.toMutableList()
         val idx = list.indexOfFirst { !it.isKhuyenMaiLine && it.idFood == idFood }
         if (idx >= 0) {
@@ -165,7 +169,7 @@ object PosLanOfflineCache {
             list.add(
                 D_FOOD_HDON_CTIET(
                     idHdct = Clock.System.now().toEpochMilliseconds() + (idFood % 997),
-                    idHdon = idHdon,
+                    idHdon = effectiveHdon,
                     idFood = idFood,
                     tenFood = tenFood,
                     dviTinh = dviTinh,
@@ -180,6 +184,8 @@ object PosLanOfflineCache {
     }
 
     fun applyOfflineThayDoiSoLuong(idBan: Long, idHdCt: Long, idFood: Long, delta: Int, newSoLuong: Double, donGia: Long = -1L) {
+        val cachedSan = loadSans().firstOrNull { it.idBan == idBan }
+        if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) return
         val current = loadChiTiet(idBan) ?: return
         val list = current.chiTietMon.mapNotNull { item ->
             val match = !item.isKhuyenMaiLine && ((idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt))
@@ -195,6 +201,8 @@ object PosLanOfflineCache {
     }
 
     fun applyOfflineCapNhatGiaMon(idBan: Long, idHdCt: Long, idFood: Long, donGia: Long) {
+        val cachedSan = loadSans().firstOrNull { it.idBan == idBan }
+        if (cachedSan == null || cachedSan.tinhTrangStr != "DANG_THUE" || cachedSan.idHdonHienTai <= 0L) return
         val current = loadChiTiet(idBan) ?: return
         val cleanGia = donGia.coerceAtLeast(0L)
         val list = current.chiTietMon.map { item ->
@@ -223,7 +231,6 @@ object PosLanOfflineCache {
         val updatedSans = sans.map { s ->
             if (s.idBan == idBan) {
                 s.copy(
-                    tinhTrangStr = if (items.isNotEmpty()) "DANG_THUE" else s.tinhTrangStr,
                     soLuongMon = sumQty,
                     tongTienTamTinh = (tienGio + tienDv).coerceAtLeast(0L)
                 )

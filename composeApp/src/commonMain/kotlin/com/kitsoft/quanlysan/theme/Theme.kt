@@ -25,79 +25,64 @@ private val PosTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium)
 )
 
-/** Màu nền phẳng dịu nhẹ theo chủ đề (giữ hàm tương thích nhưng trả màu đồng nhất không còn dải gradient đậm) */
-fun headerGradientColors(preset: ThemePreset = ThemePreferences.currentPreset, dark: Boolean = ThemePreferences.isDarkMode): List<Color> {
-    val flatColor = if (dark || preset == ThemePreset.MIDNIGHT) Slate800
-    else when (preset) {
-        ThemePreset.NAVY -> NavyPrimary
-        ThemePreset.EMERALD -> EmeraldPrimary
-        ThemePreset.OCEAN -> OceanPrimary
-        ThemePreset.SUNSET -> SunsetPrimary
-        ThemePreset.MIDNIGHT -> Slate800
-    }
-    return listOf(flatColor, flatColor)
+/** Trả về màu nền Header từ bảng màu trung tâm theo chủ đề đang chọn */
+fun headerGradientColors(
+    preset: ThemePreset = ThemePreferences.currentPreset,
+    dark: Boolean = ThemePreferences.isDarkMode
+): List<Color> {
+    val palette = resolvePosThemePalette(preset, isEffectiveDarkTheme(preset, dark))
+    return listOf(palette.headerBg, palette.heroEnd)
 }
 
-fun headerGradientBrush(): Brush = SolidColor(headerGradientColors().first())
+fun headerGradientBrush(): Brush = SolidColor(PosColors.HeaderBg)
 
 @Composable
 fun AppTheme(
-    darkTheme: Boolean = ThemePreferences.isDarkMode || (ThemePreferences.currentPreset == ThemePreset.MIDNIGHT),
+    darkTheme: Boolean = isEffectiveDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val primary = when (ThemePreferences.currentPreset) {
-        ThemePreset.NAVY -> if (darkTheme) NavyLight else NavyPrimary
-        ThemePreset.EMERALD -> if (darkTheme) EmeraldLight else EmeraldPrimary
-        ThemePreset.OCEAN -> if (darkTheme) OceanLight else OceanPrimary
-        ThemePreset.SUNSET -> if (darkTheme) SunsetLight else SunsetPrimary
-        ThemePreset.MIDNIGHT -> NeonGreen
-    }
+    val palette = resolvePosThemePalette(ThemePreferences.currentPreset, darkTheme)
 
     val colorScheme = if (darkTheme) {
         darkColorScheme(
-            primary = primary,
-            onPrimary = Slate900,
-            primaryContainer = Slate700,
-            onPrimaryContainer = primary,
-            secondary = NavyAccent,
-            background = Slate900,
-            onBackground = Color(0xFFF1F5F9),
-            surface = Slate800,
-            onSurface = Color(0xFFE9EFF6),
-            surfaceVariant = Slate700,
-            onSurfaceVariant = Slate400,
-            outline = Slate600,
-            outlineVariant = Slate700,
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primaryContainer,
+            onPrimaryContainer = palette.onPrimaryContainer,
+            secondary = palette.accent,
+            onSecondary = palette.onAccent,
+            secondaryContainer = palette.accentLight,
+            onSecondaryContainer = palette.onAccentContainer,
+            tertiary = PosColors.Emerald,
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceVariant,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            outlineVariant = palette.border,
             error = PosColors.Rose
         )
     } else {
         lightColorScheme(
-            primary = primary,
-            onPrimary = Color.White,
-            primaryContainer = when (ThemePreferences.currentPreset) {
-                ThemePreset.NAVY -> NavyContainer
-                ThemePreset.EMERALD -> EmeraldContainer
-                ThemePreset.OCEAN -> OceanContainer
-                ThemePreset.SUNSET -> SunsetContainer
-                ThemePreset.MIDNIGHT -> Slate100
-            },
-            onPrimaryContainer = when (ThemePreferences.currentPreset) {
-                ThemePreset.NAVY -> NavyDeep
-                ThemePreset.EMERALD -> EmeraldOnContainer
-                ThemePreset.OCEAN -> OceanDark
-                ThemePreset.SUNSET -> SunsetDark
-                ThemePreset.MIDNIGHT -> Slate700
-            },
-            secondary = NavyAccent,
-            onSecondary = Color.White,
-            background = if (ThemePreferences.currentPreset == ThemePreset.NAVY) NavyBackground else Slate50,
-            onBackground = PosColors.TextPrimary,
-            surface = Color.White,
-            onSurface = PosColors.TextPrimary,
-            surfaceVariant = Slate100,
-            onSurfaceVariant = PosColors.TextSecondary,
-            outline = Slate200,
-            outlineVariant = Slate200,
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primaryContainer,
+            onPrimaryContainer = palette.onPrimaryContainer,
+            secondary = palette.accent,
+            onSecondary = palette.onAccent,
+            secondaryContainer = palette.accentLight,
+            onSecondaryContainer = palette.onAccentContainer,
+            tertiary = PosColors.Emerald,
+            background = palette.background,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceVariant,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            outlineVariant = palette.border,
             error = PosColors.Rose
         )
     }

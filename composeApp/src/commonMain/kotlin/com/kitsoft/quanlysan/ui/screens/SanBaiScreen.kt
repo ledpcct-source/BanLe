@@ -2,6 +2,7 @@ package com.kitsoft.quanlysan.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,8 +22,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -265,8 +269,12 @@ fun SanBaiScreen(
     }
 
     val activeCount = remember(zoneSans) { zoneSans.count { it.tinhTrang == TinhTrangSan.DANG_THUE } }
+    val billedCount = remember(zoneSans) {
+        zoneSans.count { it.tinhTrang == TinhTrangSan.DANG_THUE && it.daChotTinhTien == 1 }
+    }
     val emptyCount = remember(zoneSans) { zoneSans.count { it.tinhTrang == TinhTrangSan.TRONG } }
     val bookingCount = remember(zoneSans) { zoneSans.count { it.tinhTrang == TinhTrangSan.DAT_TRUOC } }
+    val takeawaySan = remember(sans) { sans.firstOrNull { it.isMangVe == 1 } }
     val liveRevenue = remember(zoneSans) {
         zoneSans.filter { it.tinhTrang == TinhTrangSan.DANG_THUE }.sumOf { it.tongTienTamTinh }
     }
@@ -284,362 +292,426 @@ fun SanBaiScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = windowInfo.screenPadding, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = windowInfo.screenPadding, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Dải thẻ KPI mỏng gọn chuẩn "Bán Lẹ" (không lặp thông tin, không subtitle rườm rà)
-        if (windowInfo.widthDp >= 900.dp) {
+        // 1. VinschoolOne Unified Hero Card (Navy Gradient #202744 -> #2E3863, không lặp lại thẻ KPI bên dưới)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 3.dp,
+            color = Color.Transparent,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = PosColors.HeroGradient
+                        )
+                    )
+                    .padding(
+                        horizontal = if (windowInfo.isFoldableCover) 11.dp else 16.dp,
+                        vertical = if (windowInfo.isFoldableCover) 10.dp else 13.dp
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                KpiMetricCard(
-                    title = if (selectedKhuVuc == "TAT_CA") "Tổng số $unitLower" else currentZoneDisplayName,
-                    value = "${zoneSans.size} $unitLower",
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    icon = Icons.Default.GridView,
-                    onClick = { selectedTinhTrang = "TAT_CA" },
-                    modifier = Modifier.weight(1f)
-                )
-                KpiMetricCard(
-                    title = "Đang phục vụ",
-                    value = "$activeCount/${zoneSans.size} $unitLower",
-                    accentColor = PosColors.Emerald,
-                    icon = Icons.Default.PlayCircle,
-                    onClick = { selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE" },
-                    modifier = Modifier.weight(1f)
-                )
-                KpiMetricCard(
-                    title = "Tạm tính đang mở",
-                    value = formatMoney(liveRevenue),
-                    accentColor = PosColors.Orange,
-                    icon = Icons.Default.Payments,
-                    modifier = Modifier.weight(1.15f)
-                )
-                if (com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
-                    KpiMetricCard(
-                        title = "Khách đặt trước",
-                        value = "$bookingCount lịch",
-                        accentColor = PosColors.Amber,
-                        icon = Icons.Default.EventAvailable,
-                        onClick = { selectedTinhTrang = if (selectedTinhTrang == "DAT_TRUOC") "TAT_CA" else "DAT_TRUOC" },
-                        modifier = Modifier.weight(1f)
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (canSeeRevenue) "Doanh thu đã thu trong ca" else "Tạm tính đang phục vụ",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.76f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else if (canSeeRevenue) {
-                    KpiMetricCard(
-                        title = "Đã thu hôm nay (${kpiToday.soDonDaThu} đơn)",
-                        value = formatMoney(kpiToday.daThuHomNay),
-                        accentColor = PosColors.EmeraldDark,
-                        icon = Icons.Default.AccountBalanceWallet,
-                        modifier = Modifier.weight(1.15f)
+                    Text(
+                        text = if (canSeeRevenue) formatMoney(kpiToday.daThuHomNay) else formatMoney(liveRevenue),
+                        fontSize = if (windowInfo.isFoldableCover) 18.sp else if (windowInfo.isPhone) 21.sp else 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                        horizontalArrangement = Arrangement.spacedBy(if (windowInfo.isPhone) 10.dp else 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.clickable {
+                                selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE"
+                            }
+                        ) {
+                            Box(modifier = Modifier.size(7.5.dp).clip(CircleShape).background(Color(0xFF34D399)))
+                            Text(
+                                text = "Đang mở: $activeCount/${zoneSans.size} $unitLower",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.90f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.clickable { selectedTinhTrang = "DANG_THUE" }
+                        ) {
+                            Box(modifier = Modifier.size(7.5.dp).clip(CircleShape).background(Color(0xFFFBBF24)))
+                            Text(
+                                text = "Chờ thu: $billedCount $unitLower",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.90f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.clickable {
+                                selectedTinhTrang = if (selectedTinhTrang == "TRONG") "TAT_CA" else "TRONG"
+                            }
+                        ) {
+                            Box(modifier = Modifier.size(7.5.dp).clip(CircleShape).background(Color(0xFFCBD5E1)))
+                            Text(
+                                text = "Trống: $emptyCount",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White.copy(alpha = 0.90f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
-            }
-        } else if (windowInfo.isLarge) {
-            // Điện thoại gập mở (600..899dp) / Tablet dọc: Lưới 2x2 cân đối, không bị chèn chữ
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KpiMetricCard(
-                        title = "Đang phục vụ",
-                        value = "$activeCount/${zoneSans.size} $unitLower",
-                        accentColor = PosColors.Emerald,
-                        icon = Icons.Default.PlayCircle,
-                        onClick = { selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE" },
-                        modifier = Modifier.weight(1f)
-                    )
-                    KpiMetricCard(
-                        title = "Tạm tính",
-                        value = formatMoney(liveRevenue),
-                        accentColor = PosColors.Orange,
-                        icon = Icons.Default.Payments,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        } else {
-            // Trên điện thoại & màn hình gập ngoài: Thẻ tóm tắt siêu gọn, không che nút Refresh / Thêm
-            PosCard {
+
+                // Lối tắt thao tác nhanh phong cách VinschoolOne Demo
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = if (windowInfo.isFoldableCover) 9.dp else 11.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (takeawaySan != null && !windowInfo.isFoldableCover) {
+                        Surface(
+                            onClick = {
+                                if (onOpenQuickOrder != null) onOpenQuickOrder(takeawaySan)
+                                else selectedSanForOrder = takeawaySan
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = if (windowInfo.isPhone) 9.dp else 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = if (windowInfo.isPhone) "Mang về" else "Bán mang về",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    if ((com.kitsoft.quanlysan.config.OperatingMode.datTruoc || bookingCount > 0) && !windowInfo.isFoldableCover) {
+                        val isBookingFilter = selectedTinhTrang == "DAT_TRUOC"
+                        Surface(
+                            onClick = {
+                                selectedTinhTrang = if (isBookingFilter) "TAT_CA" else "DAT_TRUOC"
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isBookingFilter) PosColors.Crimson else Color.White.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = if (windowInfo.isPhone) 9.dp else 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.EventAvailable, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = if (bookingCount > 0) "Lịch đặt ($bookingCount)" else "Lịch đặt",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            onShowFlash("LÀM MỚI DỮ LIỆU", "Đang nạp lại trạng thái $unitLower...")
+                            coroutineScope.launch { repository.refreshData() }
+                        },
+                        shape = RoundedCornerShape(11.dp),
+                        color = Color.White.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Làm mới",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Thanh công cụ trắng nổi thống nhất (PosCard 38dp — Khu vực + Tìm kiếm + Lọc trạng thái + Bố cục + Nút Đỏ đô "+ Thêm bàn")
+        PosCard(
+            elevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box {
+                        val isFilteredZone = selectedKhuVuc != "TAT_CA"
+                        Surface(
+                            onClick = { showZoneDropdown = true },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (isFilteredZone) PosColors.Navy else MaterialTheme.colorScheme.background,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isFilteredZone) PosColors.Navy else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Map,
+                                    contentDescription = "Chọn khu vực",
+                                    tint = if (isFilteredZone) Color.White else PosColors.Navy,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (!isFilteredZone) {
+                                        if (windowInfo.isPhone) "Khu vực" else "Tất cả khu vực"
+                                    } else currentZoneDisplayName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isFilteredZone) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = if (windowInfo.isPhone) 108.dp else 180.dp)
+                                )
+                                Icon(
+                                    imageVector = if (showZoneDropdown) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = if (isFilteredZone) Color.White else PosColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showZoneDropdown,
+                            onDismissRequest = { showZoneDropdown = false },
+                            modifier = Modifier
+                                .widthIn(min = 240.dp, max = 340.dp)
+                                .heightIn(max = 360.dp)
+                        ) {
+                            zoneSummaries.forEach { zoneItem ->
+                                val isZoneSelected = selectedKhuVuc == zoneItem.zoneKey
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (zoneItem.zoneKey == "TAT_CA") "Tất cả khu vực" else zoneItem.displayName,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (isZoneSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (isZoneSelected) PosColors.Navy else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                            )
+                                            StatusPill(
+                                                text = buildString {
+                                                    append("${zoneItem.totalCount}")
+                                                    if (zoneItem.activeCount > 0) append(" • ${zoneItem.activeCount} mở")
+                                                },
+                                                color = if (zoneItem.activeCount > 0) PosColors.Emerald else PosColors.Slate,
+                                                filled = isZoneSelected,
+                                                fontSize = 10.5f
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        showZoneDropdown = false
+                                        selectedKhuVuc = zoneItem.zoneKey
+                                        FloorPlanStorage.saveLastSelectedZone(zoneItem.zoneKey)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                            if (zoneSummaries.size > 8) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Tìm nhanh khu vực...",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PosColors.Navy,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    onClick = {
+                                        showZoneDropdown = false
+                                        showZonePickerDialog = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    PosSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Tìm $unitLower, khu vực...",
+                        height = 38.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (windowInfo.widthDp >= 960.dp) {
+                        FilterPill(
+                            label = "Tất cả",
+                            selected = selectedTinhTrang == "TAT_CA",
+                            color = PosColors.Navy,
+                            onClick = { selectedTinhTrang = "TAT_CA" }
+                        )
+                        FilterPill(
+                            label = "Đang phục vụ",
+                            selected = selectedTinhTrang == "DANG_THUE",
+                            color = PosColors.Navy,
+                            onClick = { selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE" }
+                        )
+                        FilterPill(
+                            label = "$unitTitle trống",
+                            selected = selectedTinhTrang == "TRONG",
+                            color = PosColors.Navy,
+                            onClick = { selectedTinhTrang = if (selectedTinhTrang == "TRONG") "TAT_CA" else "TRONG" }
+                        )
+                        if (bookingCount > 0 || com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
+                            FilterPill(
+                                label = "Đặt trước",
+                                selected = selectedTinhTrang == "DAT_TRUOC",
+                                color = PosColors.Navy,
+                                onClick = { selectedTinhTrang = if (selectedTinhTrang == "DAT_TRUOC") "TAT_CA" else "DAT_TRUOC" }
+                            )
+                        }
+                    }
+
+                    if (isAdmin) {
+                        Button(
+                            onClick = { showDialogThemSan = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PosColors.Crimson,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = if (windowInfo.isFoldableCover) 9.dp else 13.dp, vertical = 0.dp),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            if (!windowInfo.isFoldableCover) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Thêm $unitLower",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Hàng phụ gọn trong cùng khối thẻ: Bộ lọc trạng thái (trên màn nhỏ) + Combo Bố cục & Sửa sơ đồ
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(if (windowInfo.isFoldableCover) 8.dp else 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text("Đang mở", fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1)
-                            Text(
-                                text = "$activeCount/${zoneSans.size}",
-                                fontSize = if (windowInfo.isFoldableCover) 13.5.sp else 14.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PosColors.Emerald,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        VerticalDivider(modifier = Modifier.height(24.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Tạm tính", fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1)
-                            Text(
-                                text = formatMoney(liveRevenue),
-                                fontSize = if (windowInfo.isFoldableCover) 13.sp else 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PosColors.Orange,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!windowInfo.isFoldableCover && canSeeRevenue && !com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
-                            VerticalDivider(modifier = Modifier.height(24.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Đã thu", fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1)
-                                Text(
-                                    text = formatMoney(kpiToday.daThuHomNay),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = PosColors.EmeraldDark,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                onShowFlash("LÀM MỚI", "Đang tải lại danh sách $unitLower...")
-                                coroutineScope.launch { repository.refreshData() }
-                            },
-                            modifier = Modifier.size(34.dp)
+                    if (windowInfo.widthDp < 960.dp) {
+                        Row(
+                            modifier = Modifier.weight(1f).smartphoneHorizontalScroll(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Làm mới", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-                        }
-                        if (isAdmin) {
-                            FilledIconButton(
-                                onClick = { showDialogThemSan = true },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = PosColors.Emerald),
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Thêm $unitLower", tint = Color.White, modifier = Modifier.size(19.dp))
+                            FilterPill(
+                                label = "Tất cả",
+                                selected = selectedTinhTrang == "TAT_CA",
+                                color = PosColors.Navy,
+                                onClick = { selectedTinhTrang = "TAT_CA" }
+                            )
+                            FilterPill(
+                                label = "Đang phục vụ",
+                                selected = selectedTinhTrang == "DANG_THUE",
+                                color = PosColors.Navy,
+                                onClick = { selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE" }
+                            )
+                            FilterPill(
+                                label = "$unitTitle trống",
+                                selected = selectedTinhTrang == "TRONG",
+                                color = PosColors.Navy,
+                                onClick = { selectedTinhTrang = if (selectedTinhTrang == "TRONG") "TAT_CA" else "TRONG" }
+                            )
+                            if (bookingCount > 0 || com.kitsoft.quanlysan.config.OperatingMode.datTruoc) {
+                                FilterPill(
+                                    label = "Đặt trước",
+                                    selected = selectedTinhTrang == "DAT_TRUOC",
+                                    color = PosColors.Navy,
+                                    onClick = { selectedTinhTrang = if (selectedTinhTrang == "DAT_TRUOC") "TAT_CA" else "DAT_TRUOC" }
+                                )
                             }
                         }
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
-                }
-            }
-        }
-
-        // 2. Combo Khu vực (đặt trước ô tìm kiếm) + Ô tìm kiếm + Nút Thêm bàn & Làm mới (trên cùng 1 hàng)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box {
-                val isFilteredZone = selectedKhuVuc != "TAT_CA"
-                Surface(
-                    onClick = { showZoneDropdown = true },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isFilteredZone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isFilteredZone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Map,
-                            contentDescription = "Chọn khu vực",
-                            tint = if (isFilteredZone) Color.White else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (!isFilteredZone) "Tất cả khu vực" else currentZoneDisplayName,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isFilteredZone) Color.White else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = if (windowInfo.isPhone) 128.dp else 190.dp)
-                        )
-                        Icon(
-                            imageVector = if (showZoneDropdown) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = if (isFilteredZone) Color.White else PosColors.TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = showZoneDropdown,
-                    onDismissRequest = { showZoneDropdown = false },
-                    modifier = Modifier
-                        .widthIn(min = 240.dp, max = 340.dp)
-                        .heightIn(max = 360.dp)
-                ) {
-                    zoneSummaries.forEach { zoneItem ->
-                        val isZoneSelected = selectedKhuVuc == zoneItem.zoneKey
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (zoneItem.zoneKey == "TAT_CA") "🗺️ Tất cả khu vực" else "📍 ${zoneItem.displayName}",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isZoneSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (isZoneSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                    )
-                                    StatusPill(
-                                        text = buildString {
-                                            append("${zoneItem.totalCount}")
-                                            if (zoneItem.activeCount > 0) append(" • ${zoneItem.activeCount} mở")
-                                        },
-                                        color = if (zoneItem.activeCount > 0) PosColors.Emerald else PosColors.Slate,
-                                        filled = isZoneSelected,
-                                        fontSize = 10.5f
-                                    )
-                                }
-                            },
-                            onClick = {
-                                showZoneDropdown = false
-                                selectedKhuVuc = zoneItem.zoneKey
-                                FloorPlanStorage.saveLastSelectedZone(zoneItem.zoneKey)
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (zoneSummaries.size > 8) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "🔍 Tìm nhanh khu vực...",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1
-                                )
-                            },
-                            onClick = {
-                                showZoneDropdown = false
-                                showZonePickerDialog = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            PosSearchField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = "Tìm tên $unitLower, khu vực hoặc tên khách...",
-                height = 38.dp,
-                modifier = Modifier.weight(1f)
-            )
-
-            if (windowInfo.isLarge) {
-                OutlinedButton(
-                    onClick = {
-                        onShowFlash("LÀM MỚI DỮ LIỆU", "Đang nạp lại trạng thái $unitLower...")
-                        coroutineScope.launch { repository.refreshData() }
-                    },
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (isLoading) "Đang tải..." else "Làm mới",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                if (isAdmin) {
-                    Button(
-                        onClick = { showDialogThemSan = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                        shape = RoundedCornerShape(9.dp),
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Thêm $unitLower",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Hàng Chip lọc trạng thái + ComboBox Bố cục + Nút Sửa sơ đồ
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.weight(1f).smartphoneHorizontalScroll(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterPill(
-                    label = "Tất cả (${zoneSans.size})",
-                    selected = selectedTinhTrang == "TAT_CA",
-                    color = MaterialTheme.colorScheme.primary,
-                    onClick = { selectedTinhTrang = "TAT_CA" }
-                )
-                FilterPill(
-                    label = "🟢 Đang mở ($activeCount)",
-                    selected = selectedTinhTrang == "DANG_THUE",
-                    color = PosColors.Emerald,
-                    onClick = { selectedTinhTrang = if (selectedTinhTrang == "DANG_THUE") "TAT_CA" else "DANG_THUE" }
-                )
-                FilterPill(
-                    label = "⚪ Trống ($emptyCount)",
-                    selected = selectedTinhTrang == "TRONG",
-                    color = PosColors.Slate,
-                    onClick = { selectedTinhTrang = if (selectedTinhTrang == "TRONG") "TAT_CA" else "TRONG" }
-                )
-                if (bookingCount > 0 || windowInfo.isLarge) {
-                    FilterPill(
-                        label = "🟠 Đặt trước ($bookingCount)",
-                        selected = selectedTinhTrang == "DAT_TRUOC",
-                        color = PosColors.Amber,
-                        onClick = { selectedTinhTrang = if (selectedTinhTrang == "DAT_TRUOC") "TAT_CA" else "DAT_TRUOC" }
-                    )
-                }
-            }
 
             // ComboBox "Bố cục" gọn gàng (tương tự nút "Khu vực", lưu riêng theo từng user)
             Box {
@@ -884,11 +956,13 @@ fun SanBaiScreen(
                             text = if (isReorderMode) "Lưu sơ đồ" else "Sửa sơ đồ",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isReorderMode) Color.White else PosColors.Blue,
+                            color = if (isReorderMode) Color.White else PosColors.Navy,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
+                }
+            }
                 }
             }
         }
@@ -1013,12 +1087,9 @@ fun SanBaiScreen(
         val isChuyenNghiepMode = com.kitsoft.quanlysan.config.OperatingMode.cheDo == com.kitsoft.quanlysan.config.CheDoVanHanh.CHUYEN_NGHIEP
 
         fun openQuickOrderForTable(target: SanModel) {
-            if (!canOpenAndOrder) {
-                if (canAccessBill && target.tinhTrang == TinhTrangSan.DANG_THUE) {
-                    if (onOpenThanhToan != null) onOpenThanhToan(target) else selectedSanForThanhToan = target
-                } else {
-                    onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không có quyền gọi món / chọn hàng!")
-                }
+            val allowViewOrder = canOpenAndOrder || (canAccessBill && target.tinhTrang == TinhTrangSan.DANG_THUE)
+            if (!allowViewOrder) {
+                onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không có quyền gọi món / chọn hàng!")
                 return
             }
             if (onOpenQuickOrder != null) {
@@ -1054,6 +1125,7 @@ fun SanBaiScreen(
                             khachDangThue = guestLabel,
                             tgBatDau = startTime
                         )
+                        onShowFlash("ĐÃ MỞ ${target.tenBan.uppercase()}", "Bắt đầu tính giờ lúc $startTime")
                         openQuickOrderForTable(openedTarget)
                     }.onFailure { err ->
                         onShowFlash(
@@ -1133,19 +1205,8 @@ fun SanBaiScreen(
                         },
                         onOrderClick = { target -> openQuickOrderForTable(target) },
                         onCardClick = { target ->
-                            if (target.tinhTrang == TinhTrangSan.DANG_THUE) {
-                                if (isChuyenNghiepMode) {
-                                    openQuickOrderForTable(target)
-                                } else if (!canAccessBill) {
-                                    onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được cấp quyền Tính tiền / Tạm thu / Thu tiền!")
-                                } else if (onOpenThanhToan != null) {
-                                    onOpenThanhToan(target)
-                                } else {
-                                    selectedSanForThanhToan = target
-                                }
-                            } else {
-                                handleOpenTableAction(target)
-                            }
+                            // Click vào bàn: KHÔNG tự động tạo hóa đơn; bàn đang mở luôn nhảy vào giao diện gọi món (không nhảy vào thanh toán)
+                            openQuickOrderForTable(target)
                         },
                         onThanhToanClick = {
                             if (!canAccessBill) {
@@ -1268,19 +1329,8 @@ fun SanBaiScreen(
                 isDesignMode = isReorderMode,
                 onPlanChange = { freeformPlan = it },
                 onTableClick = { san ->
-                    if (san.tinhTrang == TinhTrangSan.DANG_THUE) {
-                        if (isChuyenNghiepMode) {
-                            openQuickOrderForTable(san)
-                        } else if (!canAccessBill) {
-                            onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được cấp quyền Tính tiền / Tạm thu / Thu tiền!")
-                        } else if (onOpenThanhToan != null) {
-                            onOpenThanhToan(san)
-                        } else {
-                            selectedSanForThanhToan = san
-                        }
-                    } else {
-                        handleOpenTableAction(san)
-                    }
+                    // Click vào bàn trên mặt bằng 2D: KHÔNG tự động tạo hóa đơn; bàn đang mở luôn vào thẳng màn Gọi món
+                    openQuickOrderForTable(san)
                 },
                 onTableEdit = if (isAdmin) ({ sanDangSua = it }) else null,
                 onShowFlash = onShowFlash,
@@ -1447,7 +1497,7 @@ fun SanBaiScreen(
             menuList = menuList,
             onDismiss = { selectedSanForMoSan = null },
             onConfirmMoSan = { idBan, tenKhach, sdt, gioVao ->
-                if (com.kitsoft.quanlysan.config.OperatingMode.cheDo == com.kitsoft.quanlysan.config.CheDoVanHanh.CHUYEN_NGHIEP && canOpenAndOrder) {
+                if (canOpenAndOrder) {
                     coroutineScope.launch {
                         val resMo = repository.moSanSync(idBan, tenKhach, sdt, gioVao)
                         resMo.onSuccess { realHdonId ->
@@ -1458,6 +1508,7 @@ fun SanBaiScreen(
                                 sdtKhach = sdt,
                                 tgBatDau = gioVao
                             )
+                            onShowFlash("ĐÃ MỞ ${targetMo.tenBan.uppercase()}", "Bắt đầu phục vụ lúc $gioVao")
                             if (onOpenQuickOrder != null) {
                                 onOpenQuickOrder(openedTarget)
                             } else {
@@ -1468,8 +1519,7 @@ fun SanBaiScreen(
                         }
                     }
                 } else {
-                    repository.moSan(idBan, tenKhach, sdt, gioVao)
-                    onShowFlash("MỞ ${unitTitle.uppercase()} THÀNH CÔNG", "Đã bắt đầu phục vụ khách...")
+                    onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được cấp quyền mở ${unitLower}!")
                 }
             }
         )

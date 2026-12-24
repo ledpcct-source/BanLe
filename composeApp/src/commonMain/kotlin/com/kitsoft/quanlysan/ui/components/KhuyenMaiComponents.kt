@@ -284,6 +284,7 @@ fun KhuyenMaiTabContent(
         KhuyenMaiDishDetailPane(
             selectedKm = selectedKm,
             canManage = canManageCatalog,
+            showEditHeader = !isSplitLayout,
             onOpenAssignDishes = { showAssignDishesDialog = true },
             onOpenBatchPercent = { showBatchPercentDialog = true },
             onEditSingleDish = { ct -> editingSingleDishKm = ct },
@@ -695,6 +696,7 @@ private fun MiniBadge(text: String, color: Color) {
 private fun KhuyenMaiDishDetailPane(
     selectedKm: D_KHUYEN_MAI?,
     canManage: Boolean,
+    showEditHeader: Boolean = true,
     onOpenAssignDishes: () -> Unit,
     onOpenBatchPercent: () -> Unit,
     onEditSingleDish: (D_KHUYEN_MAI_CTIET) -> Unit,
@@ -762,7 +764,7 @@ private fun KhuyenMaiDishDetailPane(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (canManage) {
+                        if (canManage && showEditHeader) {
                             TextButton(
                                 onClick = onEditHeader,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -836,7 +838,7 @@ private fun KhuyenMaiDishDetailPane(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (canManage) {
+                            if (canManage && showEditHeader) {
                                 TextButton(
                                     onClick = onEditHeader,
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),

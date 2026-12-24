@@ -197,9 +197,9 @@ fun AppHeader(
     val displayTitle = remember(title) { truncateHeaderTitleByWords(title, maxWords = 5) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shadowElevation = 0.dp,
+        shadowElevation = 2.dp,
         tonalElevation = 0.dp,
-        color = MaterialTheme.colorScheme.surface
+        color = PosColors.HeaderBg
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -207,7 +207,7 @@ fun AppHeader(
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .displayCutoutPadding()
-                    .padding(horizontal = if (isUltraCompact) 8.dp else 10.dp, vertical = if (isUltraCompact) 7.dp else 9.dp),
+                    .padding(horizontal = if (isUltraCompact) 10.dp else 14.dp, vertical = if (isUltraCompact) 7.dp else 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 when {
@@ -215,40 +215,49 @@ fun AppHeader(
                         IconButton(
                             onClick = onBack,
                             modifier = Modifier
-                                .size(if (isUltraCompact) 32.dp else 36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                                .size(if (isUltraCompact) 32.dp else 34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Quay lại",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(if (isUltraCompact) 17.dp else 19.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isUltraCompact) 17.dp else 18.dp)
                             )
                         }
-                        Spacer(Modifier.width(if (isUltraCompact) 6.dp else 10.dp))
+                        Spacer(Modifier.width(if (isUltraCompact) 7.dp else 10.dp))
                     }
                     navigationIcon != null -> {
                         navigationIcon()
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                     }
-                    else -> Spacer(Modifier.width(4.dp))
+                    leadingEmoji != null -> {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isUltraCompact) 30.dp else 34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(PosColors.Crimson),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "BL",
+                                color = Color.White,
+                                fontSize = if (isUltraCompact) 11.sp else 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Spacer(Modifier.width(if (isUltraCompact) 8.dp else 10.dp))
+                    }
+                    else -> Spacer(Modifier.width(2.dp))
                 }
-                if (leadingEmoji != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (isUltraCompact) 30.dp else 36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) { Text(leadingEmoji, fontSize = if (isUltraCompact) 15.sp else 18.sp) }
-                    Spacer(Modifier.width(if (isUltraCompact) 7.dp else 10.dp))
-                }
-                Column(modifier = Modifier.weight(1f).padding(end = 4.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                     Text(
                         text = displayTitle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = if (isUltraCompact) 14.5.sp else 16.5.sp,
+                        color = Color.White,
+                        fontSize = if (isUltraCompact) 14.5.sp else 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -256,38 +265,38 @@ fun AppHeader(
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
-                            color = PosColors.TextMuted,
-                            fontSize = if (isUltraCompact) 10.5.sp else 12.sp,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = if (isUltraCompact) 10.5.sp else 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
                     Row(verticalAlignment = Alignment.CenterVertically, content = actions)
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.08f))
         }
     }
 }
 
-/** Nút icon phẳng gọn dùng trên thanh AppHeader */
+/** Nút icon phẳng bán trong suốt dùng trên thanh AppHeader Navy VinschoolOne */
 @Composable
 fun HeaderIconButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
         modifier = Modifier
-            .padding(start = 2.dp)
-            .size(36.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+            .padding(start = 3.dp)
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.12f))
     ) {
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(19.dp)
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -362,26 +371,25 @@ fun PosCard(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     borderWidth: Dp = 1.dp,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    elevation: Dp = 0.dp,
+    elevation: Dp = 2.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val baseSurface = MaterialTheme.colorScheme.surface
     val resolvedContainerColor = if (containerColor.alpha < 1f) {
         containerColor.compositeOver(baseSurface)
     } else {
         containerColor
     }
-    // Trong thiết kế phẳng (0dp shadow), luôn duy trì viền mảnh tinh tế để phân tách thẻ rõ ràng trên nền sáng
     val effectiveBorderColor = if (borderColor.alpha <= 0.01f) {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
     } else {
         borderColor
     }
-    val resolvedBorder = if (borderWidth <= 0.dp && elevation > 0.dp) {
-        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-    } else {
-        BorderStroke(if (borderWidth <= 0.dp) 1.dp else borderWidth, effectiveBorderColor)
+    val resolvedBorder = when {
+        borderWidth <= 0.dp -> BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        borderWidth <= 1.dp -> BorderStroke(0.8.dp, effectiveBorderColor.copy(alpha = 0.80f))
+        else -> BorderStroke(borderWidth, effectiveBorderColor)
     }
     val cardElevation = CardDefaults.cardElevation(
         defaultElevation = elevation.coerceAtLeast(0.dp),
@@ -425,7 +433,7 @@ fun SectionCard(
         modifier = modifier.fillMaxWidth(),
         borderColor = MaterialTheme.colorScheme.outlineVariant,
         borderWidth = 1.dp,
-        elevation = 0.dp
+        elevation = 2.dp
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -494,33 +502,28 @@ fun StatusPill(
 fun FilterPill(
     label: String,
     selected: Boolean,
-    color: Color = MaterialTheme.colorScheme.primary,
+    color: Color = PosColors.Primary,
     onClick: () -> Unit
 ) {
-    val baseSurface = MaterialTheme.colorScheme.surface
-    val bg = if (selected) {
-        color.copy(alpha = 0.13f).compositeOver(baseSurface)
-    } else {
-        baseSurface
-    }
+    val pillShape = RoundedCornerShape(11.dp)
     Surface(
-        modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
-        color = bg,
+        modifier = Modifier.clip(pillShape).clickable { onClick() },
+        shape = pillShape,
+        color = if (selected) color else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (selected) color.copy(alpha = 0.50f) else MaterialTheme.colorScheme.outlineVariant
+            if (selected) color else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Color.White else PosColors.TextSecondary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
 }
@@ -536,14 +539,14 @@ fun KpiMetricCard(
     onClick: (() -> Unit)? = null
 ) {
     val windowInfo = LocalWindowSizeInfo.current
-    val hPad = if (windowInfo.isFoldableCover) 7.dp else if (windowInfo.isPhone) 9.dp else 10.dp
-    val vPad = if (windowInfo.isFoldableCover) 5.dp else 7.dp
+    val hPad = if (windowInfo.isFoldableCover) 8.dp else if (windowInfo.isPhone) 10.dp else 11.dp
+    val vPad = if (windowInfo.isFoldableCover) 6.dp else 8.dp
     PosCard(
         modifier = modifier,
         onClick = onClick,
         borderColor = MaterialTheme.colorScheme.outlineVariant,
         borderWidth = 1.dp,
-        elevation = 0.dp
+        elevation = 2.dp
     ) {
         Row(
             modifier = Modifier

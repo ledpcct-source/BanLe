@@ -356,16 +356,6 @@ fun SettingScreen(
                             }
                         )
                     }
-
-                    Button(
-                        onClick = { saveShopAndPrinter() },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(44.dp)
-                    ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Lưu thông tin cửa hàng", fontWeight = FontWeight.Bold)
-                    }
                 }
 
                 SectionCard(
@@ -1040,18 +1030,23 @@ fun SettingScreen(
                                     )
                                 }
                             }
-
-                            Button(
-                                onClick = { saveShopAndPrinter() },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().height(44.dp)
-                            ) {
-                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Lưu cấu hình phiếu in", fontWeight = FontWeight.Bold)
-                            }
                         }
                     }
+                }
+
+                Button(
+                    onClick = { saveShopAndPrinter() },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Lưu thông tin cửa hàng & phiếu in",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
@@ -1526,12 +1521,20 @@ fun SettingScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(preset.primaryColorHex))
-                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(15.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.primaryColorHex))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(preset.accentColorHex))
+                                        )
+                                    }
                                     Text(
                                         text = preset.displayName,
                                         fontSize = 12.5.sp,
@@ -1563,35 +1566,6 @@ fun SettingScreen(
                                 checked = ThemePreferences.isDarkMode,
                                 onCheckedChange = { dark ->
                                     ThemePreferences.saveThemeAndFont(ThemePreferences.currentPreset, dark, ThemePreferences.appFontSize)
-                                }
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "🪑 Chế độ bàn đơn giản (Gọn, hiện nhiều bàn hơn)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = ThemePreferences.simpleTableCardMode,
-                                onCheckedChange = { enabled ->
-                                    ThemePreferences.saveSimpleTableCardMode(enabled)
-                                    onShowFlash(
-                                        if (enabled) "ĐÃ BẬT BÀN ĐƠN GIẢN" else "ĐÃ TẮT BÀN ĐƠN GIẢN",
-                                        if (enabled) "Ẩn sức chứa & dòng sẵn sàng để hiện nhiều bàn hơn" else "Hiển thị thẻ bàn đầy đủ thông tin"
-                                    )
                                 }
                             )
                         }
@@ -1633,10 +1607,10 @@ fun SettingScreen(
                                     ThemePreferences.saveDisplayOptions(ThemePreferences.displayMode, sizeOpt)
                                 },
                                 shape = RoundedCornerShape(11.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
+                                color = if (isSel) PosColors.Primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    if (isSel) PosColors.Primary else MaterialTheme.colorScheme.outlineVariant
                                 )
                             ) {
                                 Column(
@@ -2338,121 +2312,6 @@ fun SettingScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Quản lý tệp sao lưu & Khôi phục dữ liệu", fontWeight = FontWeight.SemiBold)
                     }
-
-                    if (currentServerType == ServerType.SQLITE_LOCAL) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        TextButton(
-                            onClick = { showSampleDataSection = !showSampleDataSection },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (showSampleDataSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Công cụ khởi tạo dữ liệu mẫu (${selectedBusinessModel.icon} ${selectedBusinessModel.title})",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        AnimatedVisibility(visible = showSampleDataSection) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (windowInfo.isPhone) {
-                                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        BusinessModel.entries.forEach { bm ->
-                                            val isBmSelected = selectedBusinessModel == bm
-                                            Surface(
-                                                onClick = {
-                                                    selectedBusinessModel = bm
-                                                    selectedUnitTitle = bm.unitTitle
-                                                    selectedUnitLower = bm.unitLower
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-                                                border = BorderStroke(
-                                                    if (isBmSelected) 1.5.dp else 1.dp,
-                                                    if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text("${bm.icon} ${bm.title}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                                    Text(bm.description, fontSize = 11.5.sp, color = PosColors.TextMuted)
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        BusinessModel.entries.chunked(2).forEach { pair ->
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                pair.forEach { bm ->
-                                                    val isBmSelected = selectedBusinessModel == bm
-                                                    Surface(
-                                                        onClick = {
-                                                            selectedBusinessModel = bm
-                                                            selectedUnitTitle = bm.unitTitle
-                                                            selectedUnitLower = bm.unitLower
-                                                        },
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        color = if (isBmSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-                                                        border = BorderStroke(
-                                                            if (isBmSelected) 1.5.dp else 1.dp,
-                                                            if (isBmSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                                        ),
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                            Text("${bm.icon} ${bm.title}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            Text(bm.description, fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                        }
-                                                    }
-                                                }
-                                                if (pair.size == 1) {
-                                                    Spacer(Modifier.weight(1f))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        val targetBm = selectedBusinessModel
-                                        ServerConfigSync.doiMoHinhKinhDoanhAsync(
-                                            model = targetBm,
-                                            columns = selectedColumns,
-                                            resetExistingData = true,
-                                            repository = repository,
-                                            onSuccess = { st ->
-                                                if (st != null) sqliteStats = st
-                                                onShowFlash(
-                                                    "ĐÃ NẠP DỮ LIỆU MẪU",
-                                                    "Đã nạp ${st?.sanCount ?: 0} ${targetBm.unitLower} và ${st?.menuCount ?: 0} món từ ${targetBm.presetJsonFile}!"
-                                                )
-                                            }
-                                        )
-                                    },
-                                    enabled = !isModeSwitching,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.RestaurantMenu, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Khởi tạo lại dữ liệu mẫu (${selectedBusinessModel.presetJsonFile})",
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -2614,7 +2473,7 @@ fun SettingScreen(
                             Surface(
                                 onClick = { selectedTab = tab },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                color = if (isSel) PosColors.Primary else Color.Transparent,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(

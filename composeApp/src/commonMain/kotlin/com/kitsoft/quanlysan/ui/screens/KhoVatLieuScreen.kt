@@ -181,76 +181,78 @@ fun KhoVatLieuScreen(
             }
         }
 
-        // 2. Thanh Tìm kiếm nằm CÙNG HÀNG với các nút chức năng (Nhập, Xuất, Thêm)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            PosSearchField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = if (tab == 0) "Tìm tên vật liệu, mã, nhóm, NCC..." else "Tìm phiếu theo vật liệu, mã phiếu, ghi chú...",
-                height = 38.dp,
-                modifier = Modifier.weight(1f)
-            )
+        // 2. Thanh công cụ trắng nổi thống nhất 38dp chuẩn Demo Mới: Tìm kiếm CÙNG HÀNG với Nhập kho (Navy) & Thêm mới (Crimson)
+        PosCard(elevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PosSearchField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = if (tab == 0) "Tìm mã NL, tên mặt hàng..." else "Tìm phiếu theo vật liệu, mã phiếu...",
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f)
+                )
 
-            if (canNhapKho) {
-                Button(
-                    onClick = { khoAction = LoaiPhieuKho.NHAP to null },
-                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Icon(Icons.Default.MoveToInbox, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (windowInfo.isCompactScreen) "Nhập" else "Nhập kho",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            if (canSuaKho) {
-                OutlinedButton(
-                    onClick = { khoAction = LoaiPhieuKho.XUAT_HUY to null },
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.7f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
-                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Icon(Icons.Default.Outbox, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (windowInfo.isCompactScreen) "Xuất" else "Xuất kho",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                if (canNhapKho) {
+                    Button(
+                        onClick = { khoAction = LoaiPhieuKho.NHAP to null },
+                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy, contentColor = Color.White),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 9.dp else 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (windowInfo.isCompactScreen) "Nhập" else "Nhập kho",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
-                Button(
-                    onClick = { showThem = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(9.dp),
-                    contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 8.dp else 11.dp, vertical = 0.dp),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = if (windowInfo.isCompactScreen) "Thêm" else "Thêm mới",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                if (canSuaKho) {
+                    OutlinedButton(
+                        onClick = { khoAction = LoaiPhieuKho.XUAT_HUY to null },
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 9.dp else 11.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Outbox, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (windowInfo.isCompactScreen) "Xuất" else "Xuất kho",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    Button(
+                        onClick = { showThem = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson, contentColor = Color.White),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = if (windowInfo.isCompactScreen) 9.dp else 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (windowInfo.isCompactScreen) "Thêm" else "Thêm mới",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -796,6 +798,7 @@ private fun VatTuTableRow(
                         onDismiss = { menuOpen = false },
                         canNhapKho = canNhapKho,
                         canSuaKho = canSuaKho,
+                        showStockActions = false,
                         onNhap = onNhap,
                         onXuat = onXuat,
                         onKiemKe = onKiemKe,
@@ -815,6 +818,7 @@ private fun VatTuActionDropdown(
     onDismiss: () -> Unit,
     canNhapKho: Boolean,
     canSuaKho: Boolean,
+    showStockActions: Boolean = true,
     onNhap: () -> Unit,
     onXuat: () -> Unit,
     onKiemKe: () -> Unit,
@@ -823,10 +827,10 @@ private fun VatTuActionDropdown(
     onXoa: () -> Unit
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (canNhapKho) {
+        if (showStockActions && canNhapKho) {
             DropdownMenuItem(text = { Text("📥 Nhập kho thêm hàng") }, onClick = { onDismiss(); onNhap() })
         }
-        if (canSuaKho) {
+        if (showStockActions && canSuaKho) {
             DropdownMenuItem(text = { Text("📤 Xuất kho (hư hỏng / nội bộ)") }, onClick = { onDismiss(); onXuat() })
             DropdownMenuItem(text = { Text("📋 Kiểm kê tồn thực tế") }, onClick = { onDismiss(); onKiemKe() })
         }

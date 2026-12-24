@@ -34,14 +34,14 @@ fun HeaderKpiCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = com.kitsoft.quanlysan.theme.PosColors.HeaderBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Row: Doanh thu tạm tính + Nút Refresh
+            // Top Row: Doanh thu tạm tính + Nút Refresh (Phong cách Hero Card VinschoolOne Navy)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -52,14 +52,14 @@ fun HeaderKpiCard(
                         text = "DOANH THU TẠM TÍNH",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.75f),
                         letterSpacing = 0.5.sp
                     )
                     Text(
                         text = formatMoney(tongTamTinh),
-                        fontSize = 20.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF059669)
+                        color = Color.White
                     )
                 }
 
@@ -67,13 +67,13 @@ fun HeaderKpiCard(
                     onClick = onRefreshClick,
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Làm mới",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                 }
