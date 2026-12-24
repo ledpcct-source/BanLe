@@ -44,6 +44,7 @@ on:
       - 'composeApp/src/androidMain/**'
       - 'composeApp/src/desktopMain/**'
       - 'licenseAdminTool/**'
+      - 'licenseAdminMobile/**'
 
 concurrency:
   group: banle-ios-${{ github.ref }}

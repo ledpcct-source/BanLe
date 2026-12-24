@@ -51,7 +51,7 @@ actual object PosPrinterService {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val printJobMutex = Mutex()
 
-    // Các Service UUID phổ biến trên hầu hết máy in nhiệt Bluetooth POS 58mm / 80mm (Xprinter, Zywell, HPRT, PT-210, MTP, Rongta, Gprinter...)
+    // Các Service UUID phổ biến trên hầu hết máy in nhiệt Bluetooth POS 58mm / 80mm (K58, K80, PT-210, MTP, RPP...)
     private val KNOWN_PRINTER_SERVICE_UUIDS = listOf(
         "18F0",
         "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2",
@@ -80,8 +80,8 @@ actual object PosPrinterService {
     )
 
     private val PRINTER_NAME_KEYWORDS = listOf(
-        "pos", "print", "mpt", "mtp", "xp-", "xprinter", "rpp", "pt-", "hprt",
-        "zywell", "gprinter", "thermal", "inner", "58", "80", "ble", "bt", "spp", "rongta", "goojprt"
+        "pos", "print", "mpt", "mtp", "xp-", "xp58", "xp80", "rpp", "pt-",
+        "k58", "k80", "thermal", "inner", "58", "80", "ble", "bt", "spp", "receipt"
     )
 
     private data class DiscoveredBleEntry(

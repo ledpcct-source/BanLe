@@ -84,8 +84,8 @@ actual object PosPrinterService {
         val lower = name.lowercase()
         if (isVirtualDocPrinterName(lower)) return false
         val thermalHints = listOf(
-            "xp-", "xp80", "xp58", "xprinter", "pos", "58", "80", "rongta", "zywell",
-            "hprt", "tm-", "gprinter", "bixolon", "star", "sunphor", "mpt", "mtp", "thermal", "receipt", "bill"
+            "xp-", "xp80", "xp58", "pos", "k58", "k80", "58", "80", "rp-", "rp58", "rp80",
+            "tm-", "pt-", "rpp", "mpt", "mtp", "thermal", "receipt", "bill"
         )
         return thermalHints.any { lower.contains(it) }
     }

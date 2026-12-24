@@ -563,6 +563,9 @@ fun DashboardScreen(
         // Màn hình Gọi món nhanh & Thanh toán hiển thị trực tiếp trong Window chính của Activity
         // để nhận đủ statusBarsPadding & navigationBarsPadding trên Android (kèm vuốt từ mép trái để quay lại như smartphone)
         if (overlayOrderSan != null) {
+            val canAccessCheckout = SessionManager.hasPermission(StaffPermission.TINH_TIEN) ||
+                SessionManager.hasPermission(StaffPermission.TAM_THU) ||
+                SessionManager.hasPermission(StaffPermission.THU_TIEN)
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -574,14 +577,22 @@ fun DashboardScreen(
                     targetSan = overlayOrderSan,
                     onShowFlash = { t, s -> triggerFlash(t, s, "🛒") },
                     onDismiss = { overlayOrderSan = null },
+                    onOpenThanhToan = if (canAccessCheckout) {
+                        { target ->
+                            val latestSan = sans.firstOrNull { it.idBan == target.idBan } ?: target
+                            overlayOrderSan = null
+                            overlayThanhToanSan = latestSan
+                        }
+                    } else null,
                     onOrderConfirmed = { _, _ -> overlayOrderSan = null }
                 )
             }
         }
 
         if (overlayThanhToanSan != null) {
-            val targetSan = overlayThanhToanSan!!
+            val targetSan = sans.firstOrNull { it.idBan == overlayThanhToanSan!!.idBan } ?: overlayThanhToanSan!!
             val orders = currentOrdersMap[targetSan.idBan] ?: emptyList()
+            val canOrder = SessionManager.hasPermission(StaffPermission.MO_BAN_GOI_MON)
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -603,7 +614,14 @@ fun DashboardScreen(
                         } else {
                             triggerFlash("ĐÃ CHỐT TÍNH TIỀN", "Đã chốt tạm tính ${targetSan.tenBan}", "🧾")
                         }
-                    }
+                    },
+                    onOpenQuickOrder = if (canOrder) {
+                        { s ->
+                            val latestSan = sans.firstOrNull { it.idBan == s.idBan } ?: s
+                            overlayThanhToanSan = null
+                            overlayOrderSan = latestSan
+                        }
+                    } else null
                 )
             }
         }

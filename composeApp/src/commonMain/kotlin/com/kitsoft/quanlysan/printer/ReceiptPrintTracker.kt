@@ -7,6 +7,7 @@ import com.kitsoft.quanlysan.data.lan.PosJson
 import com.kitsoft.quanlysan.data.lan.PosLanClient
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
 import com.kitsoft.quanlysan.model.HoaDonPrintLogRow
+import com.kitsoft.quanlysan.utils.KitLog
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -29,7 +30,14 @@ object ReceiptPrintTracker {
     ): List<ReceiptData> {
         val safeCopies = copies.coerceIn(1, 10)
         if (receipt.sttIn > 0) {
-            return listOf(receipt)
+            return if (safeCopies <= 1) {
+                listOf(receipt)
+            } else {
+                (0 until safeCopies).map { idx ->
+                    val stt = receipt.sttIn + idx
+                    receipt.copy(sttIn = stt, lienText = if (receipt.lienText.isNotBlank() && idx == 0) receipt.lienText else "Liên $stt")
+                }
+            }
         }
 
         val loaiPhieu = if (receipt.daThuTien) "THANH_TOAN" else "TAM_TINH"
@@ -41,7 +49,7 @@ object ReceiptPrintTracker {
 
         val logs: List<HoaDonPrintLogRow> = runCatching {
             when (AppConfig.serverType) {
-                ServerType.SQLITE_LOCAL, ServerType.NOI_BO -> {
+                ServerType.SQLITE_LOCAL -> {
                     LocalSqliteService.recordHoaDonPrintBatch(
                         idHdon = receipt.idHdon,
                         idBan = receipt.idBan,
@@ -74,6 +82,8 @@ object ReceiptPrintTracker {
                 }
                 else -> emptyList()
             }
+        }.onFailure { err ->
+            KitLog.e("ReceiptPrintTracker", "Lỗi ghi lịch sử in hóa đơn #${receipt.idHdon}: ${err.message}", err)
         }.getOrDefault(emptyList())
 
         if (logs.size == safeCopies) {

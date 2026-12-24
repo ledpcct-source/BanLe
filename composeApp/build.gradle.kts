@@ -299,8 +299,8 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "QuanLySanCafePOS"
             packageVersion = appVersionName
-            description = "Quan Ly Quan Cafe, Quan An & San Bai POS"
-            vendor = "KitSoft"
+            description = "Ban Le - Phan mem Quan Ly Ban Hang POS"
+            vendor = "PIC2AI"
             includeAllModules = true
 
             windows {
@@ -308,6 +308,8 @@ compose.desktop {
                 perUserInstall = true
                 dirChooser = true
                 shortcut = true
+                menuGroup = "PIC2AI"
+                upgradeUuid = "9B7E4D2C-51A8-4F36-9E12-78C4A0B3D6E9"
                 iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
             }
         }

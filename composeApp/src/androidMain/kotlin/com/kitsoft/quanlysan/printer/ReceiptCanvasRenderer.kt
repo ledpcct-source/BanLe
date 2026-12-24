@@ -254,6 +254,9 @@ object ReceiptCanvasRenderer {
         if (receipt.thuNgan.isNotBlank()) {
             drawInlineBoldLabel("Thu ngân:", receipt.thuNgan)
         }
+        if (receipt.maThietBi.isNotBlank()) {
+            drawInlineBoldLabel("Mã TB:", receipt.maThietBi)
+        }
 
         y += 5f
 
@@ -308,7 +311,7 @@ object ReceiptCanvasRenderer {
                 val rowH = textBlockH + rowPadV * 2f
                 val rowTop = y
 
-                // Vẽ Tên hàng (tự xuống dòng gọn gàng nếu dài như "Heineken Silver (Lon)")
+                // Vẽ Tên hàng (tự xuống dòng gọn gàng nếu tên món dài nhiều từ)
                 var lineY = rowTop + rowPadV - itemFm.ascent
                 for (nl in nameLines) {
                     canvas?.drawText(nl, leftX, lineY, pItemName)

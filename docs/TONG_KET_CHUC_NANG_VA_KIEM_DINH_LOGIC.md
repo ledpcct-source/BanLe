@@ -120,7 +120,7 @@ Qua rà soát trực tiếp mã nguồn tầng SQLite, tầng chuyển đổi ch
      - Ở **Chế độ Đơn giản** (`dinhLuong = false, demTon = true`), khi thanh toán hệ thống trừ tồn 1-1 vào cột **`mon_dich_vu.sl_ton`**.
      - Khi nâng lên **Chế độ Chuyên nghiệp** (`dinhLuong = true, demTon = true`), nhánh `else if (OperatingMode.dinhLuong)` chiếm quyền ưu tiên tuyệt đối và chỉ trừ bảng **`vat_tu`** (theo `thanh_phan_mon`). Hệ quả kép:
        - Toàn bộ số tồn đã nhập trước đó ở `mon_dich_vu.sl_ton` trong chế độ *Đơn giản* bị bỏ không.
-       - Các mặt hàng bán sẵn trong quán Cafe/Sân cầu lông (như *Nước suối đóng chai, Bò húc, Ống cầu lông, Quấn cán vợt*) nếu người dùng chỉ bật `quan_ly_ton = 1` trên món mà không tạo công thức nguyên liệu giả bên `vat_tu` thì **sẽ không được trừ tồn kho** khi ở chế độ *Chuyên nghiệp*!
+       - Các mặt hàng bán sẵn trong quán Cafe/Sân cầu lông (như *Nước suối đóng chai, Nước tăng lực, Ống cầu lông, Quấn cán vợt*) nếu người dùng chỉ bật `quan_ly_ton = 1` trên món mà không tạo công thức nguyên liệu giả bên `vat_tu` thì **sẽ không được trừ tồn kho** khi ở chế độ *Chuyên nghiệp*!
   2. Ngoài ra, hàm `verifyShopStockAvailableInternal` (`LocalSqliteService.kt:1896`) khóa cứng điều kiện `if (AppConfig.isShopMode && ...)`, dẫn đến khi ở mô hình Cafe/Sân dù quản lý có bật công tắc **`Chặn bán khi hết hàng (CHAN_BAN_HET_HANG)`** trong Cài đặt thì công tắc này hoàn toàn không có tác dụng.
 
 ---

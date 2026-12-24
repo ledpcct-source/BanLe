@@ -129,7 +129,7 @@ fun HoaDonPrintTrackingTableCard(
                     // Header bảng
                     Row(
                         modifier = Modifier
-                            .widthIn(min = 660.dp)
+                            .widthIn(min = 790.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -139,6 +139,7 @@ fun HoaDonPrintTrackingTableCard(
                         Text("Loại phiếu", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.width(92.dp))
                         Text("Thời gian in", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.width(126.dp))
                         Text("Bàn / Máy in", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.width(130.dp))
+                        Text("Mã thiết bị", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, modifier = Modifier.width(124.dp))
                         Text("Người in", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(110.dp))
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -158,7 +159,7 @@ fun HoaDonPrintTrackingTableCard(
                         }
                         Row(
                             modifier = Modifier
-                                .widthIn(min = 660.dp)
+                                .widthIn(min = 790.dp)
                                 .background(rowBg)
                                 .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -219,6 +220,15 @@ fun HoaDonPrintTrackingTableCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.width(130.dp)
+                            )
+                            Text(
+                                text = if (row.canhBaoTb.isNotBlank()) "⚠ ${row.maThietBi.ifBlank { "TB" }}" else row.maThietBi.ifBlank { "—" },
+                                fontSize = 11.sp,
+                                fontWeight = if (row.canhBaoTb.isNotBlank()) FontWeight.Bold else FontWeight.Medium,
+                                color = if (row.canhBaoTb.isNotBlank()) PosColors.Rose else PosColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(124.dp)
                             )
                             Text(
                                 text = row.nguoiIn.ifBlank { row.taiKhoanIn.ifBlank { "Hệ thống" } },

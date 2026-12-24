@@ -1,5 +1,6 @@
 package com.kitsoft.quanlysan.data.lan
 
+import com.kitsoft.quanlysan.utils.kmpSynchronized
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.http.encodeURLParameter
 import kotlinx.datetime.Clock
@@ -35,11 +36,12 @@ object PosLan {
     const val HEARTBEAT_SECONDS = 25L
     const val CLIENT_IDLE_TIMEOUT_MS = 70_000L
 
+    private val ridLock = Any()
     private var ridCounter = 0L
 
     fun newRequestId(): String {
-        ridCounter++
-        return "${Clock.System.now().toEpochMilliseconds()}-$ridCounter-${(1000..9999).random()}"
+        val next = kmpSynchronized(ridLock) { ++ridCounter }
+        return "${Clock.System.now().toEpochMilliseconds()}-$next-${(1000..9999).random()}"
     }
 }
 
@@ -132,4 +134,4 @@ data class PosConnectInfo(
 }
 
 class PosOfflineException(message: String) : Exception(message)
-class PosServerException(message: String) : Exception(message)
+class PosServerException(message: String, val isRetryable: Boolean = false) : Exception(message)

@@ -156,13 +156,17 @@ fun BaoCaoScreen(
                 )
             )
         } else {
-            val tm = if (rangeIndex == 0) detailReport.tienMatThucThu else kpi.daThuHomNay
-            val ck = if (rangeIndex == 0) detailReport.chuyenKhoanThucThu else 0L
+            val tm = if (rangeIndex == 0 && detailReport.tienMatThucThu == 0L && detailReport.chuyenKhoanThucThu == 0L) {
+                kpi.daThuHomNay
+            } else {
+                detailReport.tienMatThucThu
+            }
+            val ck = detailReport.chuyenKhoanThucThu
             listOf(
                 ChartSlice(
                     label = "Tiền mặt đã thu",
-                    value = (if (tm == 0L && ck == 0L) kpi.daThuHomNay else tm).toDouble(),
-                    formattedValue = formatMoney(if (tm == 0L && ck == 0L) kpi.daThuHomNay else tm),
+                    value = tm.toDouble(),
+                    formattedValue = formatMoney(tm),
                     color = PosColors.Emerald
                 ),
                 ChartSlice(
@@ -179,7 +183,16 @@ fun BaoCaoScreen(
         sans.sortedByDescending { it.tongTienTamTinh }
             .take(6)
             .map { san ->
-                val gio = if (san.tinhTrang == TinhTrangSan.DANG_THUE) san.donGiaGio.toDouble() else 0.0
+                val elapsedMins = if (san.tinhTrang == TinhTrangSan.DANG_THUE) {
+                    val hMatch = Regex("(\\d+)\\s*h").find(san.thoiGianDaChoi)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    val mMatch = Regex("(\\d+)\\s*[mp]").find(san.thoiGianDaChoi)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    (hMatch * 60L + mMatch).coerceAtLeast(1L)
+                } else 0L
+                val rawGio = if (san.tinhTrang == TinhTrangSan.DANG_THUE && san.donGiaGio > 0L) {
+                    com.kitsoft.quanlysan.model.computeHourlyFeeByMinutes(san.donGiaGio, elapsedMins)
+                        .coerceAtMost(san.tongTienTamTinh)
+                } else 0L
+                val gio = rawGio.toDouble()
                 val dv = (san.tongTienTamTinh.toDouble() - gio).coerceAtLeast(0.0)
                 BarGroupItem(
                     label = san.tenBan,
@@ -236,10 +249,10 @@ fun BaoCaoScreen(
                         Text(
                             text = when (reportSubTab) {
                                 0 -> "TỔNG DOANH THU ĐÃ THU HÔM NAY"
-                                1 -> "BÁO CÁO CHI TIẾT DOANH THU ĐÃ THU & KHUYẾN MÃI"
-                                3 -> "LỢI NHUẬN RÒNG (SAU TRỪ GIÁ VỐN, LƯƠNG, MẶT BẰNG, ĐIỆN NƯỚC)"
-                                4 -> "LỊCH SỬ IN HÓA ĐƠN (THEO ID_HDON)"
-                                else -> "THỐNG KÊ MÓN ĐÃ HỦY (ID_NVIEN_HUY)"
+                                1 -> "DOANH THU ĐÃ THU & KHUYẾN MÃI"
+                                3 -> "LỢI NHUẬN RÒNG (SAU GIÁ VỐN & CHI PHÍ)"
+                                4 -> "THEO DÕI LỊCH SỬ IN HÓA ĐƠN"
+                                else -> "THỐNG KÊ MÓN ĐÃ HỦY"
                             },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -281,6 +294,7 @@ fun BaoCaoScreen(
                                     }
                                 }
                                 3 -> "Doanh thu thuần: ${formatMoney(loiNhuanReport.doanhThuThuan)} • Giá vốn: -${formatMoney(loiNhuanReport.giaVonHangBan)} • Chi phí (Lương/MB/ĐN): -${formatMoney(loiNhuanReport.tongChiPhiTinhLoiNhuan)}"
+                                4 -> "Tổng ${printLogs.size} lượt in • ${printLogs.map { it.idHdon }.filter { it > 0L }.distinct().size} hóa đơn đã in"
                                 else -> "${huyReport.tongSoLanHuy} lượt hủy  •  Tổng SL: ${formatSo(huyReport.tongSoLuongHuy)}  •  ${huyReport.theoNhanVien.size} nhân viên thao tác"
                             },
                             fontSize = 12.5.sp,
@@ -514,8 +528,9 @@ fun BaoCaoScreen(
 
             // Thông báo tách riêng Hóa đơn đã Tính tiền nhưng Chưa thu tiền (KHÔNG cộng vào tổng doanh thu)
             if (kpi.soDonTinhTienChuaThu > 0 || detailReport.soHoaDonTinhTienChuaThu > 0) {
-                val unpaidCountDisplay = maxOf(kpi.soDonTinhTienChuaThu, detailReport.soHoaDonTinhTienChuaThu)
-                val unpaidAmtDisplay = if (kpi.daTinhTienChuaThu > 0L) kpi.daTinhTienChuaThu else detailReport.tongTienTinhTienChuaThu
+                val useDetailSource = detailReport.soHoaDonTinhTienChuaThu > 0 && kpi.soDonTinhTienChuaThu == 0
+                val unpaidCountDisplay = if (useDetailSource) detailReport.soHoaDonTinhTienChuaThu else kpi.soDonTinhTienChuaThu
+                val unpaidAmtDisplay = if (useDetailSource) detailReport.tongTienTinhTienChuaThu else kpi.daTinhTienChuaThu
                 PosCard(
                     onClick = { reportSubTab = 1 },
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -1057,12 +1072,21 @@ private fun DoanhThuKhuyenMaiDetailContent(
                                                 fontSize = 9.5f
                                             )
                                         }
+                                        if (inv.canhBaoTb.isNotBlank() && inv.canhBaoTb != "TB chưa duyệt") {
+                                            StatusPill(
+                                                text = "⚠ Lệch TB",
+                                                color = PosColors.Rose,
+                                                filled = false,
+                                                fontSize = 9.5f
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = buildString {
                                             append("${inv.gioBatDau} (${inv.ngayDat})")
                                             append(" • $dishCount món")
                                             if (inv.nguoiTinhTien.isNotBlank()) append(" • Tính tiền bởi: ${inv.nguoiTinhTien}")
+                                            if (inv.maThietBi.isNotBlank()) append(" • TB: ${inv.maThietBi}")
                                         },
                                         fontSize = 11.5.sp,
                                         color = PosColors.TextMuted
@@ -1190,6 +1214,14 @@ private fun DoanhThuKhuyenMaiDetailContent(
                                                 fontSize = 9.5f
                                             )
                                         }
+                                        if (inv.canhBaoTb.isNotBlank() && inv.canhBaoTb != "TB chưa duyệt") {
+                                            StatusPill(
+                                                text = "⚠ Lệch TB",
+                                                color = PosColors.Rose,
+                                                filled = false,
+                                                fontSize = 9.5f
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = buildString {
@@ -1197,6 +1229,7 @@ private fun DoanhThuKhuyenMaiDetailContent(
                                             append(" • $dishLineCount món")
                                             if (kmLineCount > 0) append(" + $kmLineCount dòng KM")
                                             if (inv.nguoiThuTien.isNotBlank()) append(" • Thu bởi: ${inv.nguoiThuTien}")
+                                            if (inv.maThietBi.isNotBlank()) append(" • TB: ${inv.maThietBi}")
                                         },
                                         fontSize = 11.5.sp,
                                         color = PosColors.TextMuted

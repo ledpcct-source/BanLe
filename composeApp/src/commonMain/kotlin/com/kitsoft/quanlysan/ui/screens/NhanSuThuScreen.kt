@@ -130,8 +130,9 @@ fun NhanSuThuScreen(
                 ) {
                     Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         val tabs = buildList {
-                            if (canManageNhanSu) add(1 to if (windowInfo.isCompactScreen) "👥 Nhân viên" else "👥 Quản lý Nhân viên & Phân quyền")
-                            if (canManageThuNv || canManageNhanSu) add(0 to if (windowInfo.isCompactScreen) "💰 Sổ thu" else "💰 Sổ thu & Bàn giao ca")
+                            if (canManageNhanSu) add(1 to if (windowInfo.isCompactScreen) "👥 Nhân viên" else "👥 Nhân viên & Phân quyền")
+                            if (canManageThuNv || canManageNhanSu) add(0 to if (windowInfo.isCompactScreen) "💰 Sổ thu" else "💰 Sổ thu & Bàn giao")
+                            if (canManageNhanSu) add(2 to if (windowInfo.isCompactScreen) "📱 Thiết bị" else "📱 Quản lý Thiết bị")
                         }
                         tabs.forEach { (idx, title) ->
                             val sel = topTab == idx
@@ -156,17 +157,43 @@ fun NhanSuThuScreen(
                     }
                 }
             } else {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "📋 Sổ thu cá nhân • ${currentUser?.tenNhanVien ?: "Nhân viên"}",
-                        style = PosText.sectionTitle,
-                        fontSize = 15.5.sp
-                    )
-                    Text(
-                        text = "Theo dõi các khoản Tạm thu & Thu thanh toán bạn đã thực hiện trong ca",
-                        fontSize = 12.sp,
-                        color = PosColors.TextMuted
-                    )
+                val myDevCode = remember { com.kitsoft.quanlysan.data.DeviceIdentity.code }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "📋 Sổ thu cá nhân • ${currentUser?.tenNhanVien ?: "Nhân viên"}",
+                            style = PosText.sectionTitle,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Mã thiết bị máy này: $myDevCode",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                NhanSuRepository.registerMyDevice()
+                                    .onSuccess { onShowFlash("ĐÃ GỬI MÃ TB", "Đã gửi mã ${it.maThietBi} lên Quản lý duyệt!") }
+                                    .onFailure { onShowFlash("LỖI", it.message ?: "Không thể gửi mã thiết bị!") }
+                            }
+                        },
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("Xin mã TB", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
                 }
             }
 
@@ -193,7 +220,12 @@ fun NhanSuThuScreen(
             }
         }
 
-        if (topTab == 1 && canManageNhanSu) {
+        if (topTab == 2 && canManageNhanSu) {
+            com.kitsoft.quanlysan.ui.components.StaffDeviceManagementTab(
+                onShowFlash = onShowFlash,
+                modifier = Modifier.weight(1f)
+            )
+        } else if (topTab == 1 && canManageNhanSu) {
             StaffManagementAndPermissionsTab(
                 repository = repository,
                 onShowFlash = onShowFlash,
@@ -641,17 +673,38 @@ private fun ReceiptHistoryPane(
                                 filled = pt.isTamThu
                             )
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "${pt.tenBan} • NV: ${pt.tenNhanVien}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (pt.canhBaoTb.isNotBlank() && pt.canhBaoTb != "TB chưa duyệt") {
+                                        StatusPill(
+                                            text = "⚠ ${pt.canhBaoTb}",
+                                            color = PosColors.Rose,
+                                            filled = false,
+                                            fontSize = 9.5f
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "${pt.tenBan} • NV: ${pt.tenNhanVien}",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = buildString {
+                                        append("${pt.ngay} • ")
+                                        append(if (pt.isTienMat) "💵 Tiền mặt" else "📲 Chuyển khoản")
+                                        append(if (pt.daBanGiao != 0) " • ✅ Đã nộp" else " • ⏳ Chưa nộp")
+                                        if (pt.maThietBi.isNotBlank()) append(" • TB: ${pt.maThietBi}")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = PosColors.TextMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${pt.ngay} • ${if (pt.isTienMat) "💵 Tiền mặt" else "📲 Chuyển khoản"}${if (pt.daBanGiao != 0) " • ✅ Đã nộp" else " • ⏳ Chưa nộp"}",
-                                    fontSize = 11.sp,
-                                    color = PosColors.TextMuted
                                 )
                             }
                             Text(

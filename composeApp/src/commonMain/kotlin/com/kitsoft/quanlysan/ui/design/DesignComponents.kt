@@ -378,13 +378,16 @@ fun PosCard(
     } else {
         borderColor
     }
-    val effectiveBorderWidth = if (borderWidth <= 0.dp) 1.dp else borderWidth
-    val resolvedBorder = BorderStroke(effectiveBorderWidth, effectiveBorderColor)
-    val flatElevation = CardDefaults.cardElevation(
-        defaultElevation = 0.dp,
-        pressedElevation = 0.dp,
-        hoveredElevation = 0.dp,
-        focusedElevation = 0.dp,
+    val resolvedBorder = if (borderWidth <= 0.dp && elevation > 0.dp) {
+        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    } else {
+        BorderStroke(if (borderWidth <= 0.dp) 1.dp else borderWidth, effectiveBorderColor)
+    }
+    val cardElevation = CardDefaults.cardElevation(
+        defaultElevation = elevation.coerceAtLeast(0.dp),
+        pressedElevation = (elevation * 0.5f).coerceAtLeast(0.dp),
+        hoveredElevation = if (elevation > 0.dp) elevation + 1.dp else 0.dp,
+        focusedElevation = elevation.coerceAtLeast(0.dp),
         disabledElevation = 0.dp
     )
     if (onClick != null) {
@@ -394,7 +397,7 @@ fun PosCard(
             shape = shape,
             colors = CardDefaults.cardColors(containerColor = resolvedContainerColor),
             border = resolvedBorder,
-            elevation = flatElevation,
+            elevation = cardElevation,
             content = content
         )
     } else {
@@ -403,7 +406,7 @@ fun PosCard(
             shape = shape,
             colors = CardDefaults.cardColors(containerColor = resolvedContainerColor),
             border = resolvedBorder,
-            elevation = flatElevation,
+            elevation = cardElevation,
             content = content
         )
     }

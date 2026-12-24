@@ -5,8 +5,10 @@ import com.kitsoft.quanlysan.config.ServerType
 import com.kitsoft.quanlysan.data.KhoRepository
 import com.kitsoft.quanlysan.data.NhanSuRepository
 import com.kitsoft.quanlysan.data.SanRepository
+import com.kitsoft.quanlysan.data.SessionManager
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
 import com.kitsoft.quanlysan.model.D_FOOD_MON
+import com.kitsoft.quanlysan.model.StaffPermission
 import com.kitsoft.quanlysan.model.TinhTrangSan
 import com.kitsoft.quanlysan.model.formatSo
 import com.kitsoft.quanlysan.ui.components.formatMoney
@@ -122,12 +124,12 @@ object PosLocalAiService {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     val defaultSuggestedPrompts: List<String> = listOf(
-        "🔑 Bản quyền tui còn bao nhiêu ngày?",
+        "🔑 Tài khoản còn bao nhiêu ngày sử dụng?",
         "📱 Tôi đang xài phiên bản gì?",
         "🎙️ Thêm món sinh tố mãng cầu",
         "🧾 Hôm nay bán được bao nhiêu hóa đơn?",
         "💵 Hôm nay bán được bao nhiêu tiền?",
-        "👑 Mua gói Pro vs Xài Free được gì?",
+        "🔑 Quyền lợi tài khoản & Kết nối máy con",
         "📱 Tôi muốn sử dụng trên điện thoại",
         "⬇️ Tôi muốn tải phần mềm",
         "🍽️ Thêm món như thế nào?",
@@ -217,10 +219,10 @@ object PosLocalAiService {
         val asksLicenseDaysRemaining = containsAny(
             full,
             "con bao nhieu ngay", "con may ngay", "han ban quyen", "thoi han ban quyen",
-            "ban quyen con", "kiem tra ban quyen", "xem ban quyen", "tinh trang ban quyen",
-            "trang thai ban quyen"
+            "thoi han tai khoan", "han tai khoan", "ban quyen con", "kiem tra ban quyen",
+            "xem ban quyen", "tinh trang ban quyen", "trang thai ban quyen"
         ) || (
-            containsAny(full, "ban quyen", "goi pro", "key pro", "han su dung", "dung thu", "license") &&
+            containsAny(full, "ban quyen", "tai khoan", "goi pro", "key pro", "han su dung", "dung thu", "license") &&
                 containsAny(
                     full,
                     "bao nhieu ngay", "may ngay", "bao lau", "het han", "con han",
@@ -245,15 +247,16 @@ object PosLocalAiService {
             return@withContext buildCurrentLicenseAndVersionStatusResponse()
         }
 
-        // 5c. Nhóm Intent Động: QUYỀN LỢI GÓI PRO TRẢ TIỀN VS BẢN MIỄN PHÍ (FREE) & DÙNG THỬ 14 NGÀY
+        // 5c. Nhóm Intent Động: QUYỀN LỢI TÀI KHOẢN & CAM KẾT KHÔNG QUẢNG CÁO
         val asksLicenseBenefits = containsAny(
             full,
+            "quyen loi tai khoan", "che do co ban", "co quang cao", "chua quang cao",
             "mua goi pro", "goi pro", "ban tra tien", "tra tien", "ban pro",
             "xai free", "xai mien phi", "ban free", "ban mien phi",
             "dung free", "dung mien phi", "xai thi duoc gi", "pro duoc gi",
             "free duoc gi", "mien phi duoc gi", "so sanh pro", "so sanh free",
             "nang cap pro", "quyen loi pro"
-        ) || (containsAny(full, "duoc gi") && containsAny(full, "pro", "free", "mien phi", "xai", "tra tien", "tra phi", "ban quyen", "goi"))
+        ) || (containsAny(full, "duoc gi") && containsAny(full, "pro", "free", "mien phi", "xai", "tra tien", "tra phi", "ban quyen", "goi", "tai khoan"))
         if (asksLicenseBenefits) {
             return@withContext buildLicenseComparisonResponse()
         }
@@ -500,6 +503,11 @@ object PosLocalAiService {
     // =========================================================================
 
     private suspend fun buildMarketSpendStatsResponse(): AiChatResponse {
+        if (!SessionManager.hasPermission(StaffPermission.NHAP_KHO) && !SessionManager.hasPermission(StaffPermission.XEM_BAO_CAO_CHUNG)) {
+            return AiChatResponse(
+                answerMarkdown = "🔒 Tài khoản hiện tại chưa được cấp quyền xem chi phí nhập hàng / báo cáo."
+            )
+        }
         if (AppConfig.serverType != ServerType.SQLITE_LOCAL) {
             return AiChatResponse(
                 answerMarkdown = "📊 Vui lòng xem chi tiết thống kê phiếu nhập đi chợ trực tiếp trên **Máy tính chủ** hoặc mở menu **📦 Tồn kho**!",
@@ -568,6 +576,11 @@ object PosLocalAiService {
     }
 
     private suspend fun buildPriceFluctuationResponse(): AiChatResponse {
+        if (!SessionManager.hasPermission(StaffPermission.NHAP_KHO) && !SessionManager.hasPermission(StaffPermission.XEM_BAO_CAO_CHUNG)) {
+            return AiChatResponse(
+                answerMarkdown = "🔒 Tài khoản hiện tại chưa được cấp quyền xem giá nhập / biến động giá."
+            )
+        }
         if (AppConfig.serverType != ServerType.SQLITE_LOCAL) {
             return AiChatResponse(
                 answerMarkdown = "Vui lòng thực hiện đối soát lịch sử biến động đơn giá trên Máy chủ hoặc trong menu **📦 Tồn kho**.",
@@ -956,6 +969,11 @@ object PosLocalAiService {
         repository: SanRepository?,
         fullQuery: String = ""
     ): AiChatResponse {
+        if (!SessionManager.hasPermission(StaffPermission.XEM_BAO_CAO_CHUNG) && !SessionManager.isManagerOrAdmin) {
+            return AiChatResponse(
+                answerMarkdown = "🔒 Tài khoản hiện tại chưa được cấp quyền xem báo cáo doanh thu / lợi nhuận."
+            )
+        }
         val tz = TimeZone.currentSystemDefault()
         val today = Clock.System.now().toLocalDateTime(tz).date
         val is7Days = containsAny(fullQuery, "tuan nay", "7 ngay", "bay ngay")
@@ -1034,7 +1052,7 @@ object PosLocalAiService {
         val iosUrl = AppUpdateService.getDownloadWebUrl(com.kitsoft.quanlysan.AppDistributionPlatform.IOS)
         val currentUrl = AppUpdateService.getDownloadWebUrl(activePlat)
 
-        val asksAndroid = containsAny(fullNorm, "android", "samsung", "oppo", "xiaomi", "apk", "ch play", "google play")
+        val asksAndroid = containsAny(fullNorm, "android", "dien thoai android", "may tinh bang", "apk", "ch play", "google play")
         val asksIos = containsAny(fullNorm, "ios", "iphone", "ipad", "apple")
         val asksWindows = containsAny(fullNorm, "windows", "may tinh", "laptop", "pc", "microsoft")
 
@@ -1121,15 +1139,15 @@ object PosLocalAiService {
 
         val editionTitle = when {
             st.isPaidActive && st.effectivePlan == LicensePlan.LIFETIME ->
-                "👑 **Bản Pro Vĩnh Viễn** *(đã kích hoạt)*"
+                "👑 **Tài khoản Vĩnh Viễn** *(đã đồng bộ)*"
             st.isPaidActive ->
-                "${st.effectivePlan.emoji} **${st.effectivePlan.title}** *(đã kích hoạt)*"
+                "${st.effectivePlan.emoji} **${st.effectivePlan.title}** *(đã đồng bộ)*"
             st.isTrialActive ->
-                "🚀 **Bản Dùng thử Pro (${LicenseManager.TRIAL_DURATION_DAYS} ngày)**"
+                "🚀 **Gói Trải nghiệm (${LicenseManager.TRIAL_DURATION_DAYS} ngày)**"
             st.isExpiredPaid ->
-                "🌱 **Phiên bản Miễn phí (Free)** *(gói Pro trước đây đã hết hạn)*"
+                "🌱 **Chế độ Cơ bản** *(gói sử dụng trước đây đã hết thời hạn)*"
             else ->
-                "🌱 **Phiên bản Miễn phí (Free)** *(chưa kích hoạt gói Pro)*"
+                "🌱 **Chế độ Cơ bản** *(chưa đồng bộ gói mở rộng)*"
         }
 
         val remainingDaysDetail = when {
@@ -1137,33 +1155,30 @@ object PosLocalAiService {
                 "♾️ **Vĩnh viễn (không giới hạn số ngày)** — bán hàng không giới hạn hóa đơn/ngày."
             st.isPaidActive && st.isInGracePeriod -> {
                 val expText = payload?.expiresAt?.takeIf { it > 0L }?.let { " *(đã quá hạn ngày ${formatEpochDateDdMmYyyy(it)})*" }.orEmpty()
-                "⚠️ **0 ngày chính thức — đang còn ${st.graceDaysRemaining} ngày ân hạn**$expText. Vui lòng gia hạn sớm để không bị giới hạn ${LicenseManager.FREE_MAX_INVOICES_PER_DAY} hóa đơn/ngày."
+                "⚠️ **0 ngày chính thức — đang còn ${st.graceDaysRemaining} ngày ân hạn**$expText. Vui lòng đồng bộ tài khoản để không bị giới hạn ${LicenseManager.FREE_MAX_INVOICES_PER_DAY} hóa đơn/ngày."
             }
             st.isPaidActive -> {
-                val expText = payload?.expiresAt?.takeIf { it > 0L }?.let { " *(hết hạn ngày **${formatEpochDateDdMmYyyy(it)}**)*" }.orEmpty()
+                val expText = payload?.expiresAt?.takeIf { it > 0L }?.let { " *(đến ngày **${formatEpochDateDdMmYyyy(it)}**)*" }.orEmpty()
                 "⏳ **Còn ${st.daysRemaining} ngày**$expText — bán hàng không giới hạn hóa đơn/ngày."
             }
             st.isTrialActive ->
-                "⏳ **Còn ${st.trialDaysRemaining} ngày dùng thử Pro** *(trên tổng ${LicenseManager.TRIAL_DURATION_DAYS} ngày)*."
+                "⏳ **Còn ${st.trialDaysRemaining} ngày trải nghiệm** *(trên tổng ${LicenseManager.TRIAL_DURATION_DAYS} ngày)*."
             st.isExpiredPaid -> {
-                val oldPlanName = payload?.plan?.let { LicensePlan.fromCode(it).shortTitle } ?: "Pro"
+                val oldPlanName = payload?.plan?.let { LicensePlan.fromCode(it).shortTitle } ?: "Mở rộng"
                 val expText = payload?.expiresAt?.takeIf { it > 0L }?.let { " từ ngày ${formatEpochDateDdMmYyyy(it)}" }.orEmpty()
-                "**0 ngày Pro** *(gói $oldPlanName đã hết hạn$expText)*. Bản Free hiện tại được dùng **không giới hạn ngày** với hạn mức **${st.maxPaidInvoicesPerDay} hóa đơn/ngày** *(hôm nay đã lập **${st.todayPaidInvoices}/${st.maxPaidInvoicesPerDay}**, còn **${st.remainingFreeInvoicesToday}** hóa đơn)*."
+                "**0 ngày gói $oldPlanName** *(đã hết hạn$expText)*. Chế độ Cơ bản hiện tại dùng cục bộ **không quảng cáo** với hạn mức **${st.maxPaidInvoicesPerDay} hóa đơn/ngày** *(hôm nay đã lập **${st.todayPaidInvoices}/${st.maxPaidInvoicesPerDay}**, còn **${st.remainingFreeInvoicesToday}** hóa đơn)*."
             }
             else ->
-                "**Chưa có gói Pro trả phí (0 ngày Pro)** — Bản Free được dùng miễn phí **không giới hạn ngày** với hạn mức **${st.maxPaidInvoicesPerDay} hóa đơn/ngày** *(hôm nay đã lập **${st.todayPaidInvoices}/${st.maxPaidInvoicesPerDay}**, còn **${st.remainingFreeInvoicesToday}** hóa đơn)*."
+                "**Chưa đồng bộ gói mở rộng** — Chế độ Cơ bản dùng cục bộ **không quảng cáo** với hạn mức **${st.maxPaidInvoicesPerDay} hóa đơn/ngày** *(hôm nay đã lập **${st.todayPaidInvoices}/${st.maxPaidInvoicesPerDay}**, còn **${st.remainingFreeInvoicesToday}** hóa đơn)*."
         }
 
         val md = buildString {
-            appendLine("🔑 **Thông tin Phiên bản & Thời hạn Bản quyền của bạn:**")
-            appendLine("• **Phiên bản phần mềm đang dùng:** **KitSoft POS v$appVer** *(Build $buildCode • $platformName)*")
-            appendLine("• **Gói đang sử dụng:** $editionTitle")
-            appendLine("• **Số ngày bản quyền còn lại:** $remainingDaysDetail")
+            appendLine("🔑 **Thông tin Phiên bản & Trạng thái Tài khoản của bạn:**")
+            appendLine("• **Phiên bản phần mềm đang dùng:** **Bán Lẹ POS v$appVer** *(Build $buildCode • $platformName)*")
+            appendLine("• **Trạng thái gói:** $editionTitle")
+            appendLine("• **Thời hạn sử dụng còn lại:** $remainingDaysDetail")
             if (account != null && account.displayIdentifier.isNotBlank()) {
-                val pendingSuffix = if (!st.isPaidActive && account.hasSubmittedProRequest) {
-                    " *(đã gửi yêu cầu đăng ký Pro — bấm Đồng bộ sau khi Admin cấp quyền)*"
-                } else ""
-                appendLine("• **Tài khoản đăng nhập:** **${account.displayIdentifier}**$pendingSuffix")
+                appendLine("• **Tài khoản đăng nhập:** **${account.displayIdentifier}**")
             }
             if (st.isPaidActive && !payload?.licId.isNullOrBlank()) {
                 appendLine("• **Mã chứng chỉ:** `${payload!!.licId}`")
@@ -1173,11 +1188,7 @@ object PosLocalAiService {
             }
         }.trim()
 
-        val primaryLicenseLabel = if (st.isPaidActive) {
-            "🔑 Xem chi tiết Bản quyền Pro"
-        } else {
-            "👑 Đăng ký / Kích hoạt Bản Pro"
-        }
+        val primaryLicenseLabel = "🔑 Mở Tài khoản & Thiết bị"
 
         return AiChatResponse(
             answerMarkdown = md,
@@ -1186,7 +1197,7 @@ object PosLocalAiService {
                 AiQuickAction("DIALOG_APP_UPDATE", "🔄 Kiểm tra cập nhật phiên bản", "")
             ),
             suggestedFollowUps = listOf(
-                "👑 Mua gói Pro vs Xài Free được gì?",
+                "🔑 Quyền lợi tài khoản & Kết nối máy con",
                 "🧾 Hôm nay bán được bao nhiêu hóa đơn?",
                 "💵 Hôm nay bán được bao nhiêu tiền?"
             )
@@ -1196,27 +1207,28 @@ object PosLocalAiService {
     private fun buildLicenseComparisonResponse(): AiChatResponse {
         val status = LicenseManager.refreshStatus()
         val md = buildString {
-            appendLine("📌 **Gói hiện tại của máy bạn:** ${status.summaryBadgeText}")
+            appendLine("📌 **Trạng thái hiện tại của thiết bị:** ${status.summaryBadgeText}")
             appendLine()
-            appendLine("👑 **Nếu mua gói Pro (bản trả tiền: Tháng / 6 Tháng / Năm / Vĩnh viễn):**")
-            appendLine("• **Không giới hạn hóa đơn/ngày** (bán hàng, tính tiền thoải mái suốt ca đông khách).")
-            appendLine("• **Tắt 100% quảng cáo**, màn hình thao tác sạch & gọn hơn.")
-            appendLine("• **Kết nối nhiều thiết bị:** Mặc định **1 Máy chủ + 2 Máy con (điện thoại)**, có thể mở rộng lên *N máy con* theo nhu cầu quán.")
-            appendLine("• **Mở khóa đầy đủ phân hệ:** Kho Xuất - Nhập - Tồn & định lượng (`KHO_XNT`), Giá vốn & Báo cáo Lợi nhuận ròng (`CHI_PHI_LOI_NHUAN`), Đồng bộ Cloud (`CLOUD_SYNC`), đủ 3 mô hình (*Cafe/Quán ăn, Sân thể thao, Shop*).")
-            appendLine("• Có **3 ngày ân hạn** và hỗ trợ **chuyển bản quyền sang thiết bị mới** bằng tài khoản Email/SĐT đăng nhập.")
+            appendLine("✅ **Ứng dụng cam kết 100% không chứa quảng cáo** ở mọi chế độ vận hành.")
             appendLine()
-            appendLine("🌱 **Nếu xài bản Miễn phí (`Free`):**")
-            appendLine("• Xài miễn phí không giới hạn số ngày cho cửa hàng nhỏ.")
-            appendLine("• Giới hạn tối đa **${LicenseManager.FREE_MAX_INVOICES_PER_DAY} hóa đơn thanh toán/ngày** và có **banner quảng cáo**.")
+            appendLine("👑 **Tài khoản Cửa hàng đã đồng bộ đầy đủ quyền hạn:**")
+            appendLine("• **Không giới hạn hóa đơn/ngày**, vận hành ổn định suốt ca bán hàng đông khách.")
+            appendLine("• **Kết nối nhiều thiết bị trong mạng LAN:** Hỗ trợ **Máy tính chủ + các Điện thoại máy con** gọi món & đồng bộ tức thời qua Wi-Fi nội bộ.")
+            appendLine("• **Đầy đủ phân hệ nghiệp vụ:** 6 mô hình kinh doanh (*Cafe/Quán ăn, Sân thể thao/Bida, Shop Thời trang, Vựa Trái cây, Máy tính/Linh kiện, Bán lẻ*), Kho Xuất - Nhập - Tồn & định lượng (`KHO_XNT`), Giá vốn & Báo cáo Lợi nhuận ròng (`CHI_PHI_LOI_NHUAN`).")
+            appendLine("• Hỗ trợ **3 ngày ân hạn** và **chuyển phiên sử dụng sang thiết bị mới** ngay trong mục *Tài khoản & Thiết bị*.")
+            appendLine()
+            appendLine("🌱 **Chế độ Cơ bản (khi chưa đồng bộ gói mở rộng):**")
+            appendLine("• Hoạt động Offline cục bộ trên 1 thiết bị độc lập, hoàn toàn không quảng cáo.")
+            appendLine("• Hạn mức tối đa **${LicenseManager.FREE_MAX_INVOICES_PER_DAY} hóa đơn thanh toán/ngày**.")
         }
         return AiChatResponse(
             answerMarkdown = md,
             quickActions = listOf(
-                AiQuickAction("DIALOG_LICENSE", "🔑 Mở Kích hoạt & Xem gói Pro", ""),
-                AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Bản quyền", "CAI_DAT")
+                AiQuickAction("DIALOG_LICENSE", "🔑 Mở Tài khoản & Thiết bị", ""),
+                AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Hệ thống", "CAI_DAT")
             ),
             suggestedFollowUps = listOf(
-                "🔑 Bản quyền tui còn bao nhiêu ngày?",
+                "🔑 Tài khoản còn bao nhiêu ngày sử dụng?",
                 "📱 Tôi đang xài phiên bản gì?",
                 "🧾 Hôm nay bán được bao nhiêu hóa đơn?"
             )
@@ -1414,7 +1426,7 @@ object PosLocalAiService {
                     unitSuffix in setOf("d", "dong") -> if (digitsOnly in 1L..999L) digitsOnly * 1000L else digitsOnly
                     hasGiaKeyword -> if (digitsOnly in 1L..999L) digitsOnly * 1000L else digitsOnly
                     digitsOnly >= 1000L -> digitsOnly
-                    else -> null // Tránh nhầm tên món có số như "Bia 333", "7up"
+                    else -> null // Tránh nhầm tên món có số thứ tự ở cuối
                 }
                 if (resolvedPrice != null) {
                     val beforePrice = remaining.substring(0, priceMatch.range.first).trim()
@@ -1546,8 +1558,8 @@ object PosLocalAiService {
     private fun inferFallbackUnitAndCategory(qNorm: String, isShopMode: Boolean): Pair<String, String> {
         if (isShopMode) {
             return when {
-                containsAny(qNorm, "nuoc suoi", "aquafina", "lavie", "dasani", "chai ") -> "Chai" to "Đồ uống đóng gói"
-                containsAny(qNorm, "bia", "sting", "coca", "pepsi", "redbull", "lon ") -> "Lon" to "Đồ uống đóng gói"
+                containsAny(qNorm, "nuoc suoi", "nuoc khoang", "nuoc tinh khiet", "nuoc dien giai", "chai ") -> "Chai" to "Đồ uống đóng gói"
+                containsAny(qNorm, "nuoc ngot", "nuoc tang luc", "nuoc co ga", "tra dong chai", "lon ") -> "Lon" to "Đồ uống đóng gói"
                 containsAny(qNorm, "ong cau", "cau long") -> "Ống" to "Phụ kiện tiêu hao"
                 containsAny(qNorm, "giay", "tat", "vo ", "dep") -> "Đôi" to "Giày & Trang phục"
                 containsAny(qNorm, "ao ", "quan ", "vay ") -> "Áo" to "Giày & Trang phục"
@@ -1569,14 +1581,12 @@ object PosLocalAiService {
 
             containsAny(
                 qNorm,
-                "nuoc suoi", "aquafina", "lavie", "dasani", "vinh hao", "nuoc khoang", "chai "
+                "nuoc suoi", "nuoc khoang", "nuoc tinh khiet", "nuoc dien giai", "chanh muoi", "chai "
             ) -> "Chai" to "Nước uống / Giải khát"
 
             containsAny(
                 qNorm,
-                "bia", "tiger", "heineken", "saigon", "333", "strongbow", "sting", "redbull",
-                "bo huc", "coca", "pepsi", "7up", "sprite", "fanta", "number 1", "revive",
-                "warrior", "c2", "o long", "tra xanh", "lon "
+                "nuoc ngot", "nuoc tang luc", "nuoc co ga", "tra dong chai", "o long", "tra xanh", "lon "
             ) -> "Lon" to "Nước uống / Giải khát"
 
             containsAny(
@@ -1596,7 +1606,7 @@ object PosLocalAiService {
 
             containsAny(
                 qNorm,
-                "mi goi", "snack", "bim bim", "khan lanh", "khan giay", "thuoc la", "hat huong duong", "dau phong"
+                "mi goi", "snack", "bim bim", "khan lanh", "khan giay", "hat huong duong", "dau phong"
             ) -> "Gói" to "Thức ăn / Đồ ăn nhanh"
 
             containsAny(qNorm, "thue vot", "thue giay", "thue san") -> "Lần" to "Dịch vụ thuê sân / Thiết bị"

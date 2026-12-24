@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chính Sách Quyền Riêng Tư | Privacy Policy — KitPOS</title>
-  <meta name="description" content="Chính sách quyền riêng tư và bảo mật dữ liệu của phần mềm quản lý bán hàng KitPOS (Windows, macOS, Linux, Android, iOS) phát triển bởi KitSoft." />
+  <title>Chính Sách Quyền Riêng Tư | Privacy Policy — Bán Lẹ (PIC2AI)</title>
+  <meta name="description" content="Chính sách quyền riêng tư và bảo mật dữ liệu của phần mềm quản lý bán hàng Bán Lẹ (PIC2AI.BnL • Store ID 9NTTD59NL4S6) trên Windows, macOS, Linux, Android và iOS do PIC2AI / KitSoft phát hành." />
   <meta name="robots" content="index, follow" />
   <style>
     :root {
@@ -12,10 +12,12 @@
       --primary-light: #2a5298;
       --accent: #059669;
       --accent-bg: #ecfdf5;
+      --warn: #d97706;
+      --warn-bg: #fffbeb;
       --bg: #f4f7fb;
       --card: #ffffff;
       --text: #0f172a;
-      --text-secondary: #475569;
+      --text-secondary: #334155;
       --muted: #64748b;
       --border: #e2e8f0;
       --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
@@ -28,6 +30,8 @@
         --primary-light: #1e3a8a;
         --accent: #10b981;
         --accent-bg: rgba(16, 185, 129, 0.14);
+        --warn: #fbbf24;
+        --warn-bg: rgba(245, 158, 11, 0.14);
         --bg: #0b1120;
         --card: #131c31;
         --text: #f1f5f9;
@@ -53,13 +57,13 @@
     }
 
     .hero {
-      background: linear-gradient(135deg, #162b54 0%, #1e3c72 52%, #2a5298 100%);
+      background: linear-gradient(135deg, #102347 0%, #1e3c72 52%, #2a5298 100%);
       color: #ffffff;
-      padding: 48px 20px 56px;
+      padding: 48px 20px 58px;
     }
 
     .hero-inner {
-      max-width: 920px;
+      max-width: 960px;
       margin: 0 auto;
     }
 
@@ -77,7 +81,7 @@
       align-items: center;
       gap: 10px;
       font-weight: 800;
-      font-size: 1.15rem;
+      font-size: 1.12rem;
       letter-spacing: 0.2px;
     }
 
@@ -115,7 +119,7 @@
 
     .lang-btn.active {
       background: #ffffff;
-      color: #162b54;
+      color: #102347;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
     }
 
@@ -127,9 +131,9 @@
     }
 
     .hero p {
-      color: rgba(255, 255, 255, 0.88);
+      color: rgba(255, 255, 255, 0.9);
       font-size: 1rem;
-      max-width: 720px;
+      max-width: 780px;
     }
 
     .meta-pills {
@@ -147,12 +151,12 @@
       font-weight: 600;
       padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.15);
       color: #ffffff;
     }
 
     .container {
-      max-width: 920px;
+      max-width: 960px;
       margin: -26px auto 56px;
       padding: 0 20px;
     }
@@ -162,12 +166,12 @@
       border: 1px solid var(--border);
       border-left: 5px solid var(--accent);
       border-radius: var(--radius);
-      padding: 20px 22px;
+      padding: 20px 24px;
       box-shadow: var(--shadow);
       margin-bottom: 20px;
     }
 
-    .summary-banner strong {
+    .summary-banner strong.banner-title {
       color: var(--accent);
       display: block;
       font-size: 0.95rem;
@@ -186,7 +190,7 @@
     }
 
     .card h2 {
-      font-size: 1.2rem;
+      font-size: 1.18rem;
       font-weight: 800;
       color: var(--primary);
       margin-bottom: 12px;
@@ -195,10 +199,17 @@
       gap: 10px;
     }
 
+    .card h3 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text);
+      margin: 14px 0 6px;
+    }
+
     .card p {
       color: var(--text-secondary);
       margin-bottom: 10px;
-      font-size: 0.97rem;
+      font-size: 0.96rem;
     }
 
     .card p:last-child {
@@ -208,7 +219,7 @@
     .card ul {
       padding-left: 20px;
       color: var(--text-secondary);
-      font-size: 0.96rem;
+      font-size: 0.95rem;
     }
 
     .card li {
@@ -225,11 +236,26 @@
 
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.88em;
+      font-size: 0.87em;
       background: var(--accent-bg);
       color: var(--accent);
       padding: 2px 7px;
       border-radius: 6px;
+      word-break: break-word;
+    }
+
+    .notice-box {
+      margin-top: 12px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--warn-bg);
+      border: 1px solid rgba(217, 119, 6, 0.28);
+      font-size: 0.92rem;
+      color: var(--text-secondary);
+    }
+
+    .notice-box strong {
+      color: var(--warn);
     }
 
     .table-wrap {
@@ -240,7 +266,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.92rem;
+      font-size: 0.91rem;
     }
 
     th, td {
@@ -248,19 +274,21 @@
       padding: 11px 12px;
       border-bottom: 1px solid var(--border);
       color: var(--text-secondary);
+      vertical-align: top;
     }
 
     th {
       color: var(--text);
       font-weight: 700;
-      background: rgba(100, 116, 139, 0.07);
+      background: rgba(100, 116, 139, 0.08);
+      white-space: nowrap;
     }
 
     .contact-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
-      margin-top: 12px;
+      margin-top: 14px;
     }
 
     .contact-item {
@@ -272,7 +300,7 @@
 
     .contact-item span {
       display: block;
-      font-size: 0.78rem;
+      font-size: 0.77rem;
       font-weight: 700;
       text-transform: uppercase;
       color: var(--muted);
@@ -283,7 +311,8 @@
       color: var(--text);
       text-decoration: none;
       font-weight: 700;
-      font-size: 0.95rem;
+      font-size: 0.94rem;
+      word-break: break-word;
     }
 
     footer {
@@ -295,6 +324,24 @@
 
     .hidden {
       display: none !important;
+    }
+
+    @media print {
+      .hero {
+        background: #1e3c72 !important;
+        color: #000 !important;
+        padding: 20px 0 !important;
+      }
+      .lang-switch {
+        display: none !important;
+      }
+      .container {
+        margin-top: 12px !important;
+      }
+      .card, .summary-banner {
+        box-shadow: none !important;
+        break-inside: avoid;
+      }
     }
 
     @media (max-width: 600px) {
@@ -314,7 +361,7 @@
       <div class="top-bar">
         <div class="brand">
           <span class="brand-icon">🛡️</span>
-          <span>KitPOS — Quản Lý Quán • Sân • Shop POS</span>
+          <span>Bán Lẹ — Quản Lý Bán Hàng POS (PIC2AI)</span>
         </div>
         <div class="lang-switch" role="tablist" aria-label="Language Switcher">
           <button type="button" id="btn-vi" class="lang-btn active" onclick="setLang('vi')">🇻🇳 Tiếng Việt</button>
@@ -323,22 +370,24 @@
       </div>
 
       <div id="hero-vi">
-        <h1>Chính Sách Quyền Riêng Tư &amp; Bảo Mật Dữ Liệu</h1>
-        <p>Áp dụng cho phần mềm <strong>KitPOS (QuanLySanCafePOS)</strong> trên Windows (Microsoft Store), macOS, Linux, Android và iOS do <strong>KitSoft</strong> phát triển.</p>
+        <h1>Chính Sách Quyền Riêng Tư &amp; Bảo Vệ Dữ Liệu</h1>
+        <p>Áp dụng cho phần mềm <strong>Bán Lẹ</strong> (Microsoft Store ID: <code>9NTTD59NL4S6</code> • Định danh gói: <code>PIC2AI.BnL</code> • <code>com.pic2ai.shop.banle</code> • <code>com.kitsoft.quanlysan</code>) trên Windows, macOS, Linux, Android và iOS do <strong>PIC2AI</strong> (đội ngũ kỹ thuật <strong>KitSoft</strong>) phát triển và phát hành.</p>
         <div class="meta-pills">
-          <span class="pill">📅 Hiệu lực từ: 07/12/2026</span>
-          <span class="pill">💾 Lưu trữ SQLite Cục bộ (Offline-First)</span>
-          <span class="pill">🔒 Không theo dõi quảng cáo • Không bán dữ liệu</span>
+          <span class="pill">📅 Cập nhật &amp; Hiệu lực: 22/12/2026</span>
+          <span class="pill">💾 Kiến trúc SQLite Cục bộ (Offline-First)</span>
+          <span class="pill">🚫 Không SDK quảng cáo • Không thu thập ID phần cứng</span>
+          <span class="pill">⚖️ Tuân thủ Microsoft Store &amp; NĐ 13/2023/NĐ-CP</span>
         </div>
       </div>
 
       <div id="hero-en" class="hidden">
-        <h1>Privacy Policy &amp; Data Protection</h1>
-        <p>Applicable to <strong>KitPOS (QuanLySanCafePOS)</strong> across Windows (Microsoft Store), macOS, Linux, Android, and iOS, published by <strong>KitSoft</strong>.</p>
+        <h1>Privacy Policy &amp; Data Protection Statement</h1>
+        <p>Applicable to <strong>Bán Lẹ</strong> (Microsoft Store ID: <code>9NTTD59NL4S6</code> • Package Identity: <code>PIC2AI.BnL</code> • <code>com.pic2ai.shop.banle</code> • <code>com.kitsoft.quanlysan</code>) across Windows, macOS, Linux, Android, and iOS, developed and published by <strong>PIC2AI</strong> (KitSoft Engineering).</p>
         <div class="meta-pills">
-          <span class="pill">📅 Effective Date: December 7, 2026</span>
-          <span class="pill">💾 Local SQLite Storage (Offline-First)</span>
-          <span class="pill">🔒 Zero Ad Tracking • Never Sells Data</span>
+          <span class="pill">📅 Effective &amp; Last Updated: December 22, 2026</span>
+          <span class="pill">💾 Local SQLite Architecture (Offline-First)</span>
+          <span class="pill">🚫 Zero Ad SDKs • No Hardware Serial/IMEI Harvesting</span>
+          <span class="pill">⚖️ Microsoft Store Policy 10.5 Compliant</span>
         </div>
       </div>
     </div>
@@ -347,61 +396,75 @@
   <!-- ==================== NỘI DUNG TIẾNG VIỆT ==================== -->
   <main id="content-vi" class="container">
     <div class="summary-banner">
-      <strong>✅ Cam kết cốt lõi về quyền riêng tư</strong>
-      KitPOS được thiết kế theo kiến trúc <strong>Offline-First (Ưu tiên cục bộ)</strong>. Toàn bộ dữ liệu kinh doanh của cửa hàng (hóa đơn, doanh thu, thực đơn, tồn kho, chi phí, nhân sự, khách hàng) được lưu trữ trực tiếp trên thiết bị của bạn và thuộc quyền sở hữu 100% của bạn. KitSoft <strong>không tự động thu thập, không lưu trữ trên máy chủ trung gian và không bao giờ bán hay chia sẻ dữ liệu kinh doanh của bạn</strong> cho bất kỳ bên thứ ba nào.
+      <strong class="banner-title">✅ Cam kết cốt lõi về quyền riêng tư</strong>
+      Bán Lẹ POS (KitPOS) được thiết kế theo kiến trúc <strong>Offline-First (Ưu tiên lưu trữ cục bộ)</strong>. Toàn bộ dữ liệu vận hành kinh doanh hằng ngày của cửa hàng (hóa đơn, doanh thu, thực đơn/hàng hóa, tồn kho, chi phí, ca làm việc, thông tin khách đặt bàn/bảo hành) được lưu trực tiếp trong cơ sở dữ liệu SQLite trên chính thiết bị của bạn và thuộc quyền sở hữu 100% của bạn. <strong>KitSoft không bán dữ liệu, không nhúng SDK theo dõi quảng cáo của bên thứ ba và không thu thập mã phần cứng định danh thiết bị (IMEI, MAC, Serial CPU/Mainboard, ANDROID_ID).</strong>
     </div>
 
     <section class="card">
-      <h2>1. Dữ liệu được lưu trữ ở đâu và như thế nào?</h2>
-      <p>Khi bạn sử dụng KitPOS để quản lý bán hàng, phần mềm tạo và ghi dữ liệu trực tiếp vào tệp cơ sở dữ liệu SQLite cục bộ ngay trên máy của bạn:</p>
+      <h2>1. Phân loại Dữ liệu &amp; Nơi lưu trữ</h2>
+      <h3>1.1. Dữ liệu kinh doanh lưu cục bộ 100% trên thiết bị của bạn</h3>
+      <p>Khi sử dụng phần mềm để bán hàng và quản lý cửa hàng, dữ liệu nghiệp vụ được ghi trực tiếp vào tệp SQLite nội bộ trên máy của bạn:</p>
       <ul>
-        <li><strong>Trên máy tính Windows / macOS / Linux:</strong> Dữ liệu được lưu trong thư mục người dùng cục bộ tại <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>.</li>
-        <li><strong>Trên điện thoại &amp; máy tính bảng Android / iOS:</strong> Dữ liệu lưu trong vùng bộ nhớ riêng được hệ điều hành bảo vệ (App-Private Sandbox Storage) hoặc truy xuất trực tiếp từ Máy tính quầy trong cùng mạng Wi-Fi của quán.</li>
-        <li><strong>Các loại dữ liệu bạn tự nhập vào phần mềm:</strong> Tên cửa hàng, sơ đồ bàn/sân, danh mục hàng hóa/thực đơn, lịch đặt hẹn, hóa đơn thanh toán, phiếu nhập xuất tồn kho, sổ chi phí vận hành và tài khoản nhân viên nội bộ.</li>
+        <li><strong>Trên Windows / macOS / Linux:</strong> Lưu trong thư mục hồ sơ người dùng tại <code>%USERPROFILE%\.quanlysan_pos\database\quanlysan_offline.db</code> (hoặc <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>). Các bản sao lưu thủ công do bạn xuất ra nằm tại thư mục bạn chọn (mặc định <code>Downloads/QuanLyPosBackup</code>).</li>
+        <li><strong>Trên Android &amp; iOS:</strong> Lưu trong vùng bộ nhớ riêng biệt được hệ điều hành cô lập bảo vệ (App-Private Sandbox Storage), hoặc truy xuất trực tiếp từ Máy tính thu ngân trong cùng mạng Wi-Fi nội bộ của cửa hàng.</li>
+        <li><strong>Danh mục dữ liệu do chủ cửa hàng tự nhập:</strong> Thông tin tiêu đề hóa đơn (tên quán, địa chỉ, hotline, mật khẩu Wi-Fi in cuối bill), sơ đồ bàn/sân, danh mục hàng hóa, hóa đơn thanh toán, phiếu nhập xuất tồn kho, công nợ nhà cung cấp, chi phí vận hành, tài khoản nhân viên nội bộ (mật khẩu băm một chiều <code>SHA-256</code> kèm Salt) và thông tin khách mua hàng/đặt lịch/bảo hành (nếu cửa hàng có ghi nhận).</li>
       </ul>
+
+      <h3>1.2. Dữ liệu Tài khoản B2B &amp; Quản lý Phiên Bản quyền (Đám mây mã hóa)</h3>
+      <p>Để xác thực tài khoản cửa hàng đã cấp phát và hỗ trợ chuyển phiên sử dụng khi bạn đổi máy tính/điện thoại mới, ứng dụng chỉ xử lý tối thiểu các thông tin xác thực sau trên hạ tầng Google Firebase Realtime Database (khu vực <code>asia-southeast1</code>):</p>
+      <ul>
+        <li><strong>Định danh tài khoản (Email hoặc Số điện thoại đăng ký):</strong> Được chuyển thành mã băm một chiều 64 ký tự hex (<code>HMAC-SHA256</code>) để làm khóa tra cứu mù (<code>accountSlotId</code>), không để lộ Email/SĐT trên đường dẫn cơ sở dữ liệu.</li>
+        <li><strong>Mật khẩu &amp; Hồ sơ cửa hàng:</strong> Mật khẩu không bao giờ được lưu hay truyền ở dạng văn bản thuần; ứng dụng dẫn xuất khóa bằng thuật toán <code>PBKDF2-HMAC-SHA256</code> (60.000 vòng lặp) ngay trên thiết bị. Tên cửa hàng và loại hình kinh doanh gắn với tài khoản được mã hóa đầu-cuối bằng <code>AES-256-GCM</code> (chuẩn <code>KSP2</code>) và chỉ giải mã được bằng mật khẩu của chính bạn (hoặc mã hóa bất đối xứng <code>ECIES P-256</code> chuẩn <code>KSE1</code> khi gửi yêu cầu cấp phát tới quản trị viên).</li>
+        <li><strong>Mã phiên cài đặt ngẫu nhiên (App-Instance UUID):</strong> Ứng dụng chỉ tự sinh một mã UUID ngẫu nhiên lưu trong thư mục riêng của ứng dụng (<code>install_uuid_v2.txt</code> / <code>SharedPreferences</code>) để quản lý giới hạn số thiết bị đăng nhập đồng thời (Offline Lease). Ứng dụng <strong>tuyệt đối không đọc</strong> Serial ổ cứng, CPU ID, Windows MachineGuid, địa chỉ MAC, IMEI hay <code>ANDROID_ID</code>.</li>
+      </ul>
+
+      <div class="notice-box">
+        <strong>Vai trò Kiểm soát Dữ liệu (Nghị định 13/2023/NĐ-CP):</strong> Đối với thông tin khách mua lẻ/khách đặt sân do cửa hàng tự nhập vào phần mềm để in hóa đơn, giao hàng hoặc tra cứu bảo hành, <strong>Chủ cửa hàng</strong> là Bên Kiểm soát Dữ liệu và toàn quyền quản lý dữ liệu đó cục bộ trên thiết bị của mình.
+      </div>
     </section>
 
     <section class="card">
-      <h2>2. Kết nối Mạng Nội Bộ (Wi-Fi LAN) giữa Máy Quầy và Điện Thoại</h2>
-      <p>KitPOS cung cấp tính năng <strong>Máy chủ nội bộ LAN (Máy quầy)</strong> giúp điện thoại nhân viên trong quán kết nối với máy tính thu ngân:</p>
-      <ul>
-        <li>Toàn bộ dữ liệu gọi món và đồng bộ hóa đơn được truyền trực tiếp điểm-tới-điểm (Peer-to-Peer) trong <strong>mạng Wi-Fi nội bộ của cửa hàng</strong> (ví dụ: <code>192.168.x.x:8686</code>), được bảo vệ bằng <strong>mã PIN Máy quầy</strong> do chủ quán thiết lập.</li>
-        <li>Luồng dữ liệu LAN nội bộ này <strong>không đi qua Internet</strong> và không gửi về máy chủ của KitSoft.</li>
-      </ul>
-    </section>
-
-    <section class="card">
-      <h2>3. Quyền truy cập Thiết bị &amp; Mục đích sử dụng</h2>
-      <p>Ứng dụng chỉ yêu cầu các quyền hệ thống tối thiểu để phục vụ đúng chức năng nghiệp vụ POS mà bạn chủ động kích hoạt:</p>
+      <h2>2. Quyền Truy cập Thiết bị &amp; Mục đích Sử dụng</h2>
+      <p>Ứng dụng chỉ yêu cầu các quyền hệ thống khi bạn chủ động kích hoạt tính năng tương ứng:</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Quyền / Tài nguyên</th>
-              <th>Nền tảng</th>
-              <th>Mục đích sử dụng duy nhất</th>
+              <th>Quyền / Tính năng hệ thống</th>
+              <th>Nền tảng áp dụng</th>
+              <th>Mục đích sử dụng duy nhất &amp; Cam kết bảo mật</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Máy ảnh (Camera / QR Scanner)</strong></td>
-              <td>Android, iOS</td>
-              <td>Quét mã QR để kết nối nhanh vào Máy quầy LAN hoặc quét mã vạch sản phẩm khi bán/nhập hàng. Không quay phim, không lưu ảnh cá nhân và không tải hình ảnh lên mạng.</td>
-            </tr>
-            <tr>
-              <td><strong>Mạng cục bộ (Local Network / Wi-Fi)</strong></td>
+              <td><strong>Micro &amp; Nhận diện Giọng nói / Đọc TTS</strong><br />(<code>RECORD_AUDIO</code>, Speech Recognition)</td>
               <td>Windows, macOS, Linux, Android, iOS</td>
-              <td>Đồng bộ đơn hàng thời gian thực giữa Máy tính thu ngân và Điện thoại nhân viên cùng Wi-Fi, hoặc gửi lệnh in tới máy in hóa đơn mạng LAN.</td>
+              <td>Phục vụ tính năng <strong>Nhập hóa đơn / Gọi món nhanh bằng giọng nói Tiếng Việt</strong> và phản hồi âm thanh của Trợ lý AI. Trên Android/iOS, âm thanh được xử lý qua dịch vụ nhận diện giọng nói chuẩn của hệ điều hành. Trên Windows, khi bạn bấm nút Micro, ứng dụng mở cầu nối cục bộ <code>127.0.0.1</code> kèm khóa phiên tạm thời tới tiện ích Web Speech API của trình duyệt hệ thống (Microsoft Edge / Google Chrome) và bộ đọc <code>System.Speech</code> của Windows. <strong>Ứng dụng không ghi âm ngầm, không lưu tệp ghi âm và không thu thập giọng nói về máy chủ KitSoft.</strong></td>
             </tr>
             <tr>
-              <td><strong>Bộ nhớ tệp (File Picker / Storage)</strong></td>
+              <td><strong>Bluetooth</strong><br />(<code>BluetoothApis</code> / RFCOMM SPP, <code>BLUETOOTH_CONNECT</code>)</td>
+              <td>Windows, Android, iOS</td>
+              <td>Quét danh sách máy in nhiệt POS không dây (58mm/80mm) đã ghép đôi và truyền trực tiếp lệnh in hóa đơn ESC/POS. Không sử dụng Bluetooth để định vị vị trí người dùng hay theo dõi thiết bị xung quanh.</td>
+            </tr>
+            <tr>
+              <td><strong>Máy ảnh / Quét mã QR &amp; Mã vạch</strong><br />(Google Code Scanner / Camera)</td>
+              <td>Android, iOS</td>
+              <td>Chỉ dùng tại thời điểm bạn bấm quét mã QR để nối điện thoại vào Máy quầy LAN hoặc quét mã vạch sản phẩm khi bán/nhập kho. Trên Android sử dụng <em>Google Play Services Code Scanner</em> nên ứng dụng thậm chí không cần giữ quyền Camera trực tiếp. Không chụp ảnh cá nhân, không quay video và không tải hình ảnh lên mạng.</td>
+            </tr>
+            <tr>
+              <td><strong>Mạng nội bộ (Local Network / Wi-Fi LAN)</strong></td>
               <td>Tất cả nền tảng</td>
-              <td>Chỉ đọc/ghi tệp khi bạn chủ động chọn ảnh minh họa cho món ăn hoặc bấm xuất/nhập tệp Sao lưu dữ liệu (<code>.json</code> / <code>.db</code>).</td>
+              <td>Đồng bộ đơn hàng thời gian thực giữa Máy tính thu ngân và Điện thoại nhân viên trong cùng mạng Wi-Fi (mặc định cổng <code>TCP 8686</code> / khám phá mạng LAN <code>UDP 8687</code>), chuyển dữ liệu sang máy mới qua LAN, hoặc gửi lệnh in tới máy in nhiệt cổng LAN (<code>TCP 9100</code>).</td>
             </tr>
             <tr>
-              <td><strong>Máy in (USB / LAN / Hệ thống)</strong></td>
+              <td><strong>Hệ thống tệp &amp; Thư viện ảnh</strong><br />(User-Selected Files / Photo Picker)</td>
+              <td>Tất cả nền tảng</td>
+              <td>Chỉ đọc/ghi đúng tệp do bạn chủ động chọn khi gắn logo cửa hàng, ảnh minh họa món ăn, xuất chứng từ PDF/ảnh hóa đơn hoặc xuất/nhập tệp Sao lưu dữ liệu (<code>.json</code> / <code>.db</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Máy in hệ thống / USB</strong></td>
               <td>Windows, macOS, Linux, Android</td>
-              <td>Xuất phiếu tạm tính và hóa đơn thanh toán ra máy in nhiệt POS (58mm/80mm) tại quầy.</td>
+              <td>Xuất phiếu tạm tính và hóa đơn thanh toán ra máy in hóa đơn nhiệt hoặc máy in văn phòng A4/A5 tại quầy.</td>
             </tr>
           </tbody>
         </table>
@@ -409,110 +472,133 @@
     </section>
 
     <section class="card">
-      <h2>4. Sao lưu Đám mây Tùy chọn, Bản quyền &amp; Kiểm tra Cập nhật</h2>
+      <h2>3. Kết nối Mạng Nội bộ (LAN), Trợ lý AI Cục bộ &amp; Truy vấn Mạng</h2>
       <ul>
-        <li><strong>Sao lưu / Máy chủ tự cấu hình (Tùy chọn):</strong> Nếu bạn chủ động nhập đường dẫn máy chủ riêng (Spring Boot LAN hoặc Firebase Realtime Database của riêng bạn) trong mục Cài đặt, dữ liệu chỉ được đồng bộ tới đúng địa chỉ máy chủ do bạn sở hữu và kiểm soát.</li>
-        <li><strong>Xác thực Bản quyền &amp; Kiểm tra Phiên bản mới:</strong> Khi kiểm tra bản quyền gói Pro hoặc kiểm tra bản cập nhật phần mềm, ứng dụng chỉ sử dụng mã định danh cài đặt ẩn danh (Device/Installation Hash) và thông tin phiên bản ứng dụng; hoàn toàn không gửi dữ liệu hóa đơn, doanh thu hay danh sách khách hàng của quán.</li>
+        <li><strong>Đồng bộ Máy quầy — Máy con qua Wi-Fi nội bộ:</strong> Toàn bộ dữ liệu gọi món giữa điện thoại nhân viên và máy tính thu ngân truyền trực tiếp điểm-tới-điểm (Peer-to-Peer) trong mạng LAN nội bộ của quán, có bảo vệ bằng <strong>Mã PIN Máy quầy</strong> và chữ ký phiên <code>HMAC-SHA256</code>, không đi qua máy chủ trung gian của KitSoft.</li>
+        <li><strong>Trợ lý AI Nội bộ (100% On-Device):</strong> Các tính năng AI dự báo danh sách đi chợ/nhập hàng, rà soát bất thường (lệch giá nhập, âm kho, hủy món) và tra cứu doanh thu hoạt động hoàn toàn cục bộ trên cơ sở dữ liệu SQLite của thiết bị. Nếu bạn tự bật tùy chọn kết nối mô hình <em>Ollama Local</em> (mặc định tắt, địa chỉ <code>http://127.0.0.1:11434</code>), câu hỏi chỉ gửi tới tiến trình Ollama chạy trên chính máy tính của bạn.</li>
+        <li><strong>Đồng bộ Giờ chuẩn &amp; Kiểm tra Cập nhật:</strong> Để ngăn lỗi sai lệch ngày giờ hóa đơn khi pin CMOS máy tính yếu, ứng dụng gửi truy vấn <code>HEAD</code> ẩn danh (không kèm cookie hay dữ liệu người dùng) tới máy chủ công cộng (<code>cloudflare.com</code> / <code>google.com</code>) chỉ để đọc trường <code>Date</code> chuẩn GMT. Khi bạn kiểm tra bản cập nhật, ứng dụng truy vấn API danh mục công khai của Microsoft Store / App Store / Google Play hoặc đường dẫn Manifest do bạn cấu hình.</li>
+        <li><strong>Máy chủ riêng tự cấu hình (Tùy chọn):</strong> Nếu cửa hàng chủ động cấu hình địa chỉ máy chủ Spring Boot nội bộ hoặc URL Firebase Realtime Database riêng trong phần Cài đặt để tự sao lưu đám mây, dữ liệu chỉ truyền tới đúng đích đến do cửa hàng tự sở hữu và quản trị.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>5. Chia sẻ Dữ liệu, Quảng cáo &amp; Quyền riêng tư Trẻ em</h2>
+      <h2>4. Chia sẻ Dữ liệu, Quảng cáo &amp; Dịch vụ Bên thứ ba</h2>
       <ul>
-        <li><strong>Không chia sẻ cho bên thứ ba:</strong> Chúng tôi không bán, trao đổi hoặc cho thuê bất kỳ dữ liệu cá nhân hay dữ liệu kinh doanh nào của người dùng.</li>
-        <li><strong>Không SDK theo dõi quảng cáo:</strong> KitPOS không nhúng bất kỳ mạng quảng cáo bên thứ ba (Third-party Ad Trackers) hay công cụ thu thập hành vi người dùng nào.</li>
-        <li><strong>Quyền riêng tư trẻ em:</strong> Phần mềm là công cụ quản trị kinh doanh dành cho chủ cửa hàng và nhân viên bán hàng, không nhắm tới trẻ em dưới 13 tuổi và không cố ý thu thập thông tin cá nhân của trẻ em.</li>
+        <li><strong>Không bán hoặc chia sẻ dữ liệu kinh doanh:</strong> KitSoft không bao giờ bán, cho thuê, trao đổi hoặc khai thác thương mại dữ liệu bán hàng, thực đơn, doanh thu hay danh sách khách hàng của bạn.</li>
+        <li><strong>Không chứa quảng cáo bên thứ ba:</strong> Phần mềm là công cụ nghiệp vụ B2B / POS, không nhúng mạng quảng cáo, không theo dõi hành vi liên ứng dụng (No Cross-App Tracking) và không thu thập hồ sơ tiếp thị.</li>
+        <li><strong>Nhà cung cấp hạ tầng kỹ thuật tối thiểu:</strong>
+          <ul>
+            <li><em>Google Firebase Realtime Database</em> (chỉ lưu trữ thông tin xác thực tài khoản B2B và trạng thái phiên thiết bị đã được băm/mã hóa AES-256-GCM).</li>
+            <li><em>Microsoft Store / Apple App Store / Google Play Services</em> (phân phối gói cài đặt, kiểm tra phiên bản mới và dịch vụ quét mã hệ thống trên Android).</li>
+          </ul>
+        </li>
+        <li><strong>Quyền riêng tư trẻ em:</strong> Phần mềm được thiết kế dành riêng cho hộ kinh doanh, doanh nghiệp và nhân viên thu ngân/bán hàng; không hướng tới trẻ em dưới 13 tuổi (hoặc dưới 16 tuổi theo quy định pháp luật hiện hành) và không cố ý thu thập dữ liệu cá nhân của trẻ em.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>6. Quyền Kiểm soát, Sao lưu &amp; Xóa hoàn toàn Dữ liệu</h2>
-      <p>Bạn nắm toàn quyền xuất, chỉnh sửa hoặc xóa vĩnh viễn toàn bộ dữ liệu bất cứ lúc nào ngay trên thiết bị của mình:</p>
+      <h2>5. Bảo mật, Lưu giữ &amp; Quyền Xóa Hoàn Toàn Dữ liệu của Người dùng</h2>
+      <p>Bạn có toàn quyền truy cập, chỉnh sửa, xuất bản sao lưu hoặc xóa vĩnh viễn dữ liệu bất cứ lúc nào:</p>
       <ul>
-        <li><strong>Trên Windows:</strong> Gỡ cài đặt ứng dụng và xóa thư mục dữ liệu cục bộ tại <code>%USERPROFILE%\.quanlysan_pos</code> để xóa sạch 100% cơ sở dữ liệu và cấu hình.</li>
-        <li><strong>Trên macOS / Linux:</strong> Xóa ứng dụng và thư mục <code>~/.quanlysan_pos</code>.</li>
-        <li><strong>Trên Android / iOS:</strong> Vào <em>Cài đặt hệ thống &gt; Ứng dụng &gt; KitPOS &gt; Xóa dữ liệu</em> hoặc gỡ cài đặt ứng dụng khỏi thiết bị.</li>
+        <li><strong>Xóa 100% dữ liệu kinh doanh cục bộ trên Windows:</strong> Đóng hoặc gỡ cài đặt ứng dụng từ <em>Windows Settings &gt; Apps</em>, sau đó xóa thư mục <code>%USERPROFILE%\.quanlysan_pos</code> (và các bản sao lưu trong <code>Downloads\QuanLyPosBackup</code> nếu có).</li>
+        <li><strong>Xóa dữ liệu cục bộ trên macOS / Linux:</strong> Gỡ ứng dụng và xóa thư mục <code>~/.quanlysan_pos</code>.</li>
+        <li><strong>Xóa dữ liệu cục bộ trên Android / iOS:</strong> Vào <em>Cài đặt hệ thống &gt; Ứng dụng &gt; BanLe POS &gt; Xóa dữ liệu</em> hoặc gỡ cài đặt ứng dụng khỏi thiết bị.</li>
+        <li><strong>Yêu cầu xóa Tài khoản Đám mây B2B:</strong> Bạn có thể đăng xuất tài khoản ngay trong mục <em>Cài đặt &gt; Tài khoản &amp; Thiết bị</em> và gửi yêu cầu xóa hoàn toàn bản ghi tài khoản mã hóa trên hệ thống xác thực qua email hỗ trợ bên dưới. Yêu cầu sẽ được thực hiện trong vòng tối đa <strong>72 giờ làm việc</strong>.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>7. Thay đổi Chính sách &amp; Thông tin Liên hệ</h2>
-      <p>Chính sách này có thể được cập nhật khi phần mềm bổ sung tính năng mới; ngày hiệu lực mới nhất luôn được ghi rõ ở đầu trang. Nếu bạn có bất kỳ câu hỏi nào về quyền riêng tư hoặc bảo mật dữ liệu, vui lòng liên hệ nhà phát triển:</p>
+      <h2>6. Cập nhật Chính sách &amp; Thông tin Liên hệ</h2>
+      <p>Khi phần mềm bổ sung tính năng mới hoặc thay đổi quy trình bảo vệ dữ liệu, chúng tôi sẽ cập nhật Chính sách này và ghi rõ ngày hiệu lực mới nhất ở đầu trang. Mọi thắc mắc hoặc yêu cầu hỗ trợ về quyền riêng tư, bảo mật dữ liệu, vui lòng liên hệ:</p>
       <div class="contact-grid">
         <div class="contact-item">
-          <span>Đơn vị phát triển</span>
-          <strong>KitSoft — Giải pháp Phần mềm POS</strong>
+          <span>Nhà phát hành (Publisher)</span>
+          <strong>PIC2AI (KitSoft POS Engineering)</strong>
         </div>
         <div class="contact-item">
-          <span>Email hỗ trợ &amp; Bảo mật</span>
+          <span>Email Hỗ trợ &amp; Bảo vệ Dữ liệu</span>
           <a href="mailto:support@kitsoft.vn">support@kitsoft.vn</a>
         </div>
         <div class="contact-item">
-          <span>Ứng dụng áp dụng</span>
-          <strong>KitPOS (com.kitsoft.quanlysan)</strong>
+          <span>Định danh Microsoft Store</span>
+          <strong>Bán Lẹ • PIC2AI.BnL (9NTTD59NL4S6)</strong>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- ==================== ENGLISH CONTENT (FOR STORE CERTIFICATION & GLOBAL USERS) ==================== -->
+  <!-- ==================== ENGLISH CONTENT (MICROSOFT STORE & GLOBAL CERTIFICATION) ==================== -->
   <main id="content-en" class="container hidden">
     <div class="summary-banner">
-      <strong>✅ Core Privacy Commitment</strong>
-      KitPOS is built on an <strong>Offline-First architecture</strong>. All of your store's business data (invoices, revenue, menus, inventory, expenses, staff accounts, and customer bookings) is stored locally on your own device and remains 100% under your ownership. KitSoft <strong>does not automatically collect, harvest, store on external servers, or sell your business or personal data</strong> to any third party.
+      <strong class="banner-title">✅ Core Privacy Commitment</strong>
+      BanLe POS (KitPOS) is engineered with an <strong>Offline-First architecture</strong>. All of your day-to-day store operational data (invoices, revenue, product catalogs, menus, inventory, expenses, staff shifts, and customer booking/warranty records) is stored directly inside a local SQLite database on your own hardware and remains 100% under your ownership. <strong>KitSoft never sells user data, embeds zero third-party advertising trackers, and collects zero persistent hardware identifiers (no IMEI, MAC address, CPU/Motherboard serials, Windows MachineGuid, or ANDROID_ID).</strong>
     </div>
 
     <section class="card">
-      <h2>1. Data Storage &amp; Local Ownership</h2>
-      <p>When you operate KitPOS, all operational records are written directly to a local SQLite database on your hardware:</p>
+      <h2>1. Categories of Data &amp; Storage Architecture</h2>
+      <h3>1.1. Business Operational Data (100% Local On-Device Storage)</h3>
+      <p>All commercial and point-of-sale records created while running the software are stored locally in an on-device SQLite database:</p>
       <ul>
-        <li><strong>Windows / macOS / Linux Desktop:</strong> Data is stored locally inside your user profile directory at <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>.</li>
-        <li><strong>Android &amp; iOS Devices:</strong> Data resides in OS-protected App-Private Sandbox Storage or is accessed directly from your own cashier PC over your store's local Wi-Fi network.</li>
-        <li><strong>Merchant-Entered Data:</strong> Store profile, table/court floor plan, product catalog, reservations, sales receipts, inventory logs, operating expenses, and local staff credentials.</li>
+        <li><strong>Windows / macOS / Linux Desktop:</strong> Stored inside your local user profile directory at <code>%USERPROFILE%\.quanlysan_pos\database\quanlysan_offline.db</code> (or <code>~/.quanlysan_pos/database/quanlysan_offline.db</code>). Manual backup archives are saved only to folders you choose (defaulting to <code>Downloads/QuanLyPosBackup</code>).</li>
+        <li><strong>Android &amp; iOS Devices:</strong> Stored within OS-isolated App-Private Sandbox Storage, or accessed peer-to-peer from your own cashier desktop PC over your store's private Wi-Fi LAN.</li>
+        <li><strong>Merchant-Entered Records:</strong> Receipt header details (store name, address, hotline, guest Wi-Fi printed on bills), table/court floor plans, item catalogs, sales receipts, stock-in/out logs, supplier ledgers, operating expenses, local staff accounts (passwords hashed one-way via salted <code>SHA-256</code>), and optional end-customer booking/warranty notes entered by the merchant.</li>
       </ul>
+
+      <h3>1.2. B2B Account Authentication &amp; License Session Data (Encrypted Cloud)</h3>
+      <p>To authenticate pre-provisioned merchant accounts and allow seamless license transfer across your devices, the app processes only minimal cryptographic account metadata via Google Firebase Realtime Database (<code>asia-southeast1</code>):</p>
+      <ul>
+        <li><strong>Account Identifier (Email or Phone Number):</strong> Converted into a one-way 64-character hex blind lookup key (<code>HMAC-SHA256</code> <code>accountSlotId</code>) so raw identifiers are never exposed in database paths.</li>
+        <li><strong>Password &amp; Encrypted Store Profile:</strong> Passwords are never transmitted or stored in plaintext; keys are derived client-side using <code>PBKDF2-HMAC-SHA256</code> (60,000 iterations). Associated store display name and business type are encrypted client-side with <code>AES-256-GCM</code> (<code>KSP2</code> format) or asymmetric <code>ECIES P-256</code> (<code>KSE1</code> format for provisioning requests).</li>
+        <li><strong>Random App-Instance UUID:</strong> To enforce active device lease limits, the app generates a random local installation UUID stored inside its own app data folder (<code>install_uuid_v2.txt</code> / app preferences). It <strong>never</strong> reads hardware serials, IMEI, MAC addresses, Registry MachineGuid, or <code>ANDROID_ID</code>.</li>
+      </ul>
+
+      <div class="notice-box">
+        <strong>Data Controller Notice:</strong> When merchants voluntarily enter their own customers' names or phone numbers for reservations, deliveries, or warranty lookups, the <strong>Merchant</strong> acts as the Data Controller and retains sole custody of those records locally on their device.
+      </div>
     </section>
 
     <section class="card">
-      <h2>2. Local Wi-Fi (LAN) Synchronization</h2>
-      <p>KitPOS includes an optional <strong>Local LAN Host Server</strong> feature allowing staff mobile devices to sync with the main cashier computer:</p>
-      <ul>
-        <li>All orders and real-time updates travel peer-to-peer strictly within your <strong>local Wi-Fi network</strong> (e.g., <code>192.168.x.x:8686</code>) and require the merchant's <strong>LAN PIN</strong> to authenticate.</li>
-        <li>Local LAN traffic does <strong>not</strong> traverse the public internet and is never routed through KitSoft servers.</li>
-      </ul>
-    </section>
-
-    <section class="card">
-      <h2>3. Device Permissions &amp; Purpose of Use</h2>
-      <p>KitPOS requests only the minimum permissions necessary to execute POS features explicitly triggered by the user:</p>
+      <h2>2. Device Permissions, Hardware Capabilities &amp; Strict Purpose of Use</h2>
+      <p>The application accesses system capabilities strictly when you initiate the corresponding POS workflow:</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Permission / Capability</th>
+              <th>Capability / Permission</th>
               <th>Platforms</th>
-              <th>Strict Purpose of Use</th>
+              <th>Exclusive Purpose &amp; Privacy Safeguards</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Camera / QR &amp; Barcode Scanner</strong></td>
+              <td><strong>Microphone, Speech Recognition &amp; TTS</strong><br />(<code>RECORD_AUDIO</code>, Speech APIs)</td>
+              <td>Windows, macOS, Linux, Android, iOS</td>
+              <td>Powers <strong>Voice Order Entry</strong> and spoken AI Assistant replies when you press the Microphone button. On Android/iOS, speech is processed via native OS speech recognition services. On Windows desktop, activating voice input opens an authenticated <code>127.0.0.1</code> loopback session to the system browser's Web Speech API (Microsoft Edge / Google Chrome) and Windows <code>System.Speech</code> synthesizer for TTS. <strong>The app never records background audio, never saves audio files, and never uploads voice recordings to KitSoft servers.</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Bluetooth</strong><br />(<code>BluetoothApis</code> / RFCOMM SPP, <code>BLUETOOTH_CONNECT</code>)</td>
+              <td>Windows, Android, iOS</td>
+              <td>Discovers paired 58mm/80mm Bluetooth POS thermal printers and sends ESC/POS receipt print streams directly to the printer. Never used for location tracking or beacon profiling.</td>
+            </tr>
+            <tr>
+              <td><strong>Camera / QR &amp; Barcode Scanner</strong><br />(Google Code Scanner / Camera)</td>
               <td>Android, iOS</td>
-              <td>Used exclusively on-device to scan the cashier LAN connection QR code or product barcodes during checkout/stock-in. No photos or videos are recorded, stored, or transmitted externally.</td>
+              <td>Used solely on-demand to scan the cashier PC's local Wi-Fi QR code or product barcodes during sales/stock-in. On Android, scanning uses the system <em>Google Play Services Code Scanner</em> without requiring direct raw camera storage access. No personal photos or videos are captured or transmitted.</td>
             </tr>
             <tr>
-              <td><strong>Local Network / Wi-Fi</strong></td>
+              <td><strong>Local Network (Wi-Fi / LAN)</strong></td>
               <td>All Platforms</td>
-              <td>Enables real-time order sync between the cashier desktop and companion staff phones on the same Wi-Fi, and communicates with LAN thermal receipt printers.</td>
+              <td>Enables real-time peer-to-peer order synchronization between the cashier desktop and staff mobile devices on the same Wi-Fi (default <code>TCP 8686</code> / LAN discovery <code>UDP 8687</code>), device-to-device LAN migration, and LAN thermal receipt printing (<code>TCP 9100</code>).</td>
             </tr>
             <tr>
-              <td><strong>File System (User-Selected Files)</strong></td>
+              <td><strong>File System &amp; Photo Picker</strong><br />(User-Selected Files Only)</td>
               <td>All Platforms</td>
-              <td>Accessed only when you explicitly pick a product image or export/import a local backup file (<code>.json</code> / <code>.db</code>).</td>
+              <td>Reads or writes files strictly when you explicitly pick a product image, store logo, export a PDF/image invoice, or import/export a backup file (<code>.json</code> / <code>.db</code>).</td>
             </tr>
             <tr>
-              <td><strong>Receipt Printer</strong></td>
-              <td>Desktop, Android</td>
-              <td>Prints customer bills and receipts to merchant-configured thermal printers (58mm/80mm).</td>
+              <td><strong>System &amp; USB Printers</strong></td>
+              <td>Windows, macOS, Linux, Android</td>
+              <td>Prints provisional bills and final payment receipts to USB thermal printers or A4/A5 office printers.</td>
             </tr>
           </tbody>
         </table>
@@ -520,54 +606,63 @@
     </section>
 
     <section class="card">
-      <h2>4. Optional User-Configured Cloud Sync, Licensing &amp; Updates</h2>
+      <h2>3. Local LAN Sync, On-Device AI Assistant &amp; Network Requests</h2>
       <ul>
-        <li><strong>Optional Self-Hosted / Cloud Endpoint:</strong> If you voluntarily configure your own backend server URL or your own Firebase Realtime Database URL in Settings, data is transmitted solely to the endpoint owned and managed by you.</li>
-        <li><strong>License Verification &amp; Update Checks:</strong> When activating a Pro license key or checking for software updates, the app processes only a non-personal installation/device hash and app version metadata—never your store's sales, invoices, or customer records.</li>
+        <li><strong>Peer-to-Peer Local Wi-Fi Sync:</strong> Orders synced between companion staff phones and the cashier computer remain strictly inside your local area network, authenticated via the merchant's <strong>LAN PIN</strong> and <code>HMAC-SHA256</code> session tokens, without passing through external servers.</li>
+        <li><strong>100% On-Device AI Assistant:</strong> Smart restocking lists, anomaly detection (price spikes, negative stock, voided items), and live revenue Q&amp;A run completely offline against your local SQLite database. If you voluntarily enable the optional <em>Local Ollama</em> integration (disabled by default, pointing to <code>http://127.0.0.1:11434</code>), prompts are sent only to your own local machine.</li>
+        <li><strong>Anonymous Time Integrity &amp; Store Update Checks:</strong> To prevent invoice timestamp corruption caused by CMOS clock drift, the app performs an anonymous HTTP <code>HEAD</code> check (transmitting zero user data or cookies) to public endpoints (<code>cloudflare.com</code> / <code>google.com</code>) solely to read the standard GMT <code>Date</code> header. Software update checks query official public Microsoft Store / App Store / Google Play catalog APIs or a merchant-configured AppInstaller/JSON feed.</li>
+        <li><strong>Optional Merchant-Configured Cloud Backup:</strong> If you manually configure your own backend server URL or your own Firebase Realtime Database URL in Settings, business data is transmitted exclusively to the endpoint owned and controlled by you.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>5. Third-Party Sharing, Advertising &amp; Children's Privacy</h2>
+      <h2>4. Data Sharing, Advertising &amp; Third-Party Services</h2>
       <ul>
-        <li><strong>No Third-Party Data Selling:</strong> We never sell, rent, or trade user or merchant data to third parties.</li>
-        <li><strong>Zero Third-Party Ad Trackers:</strong> KitPOS contains no behavioral advertising SDKs or cross-app tracking technologies.</li>
-        <li><strong>Children's Privacy:</strong> KitPOS is a business management application intended for merchants and store staff; we do not knowingly target or collect personal information from children under 13.</li>
+        <li><strong>Zero Data Selling:</strong> We never sell, rent, license, or monetize your personal information or store business records.</li>
+        <li><strong>No Third-Party Advertising or Tracking SDKs:</strong> The software contains no third-party ad networks, analytics spyware, or cross-app behavioral trackers.</li>
+        <li><strong>Limited Infrastructure Sub-processors:</strong>
+          <ul>
+            <li><em>Google Firebase Realtime Database</em> (hosts only hashed/AES-256-GCM encrypted B2B account verification and device lease records).</li>
+            <li><em>Microsoft Store / Apple App Store / Google Play Services</em> (application distribution, catalog version lookup, and Android system barcode scanning).</li>
+          </ul>
+        </li>
+        <li><strong>Children's Privacy:</strong> This software is a commercial B2B Point-of-Sale tool intended for business owners and store staff. It is not directed at children under 13 (or under 16 where applicable) and does not knowingly collect personal information from children.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>6. Data Retention &amp; Complete Data Deletion</h2>
-      <p>Because your data is stored locally on your devices, you retain full control to export, modify, or permanently erase all data at any time:</p>
+      <h2>5. Data Retention &amp; Complete Data Deletion Rights</h2>
+      <p>You retain complete control to inspect, export, modify, or permanently erase your data at any time:</p>
       <ul>
-        <li><strong>Windows:</strong> Uninstall the application and delete the folder <code>%USERPROFILE%\.quanlysan_pos</code> to permanently remove 100% of local databases, logs, and settings.</li>
-        <li><strong>macOS / Linux:</strong> Remove the application and delete <code>~/.quanlysan_pos</code>.</li>
-        <li><strong>Android / iOS:</strong> Clear app storage in OS Settings or uninstall KitPOS from your device.</li>
+        <li><strong>Erase 100% of Local Data on Windows:</strong> Uninstall the application via <em>Windows Settings &gt; Apps</em> and delete the directory <code>%USERPROFILE%\.quanlysan_pos</code> (plus any manual exports in <code>Downloads\QuanLyPosBackup</code>).</li>
+        <li><strong>Erase Local Data on macOS / Linux:</strong> Remove the application and delete <code>~/.quanlysan_pos</code>.</li>
+        <li><strong>Erase Local Data on Android / iOS:</strong> Clear application storage in OS Settings or uninstall the app from your device.</li>
+        <li><strong>Delete Encrypted B2B Cloud Account Record:</strong> Sign out under <em>Settings &gt; Account &amp; Devices</em> and email our support team below to request permanent deletion of your encrypted account node and lease record. Verified deletion requests are fulfilled within <strong>72 business hours</strong>.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>7. Policy Updates &amp; Contact Us</h2>
-      <p>We may update this Privacy Policy to reflect new software capabilities, with the latest effective date posted at the top of this page. For privacy inquiries or support requests, please contact:</p>
+      <h2>6. Policy Updates &amp; Contact Information</h2>
+      <p>We may revise this Privacy Policy to reflect new software features or regulatory requirements, with the latest effective date always displayed at the top of this page. For privacy questions, data deletion requests, or compliance inquiries, please contact:</p>
       <div class="contact-grid">
         <div class="contact-item">
           <span>Publisher</span>
-          <strong>KitSoft — POS Software Solutions</strong>
+          <strong>PIC2AI (KitSoft POS Engineering)</strong>
         </div>
         <div class="contact-item">
           <span>Privacy &amp; Support Email</span>
           <a href="mailto:support@kitsoft.vn">support@kitsoft.vn</a>
         </div>
         <div class="contact-item">
-          <span>Application Identifier</span>
-          <strong>KitPOS (com.kitsoft.quanlysan)</strong>
+          <span>Microsoft Store Identity</span>
+          <strong>Bán Lẹ • PIC2AI.BnL (9NTTD59NL4S6)</strong>
         </div>
       </div>
     </section>
   </main>
 
   <footer>
-    &copy; 2026 <strong>KitSoft</strong>. All rights reserved. • KitPOS Multiplatform Point-of-Sale Software.
+    &copy; 2026 <strong>PIC2AI</strong>. All rights reserved. • Bán Lẹ (PIC2AI.BnL • Store ID: 9NTTD59NL4S6).
   </footer>
 
   <script>

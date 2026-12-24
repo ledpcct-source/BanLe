@@ -100,7 +100,7 @@ object PosLanOfflineCache {
                 s.copy(
                     tinhTrangStr = "DANG_THUE",
                     idHdonHienTai = if (s.idHdonHienTai > 0L) s.idHdonHienTai else tempHdon,
-                    khachDangThue = tenKhach.ifBlank { "Khách ${s.tenBan}" },
+                    khachDangThue = tenKhach.ifBlank { "Khách lẻ" },
                     sdtKhach = sdt,
                     tgBatDau = gioBd.ifBlank { "Vừa mở" },
                     thoiGianDaChoi = "0h 01m",
@@ -155,11 +155,12 @@ object PosLanOfflineCache {
             san = loadSans().firstOrNull { it.idBan == idBan }
         )
         val list = current.chiTietMon.toMutableList()
-        val idx = list.indexOfFirst { it.idFood == idFood }
+        val idx = list.indexOfFirst { !it.isKhuyenMaiLine && it.idFood == idFood }
         if (idx >= 0) {
             val old = list[idx]
             val nextQty = old.soLuong + soLuong
-            list[idx] = old.copy(soLuong = nextQty, thanhTienDb = (nextQty * donGia).toLong())
+            val nextGia = if (donGia >= 0L) donGia else old.donGia
+            list[idx] = old.copy(soLuong = nextQty, donGia = nextGia, thanhTienDb = kotlin.math.round(nextQty * nextGia).toLong())
         } else {
             list.add(
                 D_FOOD_HDON_CTIET(
@@ -181,13 +182,13 @@ object PosLanOfflineCache {
     fun applyOfflineThayDoiSoLuong(idBan: Long, idHdCt: Long, idFood: Long, delta: Int, newSoLuong: Double, donGia: Long = -1L) {
         val current = loadChiTiet(idBan) ?: return
         val list = current.chiTietMon.mapNotNull { item ->
-            val match = (idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt)
+            val match = !item.isKhuyenMaiLine && ((idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt))
             if (!match) item
             else {
                 val targetQty = if (newSoLuong >= 0.0) newSoLuong else (item.soLuong + delta)
                 val targetGia = if (donGia >= 0L) donGia else item.donGia
                 if (targetQty <= 0.0) null
-                else item.copy(soLuong = targetQty, donGia = targetGia, thanhTienDb = (targetQty * targetGia).toLong())
+                else item.copy(soLuong = targetQty, donGia = targetGia, thanhTienDb = kotlin.math.round(targetQty * targetGia).toLong())
             }
         }
         recalcAndSave(idBan, list)
@@ -197,9 +198,9 @@ object PosLanOfflineCache {
         val current = loadChiTiet(idBan) ?: return
         val cleanGia = donGia.coerceAtLeast(0L)
         val list = current.chiTietMon.map { item ->
-            val match = (idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt)
+            val match = !item.isKhuyenMaiLine && ((idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt))
             if (!match) item
-            else item.copy(donGia = cleanGia, thanhTienDb = (item.soLuong * cleanGia).toLong())
+            else item.copy(donGia = cleanGia, thanhTienDb = kotlin.math.round(item.soLuong * cleanGia).toLong())
         }
         recalcAndSave(idBan, list)
     }
@@ -207,7 +208,7 @@ object PosLanOfflineCache {
     fun applyOfflineXoaMon(idBan: Long, idHdCt: Long, idFood: Long) {
         val current = loadChiTiet(idBan) ?: return
         val list = current.chiTietMon.filterNot { item ->
-            (idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt)
+            !item.isKhuyenMaiLine && ((idFood > 0L && item.idFood == idFood) || (idHdCt > 0L && item.idHdct == idHdCt))
         }
         recalcAndSave(idBan, list)
     }
@@ -222,9 +223,9 @@ object PosLanOfflineCache {
         val updatedSans = sans.map { s ->
             if (s.idBan == idBan) {
                 s.copy(
-                    tinhTrangStr = "DANG_THUE",
+                    tinhTrangStr = if (items.isNotEmpty()) "DANG_THUE" else s.tinhTrangStr,
                     soLuongMon = sumQty,
-                    tongTienTamTinh = tienGio + tienDv
+                    tongTienTamTinh = (tienGio + tienDv).coerceAtLeast(0L)
                 )
             } else s
         }

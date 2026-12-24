@@ -41,7 +41,8 @@ object PosLanClient {
     /** Tên thiết bị gửi lên máy chủ để hiển thị danh sách máy đang kết nối (mã hóa URL vì header chỉ nhận ASCII) */
     fun deviceLabel(): String {
         val staff = SessionManager.currentUser?.tenNhanVien.orEmpty()
-        val raw = if (staff.isBlank()) getPlatform().name else "${getPlatform().name} • $staff"
+        val devName = com.kitsoft.quanlysan.data.DeviceIdentity.displayName
+        val raw = if (staff.isBlank()) devName else "$devName • $staff"
         return raw.encodeURLParameter()
     }
 
@@ -96,12 +97,20 @@ object PosLanClient {
         if (response.status == HttpStatusCode.Unauthorized) {
             LanConnectionState.markOffline("Sai mã PIN")
             AppDiagnosticLogger.connection("Máy quầy từ chối xác thực PIN", "${AppConfig.mayQuayHost}:${AppConfig.mayQuayPort}", isError = true)
-            throw PosServerException("Sai mã PIN Máy quầy! Vui lòng kiểm tra lại mã PIN trên máy tính quầy.")
+            throw PosServerException("Sai mã PIN Máy quầy! Vui lòng kiểm tra lại mã PIN trên máy tính quầy.", isRetryable = true)
         }
         val parsed = runCatching { PosJson.decodeFromString(PosRpcResponse.serializer(), text) }.getOrNull()
-            ?: throw PosServerException("Máy quầy phản hồi không hợp lệ (HTTP ${response.status.value})")
+            ?: throw PosServerException(
+                "Máy quầy phản hồi không hợp lệ (HTTP ${response.status.value})",
+                isRetryable = response.status.value >= 500 || response.status == HttpStatusCode.Forbidden || response.status.value in 200..299
+            )
         LanConnectionState.markOnline(parsed.v)
-        if (!parsed.ok) throw PosServerException(parsed.e.ifBlank { "Máy quầy từ chối thao tác $method" })
+        if (!parsed.ok) {
+            throw PosServerException(
+                parsed.e.ifBlank { "Máy quầy từ chối thao tác $method" },
+                isRetryable = response.status.value >= 500 || response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.Forbidden
+            )
+        }
         return parsed.r
     }
 
@@ -163,5 +172,27 @@ object PosLanClient {
             }
         )
         "Đã gửi lệnh Tính tiền về Máy chủ (Máy chủ tự in khi số lượng phiếu > 0)!"
+    }
+
+    /** Gửi lệnh in lại hóa đơn đã thanh toán về Máy chủ (khi Máy con chọn In trên Máy chủ) */
+    suspend fun reprintReceiptOnHost(
+        receipt: com.kitsoft.quanlysan.printer.ReceiptData,
+        copies: Int,
+        paperFormatCode: String
+    ): Result<String> = runCatching {
+        val safeCopies = copies.coerceIn(1, 5)
+        val encoded = PosJson.encodeToString(
+            com.kitsoft.quanlysan.printer.ReceiptData.serializer(),
+            receipt
+        )
+        val res = call(
+            method = "printReceiptOnHost",
+            args = kotlinx.serialization.json.buildJsonObject {
+                put("receiptJson", kotlinx.serialization.json.JsonPrimitive(encoded))
+                put("copies", kotlinx.serialization.json.JsonPrimitive(safeCopies))
+                put("paperFormatCode", kotlinx.serialization.json.JsonPrimitive(paperFormatCode))
+            }
+        )
+        res.toString().trim('"').ifBlank { "Đã gửi lệnh in $safeCopies phiếu về Máy chủ!" }
     }
 }

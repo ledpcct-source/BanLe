@@ -312,17 +312,23 @@ data class D_FOOD_MON_CA(
     val thuApDung: String = "ALL" // "ALL" hoặc "2,3,4,5,6", "7,CN"
 ) {
     fun matchesMinuteOfDay(minuteOfDay: Int, thuCode: String): Boolean {
+        val startMin = parseHHmmToMinuteOfDay(gioBatDau, isEnd = false) ?: return false
+        val endMin = parseHHmmToMinuteOfDay(gioKetThuc, isEnd = true) ?: return false
+        val m = ((minuteOfDay % 1440) + 1440) % 1440
+        val effectiveThu = if (startMin > endMin && m < endMin) {
+            // Phút sau nửa đêm của ca qua đêm (VD: 02:00 T7 thuộc ca 22:00-06:00 T6) -> xét theo Thứ của ngày hôm trước
+            advanceDayOfWeekKmCode(thuCode, 6)
+        } else {
+            thuCode
+        }
         val rawThu = thuApDung.trim().uppercase()
         if (rawThu.isNotEmpty() && rawThu != "ALL") {
             val allowed = rawThu.split(",").map {
                 val t = it.trim()
                 if (t == "8" || t == "1") "CN" else t
             }.toSet()
-            if (thuCode !in allowed) return false
+            if (effectiveThu !in allowed) return false
         }
-        val startMin = parseHHmmToMinuteOfDay(gioBatDau, isEnd = false) ?: return false
-        val endMin = parseHHmmToMinuteOfDay(gioKetThuc, isEnd = true) ?: return false
-        val m = ((minuteOfDay % 1440) + 1440) % 1440
         return when {
             startMin == endMin -> true
             startMin < endMin -> m in startMin until endMin
@@ -358,34 +364,64 @@ fun advanceDayOfWeekKmCode(startCode: String, dayOffset: Int): String {
 }
 
 /**
- * Tính tiền giờ linh hoạt theo ca cho món dịch vụ có `isTinhGio = true`.
+ * Tính tiền giờ theo từng phút thực tế (kể cả dưới 60 phút, VD: 60.000đ/h -> 1 phút = 1.000đ).
  * Tự động bóc tách từng phút khi thời gian chơi vắt qua nhiều ca (VD: 16:30 -> 18:00 = 30p Ca sáng + 60p Ca tối).
  */
+fun computeHourlyFeeByMinutes(donGiaGio: Long, elapsedMinutes: Long): Long {
+    if (donGiaGio <= 0L) return 0L
+    val billedMinutes = elapsedMinutes.coerceAtLeast(1L)
+    if (billedMinutes == 60L) return donGiaGio
+    val raw = ((donGiaGio * billedMinutes) + 30L) / 60L
+    return ((raw + 500L) / 1000L) * 1000L
+}
+
 fun computeShiftHourlyBilling(
     mon: D_FOOD_MON,
     startMinuteOfDay: Int,
     elapsedMinutes: Long,
     startThuCode: String = currentDayOfWeekKmCode()
 ): Pair<Long, String> {
-    val billedMinutes = elapsedMinutes.coerceAtLeast(60L)
+    val billedMinutes = elapsedMinutes.coerceAtLeast(1L)
     if (mon.danhSachCa.isEmpty()) {
         val baseRate = mon.donGia.coerceAtLeast(0L)
         if (baseRate <= 0L) return 0L to "${mon.tenFood} (0 đ/h)"
-        val tien = if (billedMinutes <= 60L) {
-            baseRate
-        } else {
-            val raw = (baseRate * billedMinutes) / 60L
-            ((raw + 500L) / 1000L) * 1000L
-        }
-        return tien to mon.tenFood
+        return computeHourlyFeeByMinutes(baseRate, billedMinutes) to mon.tenFood
     }
 
     data class ShiftBucket(val label: String, val rate: Long, var minutes: Long)
     val buckets = linkedMapOf<String, ShiftBucket>()
-    var totalVndExact = 0.0
+    var totalNumerator = 0L // Đơn vị: VND * phút (chia 60 ở cuối để tránh sai số số thực)
 
-    for (offset in 0L until billedMinutes) {
-        val absMin = startMinuteOfDay + offset.toInt()
+    val minutesPerWeek = 7L * 1440L
+    val fullWeeks = billedMinutes / minutesPerWeek
+    val remMinutes = billedMinutes % minutesPerWeek
+
+    if (fullWeeks > 0L) {
+        val weekBuckets = linkedMapOf<String, ShiftBucket>()
+        var weekNumerator = 0L
+        for (offset in 0L until minutesPerWeek) {
+            val absMin = startMinuteOfDay + offset.toInt()
+            val dayDelta = if (absMin >= 0) absMin / 1440 else 0
+            val minInDay = ((absMin % 1440) + 1440) % 1440
+            val thuCode = advanceDayOfWeekKmCode(startThuCode, dayDelta)
+            val matchedCa = mon.danhSachCa.firstOrNull { it.matchesMinuteOfDay(minInDay, thuCode) }
+            val rate = (matchedCa?.donGiaGio ?: mon.donGia).coerceAtLeast(0L)
+            val label = matchedCa?.moTaKhungGio ?: "Ngoài khung ca"
+            val bucketKey = "$label|$rate"
+            val b = weekBuckets.getOrPut(bucketKey) { ShiftBucket(label, rate, 0L) }
+            b.minutes++
+            weekNumerator += rate
+        }
+        weekBuckets.forEach { (k, wb) ->
+            val b = buckets.getOrPut(k) { ShiftBucket(wb.label, wb.rate, 0L) }
+            b.minutes += wb.minutes * fullWeeks
+        }
+        totalNumerator += weekNumerator * fullWeeks
+    }
+
+    val remStartOffset = fullWeeks * minutesPerWeek
+    for (offset in 0L until remMinutes) {
+        val absMin = startMinuteOfDay + (remStartOffset % minutesPerWeek).toInt() + offset.toInt()
         val dayDelta = if (absMin >= 0) absMin / 1440 else 0
         val minInDay = ((absMin % 1440) + 1440) % 1440
         val thuCode = advanceDayOfWeekKmCode(startThuCode, dayDelta)
@@ -395,13 +431,14 @@ fun computeShiftHourlyBilling(
         val bucketKey = "$label|$rate"
         val b = buckets.getOrPut(bucketKey) { ShiftBucket(label, rate, 0L) }
         b.minutes++
-        totalVndExact += rate.toDouble() / 60.0
+        totalNumerator += rate
     }
 
-    val rounded = if (totalVndExact <= 0.0) {
+    val rounded = if (totalNumerator <= 0L) {
         0L
     } else {
-        (((totalVndExact.roundToLong()) + 500L) / 1000L) * 1000L
+        val raw = (totalNumerator + 30L) / 60L
+        ((raw + 500L) / 1000L) * 1000L
     }
     val breakdown = if (buckets.size == 1) {
         val only = buckets.values.first()
@@ -484,9 +521,8 @@ data class D_FOOD_MON(
         tenFood.contains("Trà sữa", ignoreCase = true) -> "🧋"
         tenFood.contains("Trà", ignoreCase = true) -> "🍋"
         tenFood.contains("Ép", ignoreCase = true) || tenFood.contains("Sinh tố", ignoreCase = true) -> "🧃"
+        tenFood.contains("Điện giải", ignoreCase = true) || tenFood.contains("Khoáng", ignoreCase = true) || tenFood.contains("Tăng lực", ignoreCase = true) -> "⚡"
         tenFood.contains("Nước", ignoreCase = true) || tenFood.contains("Suối", ignoreCase = true) -> "💧"
-        tenFood.contains("Revive", ignoreCase = true) || tenFood.contains("Khoáng", ignoreCase = true) -> "⚡"
-        tenFood.contains("Bò Húc", ignoreCase = true) || tenFood.contains("RedBull", ignoreCase = true) -> "🐂"
         tenFood.contains("Cơm", ignoreCase = true) -> "🍚"
         tenFood.contains("Mì", ignoreCase = true) || tenFood.contains("Bún", ignoreCase = true) || tenFood.contains("Phở", ignoreCase = true) -> "🍜"
         tenFood.contains("Khoai", ignoreCase = true) || tenFood.contains("Chiên", ignoreCase = true) -> "🍟"
@@ -1064,7 +1100,10 @@ data class D_PHIEU_THU(
     val ngay: String = "",
     val createdAt: Long = 0,
     val daBanGiao: Int = 0,
-    val idBanGiao: Long = 0
+    val idBanGiao: Long = 0,
+    val maThietBi: String = "",
+    val tenThietBi: String = "",
+    val canhBaoTb: String = ""
 ) {
     val isTamThu: Boolean get() = loaiThu == "TAM_THU"
     val isTienMat: Boolean get() = hinhThuc != "CHUYEN_KHOAN"
@@ -1282,15 +1321,17 @@ data class D_KHUYEN_MAI(
     val isTheoMon: Boolean
         get() = chiTietMon.isNotEmpty() || soMonApDung > 0 || (phamVi.equals("THEO_MON", ignoreCase = true) && dsIdMon.isNotBlank())
 
+    val isGiamTienHoaDon: Boolean get() = !isPhanTram
+
     val nhanMucGiam: String
         get() {
+            if (!isPhanTram && giaTri > 0.0) {
+                return "-${formatTien(giaTri)} / HĐ"
+            }
             if (chiTietMon.isNotEmpty()) {
                 val pts = chiTietMon.map { it.phanTram }.filter { it > 0.0 }.distinct().sorted()
                 if (pts.size == 1) return "-${formatPhanTramKm(pts.first())}% (${chiTietMon.size} món)"
                 if (pts.size > 1) return "-${formatPhanTramKm(pts.first())}% → -${formatPhanTramKm(pts.last())}% (${chiTietMon.size} món)"
-            }
-            if (!isPhanTram && giaTri > 0.0) {
-                return "-${formatTien(giaTri)}"
             }
             val pt = effectiveDefaultPercent
             return if (soMonApDung > 0) {
@@ -1349,15 +1390,40 @@ data class D_KHUYEN_MAI(
     }
 
     /**
-     * Chạy vòng lặp for tách dòng khuyến mãi riêng cho từng món đang chọn (xem trước ngay trên UI trước khi lưu).
+     * Tách dòng khuyến mãi cho danh sách món đang chọn:
+     * - Loại `SO_TIEN` (phiếu giảm 50k/100k...): tạo 1 dòng giảm trực tiếp trên toàn hóa đơn (idFood = 0).
+     * - Loại `PHAN_TRAM` theo món: chạy vòng lặp `for` tách dòng khuyến mãi riêng cho từng món.
      */
     fun tachDongKhuyenMaiTuMonChon(
         items: List<Pair<D_FOOD_MON, Int>>,
-        idHdon: Long = 0L
+        idHdon: Long = 0L,
+        tienGio: Long = 0L
     ): List<D_FOOD_HDON_CTIET> {
         if (!dangBat || !conLuotApDung) return emptyList()
-        val tongTruocGiam = items.sumOf { (m, qty) -> if (qty > 0) m.donGia * qty else 0L }
+        val tongMon = items.sumOf { (m, qty) -> if (qty > 0) m.donGia * qty else 0L }
+        val tongTruocGiam = (tienGio.coerceAtLeast(0L) + tongMon)
         if (tongTruocGiam <= 0L || tongTruocGiam < donToiThieu) return emptyList()
+
+        if (!isPhanTram) {
+            val giamTien = giaTri.roundToLong().coerceIn(0L, tongTruocGiam)
+            if (giamTien <= 0L) return emptyList()
+            return listOf(
+                D_FOOD_HDON_CTIET(
+                    idHdct = -idKm.coerceAtLeast(1L),
+                    idHdon = idHdon,
+                    idFood = 0L,
+                    tenFood = "🎟️ Giảm HĐ: $tenKm",
+                    dviTinh = "Phiếu",
+                    donGia = -giamTien,
+                    soLuong = 1.0,
+                    thanhTienDb = -giamTien,
+                    ghiChu = tenKm,
+                    isKmai = 1,
+                    idKmai = idKm,
+                    ptramKmai = 0.0
+                )
+            )
+        }
 
         val mapPt = mapPhanTramTheoMon
         val legacyIds = idMonSet
@@ -1369,10 +1435,11 @@ data class D_KHUYEN_MAI(
                 mapPt.isNotEmpty() -> mapPt[mon.idFood] ?: 0.0
                 legacyIds.isNotEmpty() -> if (mon.idFood in legacyIds) effectiveDefaultPercent else 0.0
                 else -> effectiveDefaultPercent
-            }
+            }.coerceIn(0.0, 100.0)
             if (pt <= 0.0) continue
-            val donGiaGiam = ((mon.donGia * pt) / 100.0).roundToLong()
-            val thanhTienGiam = donGiaGiam * qty.toLong()
+            val lineTotal = mon.donGia * qty.toLong()
+            val thanhTienGiam = ((lineTotal * pt) / 100.0).roundToLong().coerceIn(0L, lineTotal)
+            val donGiaGiam = (thanhTienGiam.toDouble() / qty.toDouble()).roundToLong()
             if (thanhTienGiam <= 0L) continue
             result.add(
                 D_FOOD_HDON_CTIET(
@@ -1395,16 +1462,42 @@ data class D_KHUYEN_MAI(
     }
 
     /**
-     * Chạy vòng lặp for tách dòng khuyến mãi riêng cho từng món trong chi tiết hóa đơn (tương đồng IoData_SanTheThao_Hdon).
+     * Tách dòng khuyến mãi cho chi tiết hóa đơn:
+     * - Loại `SO_TIEN` (phiếu giảm 50k/100k...): tạo 1 dòng giảm trực tiếp trên toàn hóa đơn (idFood = 0).
+     * - Loại `PHAN_TRAM` theo món: chạy vòng lặp `for` tách dòng khuyến mãi riêng cho từng món.
      */
     fun tachDongKhuyenMaiTuOrder(
         items: List<D_FOOD_HDON_CTIET>,
-        idHdonOverride: Long = 0L
+        idHdonOverride: Long = 0L,
+        tienGio: Long = 0L
     ): List<D_FOOD_HDON_CTIET> {
         if (!dangBat || !conLuotApDung) return emptyList()
         val regularItems = items.filter { !it.isKhuyenMaiLine && it.soLuong > 0.0 && it.donGia > 0L }
-        val tongTruocGiam = regularItems.sumOf { it.thanhTien }
+        val tongMon = regularItems.sumOf { it.thanhTien }
+        val tongTruocGiam = (tienGio.coerceAtLeast(0L) + tongMon)
         if (tongTruocGiam <= 0L || tongTruocGiam < donToiThieu) return emptyList()
+
+        if (!isPhanTram) {
+            val giamTien = giaTri.roundToLong().coerceIn(0L, tongTruocGiam)
+            if (giamTien <= 0L) return emptyList()
+            val targetHdon = if (idHdonOverride > 0L) idHdonOverride else (regularItems.firstOrNull()?.idHdon ?: 0L)
+            return listOf(
+                D_FOOD_HDON_CTIET(
+                    idHdct = 0L,
+                    idHdon = targetHdon,
+                    idFood = 0L,
+                    tenFood = "🎟️ Giảm HĐ: $tenKm",
+                    dviTinh = "Phiếu",
+                    donGia = -giamTien,
+                    soLuong = 1.0,
+                    thanhTienDb = -giamTien,
+                    ghiChu = tenKm,
+                    isKmai = 1,
+                    idKmai = idKm,
+                    ptramKmai = 0.0
+                )
+            )
+        }
 
         val mapPt = mapPhanTramTheoMon
         val legacyIds = idMonSet
@@ -1415,10 +1508,11 @@ data class D_KHUYEN_MAI(
                 mapPt.isNotEmpty() -> mapPt[mon.idFood] ?: 0.0
                 legacyIds.isNotEmpty() -> if (mon.idFood in legacyIds) effectiveDefaultPercent else 0.0
                 else -> effectiveDefaultPercent
-            }
+            }.coerceIn(0.0, 100.0)
             if (pt <= 0.0) continue
-            val donGiaGiam = ((mon.donGia * pt) / 100.0).roundToLong()
-            val thanhTienGiam = (donGiaGiam * mon.soLuong).roundToLong()
+            val lineTotal = mon.thanhTien
+            val thanhTienGiam = ((lineTotal * pt) / 100.0).roundToLong().coerceIn(0L, lineTotal)
+            val donGiaGiam = (thanhTienGiam.toDouble() / mon.soLuong.coerceAtLeast(0.001)).roundToLong()
             if (thanhTienGiam <= 0L) continue
             result.add(
                 D_FOOD_HDON_CTIET(
@@ -1442,19 +1536,23 @@ data class D_KHUYEN_MAI(
 
     fun tinhTienGiam(items: List<Pair<D_FOOD_MON, Int>>, tongTruocGiam: Long): Long {
         if (!dangBat || !conLuotApDung || tongTruocGiam <= 0L || tongTruocGiam < donToiThieu) return 0L
-        if (!isPhanTram && chiTietMon.isEmpty() && giaTri > 0.0) {
-            return giaTri.toLong().coerceIn(0L, tongTruocGiam)
+        if (!isPhanTram && giaTri > 0.0) {
+            return giaTri.roundToLong().coerceIn(0L, tongTruocGiam)
         }
-        val lines = tachDongKhuyenMaiTuMonChon(items)
+        val tongMon = items.sumOf { (m, qty) -> if (qty > 0) m.donGia * qty else 0L }
+        val tienGioInferred = (tongTruocGiam - tongMon).coerceAtLeast(0L)
+        val lines = tachDongKhuyenMaiTuMonChon(items, tienGio = tienGioInferred)
         return lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
     }
 
     fun tinhTienGiamTuOrder(items: List<D_FOOD_HDON_CTIET>, tongTruocGiam: Long): Long {
         if (!dangBat || !conLuotApDung || tongTruocGiam <= 0L || tongTruocGiam < donToiThieu) return 0L
-        if (!isPhanTram && chiTietMon.isEmpty() && giaTri > 0.0) {
-            return giaTri.toLong().coerceIn(0L, tongTruocGiam)
+        if (!isPhanTram && giaTri > 0.0) {
+            return giaTri.roundToLong().coerceIn(0L, tongTruocGiam)
         }
-        val lines = tachDongKhuyenMaiTuOrder(items)
+        val tongMon = items.filter { !it.isKhuyenMaiLine && it.soLuong > 0.0 && it.donGia > 0L }.sumOf { it.thanhTien }
+        val tienGioInferred = (tongTruocGiam - tongMon).coerceAtLeast(0L)
+        val lines = tachDongKhuyenMaiTuOrder(items, tienGio = tienGioInferred)
         return lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
     }
 }
@@ -1510,6 +1608,9 @@ data class PaidInvoiceReportRow(
     val nguoiTinhTien: String = "",
     val soLanIn: Int = 0,
     val lanInCuoiLuc: String = "",
+    val maThietBi: String = "",
+    val tenThietBi: String = "",
+    val canhBaoTb: String = "",
     val items: List<LastPaidReceiptItem> = emptyList()
 )
 
@@ -1528,7 +1629,10 @@ data class HoaDonPrintLogRow(
     val nguoiIn: String = "",
     val taiKhoanIn: String = "",
     val thoiGianIn: String = "",
-    val inLucMs: Long = 0L
+    val inLucMs: Long = 0L,
+    val maThietBi: String = "",
+    val tenThietBi: String = "",
+    val canhBaoTb: String = ""
 )
 
 /**
@@ -1858,3 +1962,47 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
         jsonOutput.encodeJsonElement(jo)
     }
 }
+
+/**
+ * Trạng thái phê duyệt thiết bị nhân viên (dùng để gắn tài khoản với điện thoại/máy tính chống dùng chung user).
+ */
+object StaffDeviceStatus {
+    const val CHO_DUYET = "CHO_DUYET"
+    const val DA_DUYET = "DA_DUYET"
+    const val DA_KHOA = "DA_KHOA"
+}
+
+/**
+ * Chính sách kiểm tra mã thiết bị khi đăng nhập / Tính tiền / Tạm thu / Thu tiền.
+ */
+object DeviceBindingPolicy {
+    const val CANH_BAO = "CANH_BAO"
+    const val CHAN_NGHIEM = "CHAN_NGHIEM"
+}
+
+@Serializable
+data class StaffDeviceRecord(
+    val maThietBi: String = "",
+    val tenThietBi: String = "",
+    val idNhanVienGan: Long = 0L,
+    val taiKhoanGan: String = "",
+    val tenNvienGan: String = "",
+    val trangThai: String = StaffDeviceStatus.CHO_DUYET,
+    val isMayChu: Boolean = false,
+    val lastUser: String = "",
+    val lastIp: String = "",
+    val lastSeenMs: Long = 0L,
+    val createdAt: Long = 0L,
+    val ghiChu: String = "",
+    val soLanLech: Int = 0
+) {
+    val isApproved: Boolean get() = trangThai == StaffDeviceStatus.DA_DUYET
+    val isPending: Boolean get() = trangThai == StaffDeviceStatus.CHO_DUYET
+    val isLocked: Boolean get() = trangThai == StaffDeviceStatus.DA_KHOA
+}
+
+@Serializable
+data class DeviceRegistrySnapshot(
+    val policy: String = DeviceBindingPolicy.CANH_BAO,
+    val devices: List<StaffDeviceRecord> = emptyList()
+)

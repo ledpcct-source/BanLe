@@ -74,7 +74,9 @@ import com.kitsoft.quanlysan.ui.components.HoaDonPrintTrackingTableCard
 import com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation
 import com.kitsoft.quanlysan.ui.components.RecentPriceHistory
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoney
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoneyDots
 import com.kitsoft.quanlysan.ui.components.formatPriceChipLabel
 import com.kitsoft.quanlysan.ui.design.FilterPill
@@ -793,7 +795,8 @@ fun BanHangDonScreen(
             loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
             logoPath = logoPath,
             isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-            paperFormatCode = paperFormat.code
+            paperFormatCode = paperFormat.code,
+            maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.code
         )
     }
 
@@ -830,9 +833,14 @@ fun BanHangDonScreen(
                         ?: throw IllegalStateException("Không khởi tạo được bàn hóa đơn mặc định!")
                 }
 
-            // Nếu bàn 900 đang treo phiên cũ rỗng thì đóng gọn trước khi tạo hóa đơn mới
+            // Nếu bàn 900 đang treo phiên cũ rỗng thì đóng gọn trước khi tạo hóa đơn mới; tuyệt đối không hủy phiên đang có món/tạm thu
             val liveBan = repository.sanList.value.firstOrNull { it.idBan == walkInBan.idBan }
             if (liveBan != null && liveBan.tinhTrangStr == "DANG_THUE") {
+                if (liveBan.soLuongMon > 0 || liveBan.tongTienTamTinh > 0L || liveBan.daTamThu > 0L) {
+                    throw IllegalStateException(
+                        "Bàn mặc định '${liveBan.tenBan}' đang có đơn chưa thu (${liveBan.soLuongMon} món • ${formatMoney(liveBan.tongTienTamTinh)}). Vui lòng thanh toán hoặc hủy đơn đó trước!"
+                    )
+                }
                 runCatching { repository.huyMoSan(walkInBan.idBan) }
             }
 
@@ -888,7 +896,7 @@ fun BanHangDonScreen(
                             it.tenFood.removeVietnameseAccents().lowercase() == normName
                         }
                     }
-                } else if (matchedMon != null && matchedMon.donGia != unitPrice && unitPrice > 0L && canManageCatalog) {
+                } else if (matchedMon != null && !matchedMon.isGiaDong && matchedMon.donGia != unitPrice && unitPrice > 0L && canManageCatalog) {
                     val m = matchedMon
                     runCatching {
                         repository.suaMonDichVu(
@@ -980,6 +988,8 @@ fun BanHangDonScreen(
     // =========================================================================
     // XỬ LÝ MICRO GIỌNG NÓI NHẬP LIỆU TRỰC TIẾP TRÊN BẢNG HÓA ĐƠN
     // =========================================================================
+    var pendingVoiceCheckoutTrigger by remember { mutableStateOf(false) }
+
     fun handleVoiceUtterance(rawUtterance: String) {
         val text = rawUtterance.trim()
         if (text.isBlank()) return
@@ -1011,7 +1021,7 @@ fun BanHangDonScreen(
                     if (billableRows.isEmpty()) {
                         onShowFlash("CHƯA CÓ HÀNG HÓA", "Vui lòng nhập hàng hóa trước khi tính tiền!")
                     } else {
-                        showCheckoutDialog = true
+                        pendingVoiceCheckoutTrigger = true
                     }
                     return@withLock
                 }
@@ -1285,8 +1295,10 @@ fun BanHangDonScreen(
             }
             if (!voiceGuideDismissed) {
                 showVoiceGuideCard = true
+                KitStorage.putBoolean(KEY_BHD_VOICE_GUIDE_DISMISSED_V1, true)
             }
             if (VoiceOrderPlatform.isSupported) {
+                com.kitsoft.quanlysan.voice.VoicePlatformBridge.updateCatalogHotwordsHint(menuList)
                 VoiceOrderPlatform.startContinuousListening { utterance ->
                     latestVoiceCallback(utterance)
                 }
@@ -1398,7 +1410,7 @@ fun BanHangDonScreen(
 
         scope.launch {
             val res = PosPrinterService.printByPaperFormat(
-                receipt = receipt,
+                receipt = taggedReceipt,
                 paperFormat = format,
                 printMode = ShopPreferences.thermalPrintMode,
                 copies = safeCopies
@@ -1425,6 +1437,13 @@ fun BanHangDonScreen(
             }
         }
         showCheckoutDialog = true
+    }
+
+    LaunchedEffect(pendingVoiceCheckoutTrigger) {
+        if (pendingVoiceCheckoutTrigger) {
+            pendingVoiceCheckoutTrigger = false
+            triggerCheckoutAction()
+        }
     }
 
     if (headerController != null) {
@@ -1896,38 +1915,115 @@ fun BanHangDonScreen(
                     val activeNameRow = remember(focusedNameRowUid, rows) {
                         rows.firstOrNull { it.uid == focusedNameRowUid }
                     }
-                    val catalogSuggestions = remember(activeNameRow?.tenHang, activeNameRow?.idFood, menuList) {
+                    val catalogSuggestions = remember(activeNameRow?.tenHang, activeNameRow?.idFood, activeNameRow?.donGiaDigits, menuList) {
                         val q = activeNameRow?.tenHang?.trim().orEmpty()
                         if (q.isEmpty() || menuList.isEmpty()) {
                             emptyList()
                         } else {
-                            menuList
+                            val substringHits = menuList
                                 .filter { m ->
                                     m.tenFood.containsVietnamese(q) &&
                                         (!m.tenFood.equals(q, ignoreCase = true) || activeNameRow?.idFood != m.idFood)
                                 }
                                 .sortedByDescending { it.favourite }
                                 .take(8)
+                            if (substringHits.isNotEmpty()) {
+                                substringHits
+                            } else if (activeNameRow?.idFood == 0L || (activeNameRow?.donGiaLong ?: 0L) == 0L) {
+                                PosVoiceOrderParser.suggestPhoneticCandidates(
+                                    spokenPhrase = q,
+                                    catalog = menuList,
+                                    limit = 8
+                                ).map { it.mon }
+                            } else {
+                                emptyList()
+                            }
                         }
                     }
-                    if (activeNameRow != null && catalogSuggestions.isNotEmpty()) {
+                    val canReportActiveRowWrong = activeNameRow != null &&
+                        activeNameRow.idFood == 0L &&
+                        activeNameRow.donGiaLong == 0L &&
+                        activeNameRow.tenHang.trim().length >= 2
+                    if (activeNameRow != null && (catalogSuggestions.isNotEmpty() || canReportActiveRowWrong)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Gợi ý:",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BtnPrintBlue,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            if (canReportActiveRowWrong) {
+                                Surface(
+                                    onClick = {
+                                        nameBlurJob?.cancel()
+                                        val wrongText = activeNameRow.tenHang.trim()
+                                        val rejectRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.addRejectedPhrase(wrongText)
+                                        updateRow(activeNameRow.uid) { curr ->
+                                            curr.copy(
+                                                idFood = 0L,
+                                                tenHang = "",
+                                                dvt = "",
+                                                soLuongStr = "",
+                                                donGiaDigits = ""
+                                            )
+                                        }
+                                        focusedNameRowUid = null
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        val strayZeroMon = menuList.firstOrNull {
+                                            it.donGia == 0L && !it.isGiaDong && it.tenFood.equals(wrongText, ignoreCase = true)
+                                        }
+                                        if (strayZeroMon != null && canManageCatalog) {
+                                            scope.launch { repository.xoaMonDichVu(strayZeroMon.idFood) }
+                                        }
+                                        onShowFlash(
+                                            if (rejectRes?.syncedToDevRepoJson == true) "🚫 ĐÃ CHẶN VÀO JSON & XÓA DÒNG" else "🚫 ĐÃ BÁO SAI & XÓA DÒNG",
+                                            "Đã xóa \"$wrongText\" và đưa vào nhóm từ nhận diện sai"
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = PosColors.RoseBg,
+                                    border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.5f)),
+                                    modifier = Modifier.focusProperties { canFocus = false }
+                                ) {
+                                    Text(
+                                        text = "🚫 Báo nhận diện sai & Xóa",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PosColors.Rose,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                            if (catalogSuggestions.isNotEmpty()) {
+                                Text(
+                                    text = "Gợi ý:",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BtnPrintBlue,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                             catalogSuggestions.forEach { mon ->
                                 Surface(
                                     onClick = {
                                         nameBlurJob?.cancel()
+                                        val oldRawPhrase = activeNameRow.tenHang.trim()
+                                        val wasUnmatchedZeroRow = activeNameRow.idFood == 0L && activeNameRow.donGiaLong == 0L &&
+                                            oldRawPhrase.length >= 2 && !mon.tenFood.containsVietnamese(oldRawPhrase)
+                                        if (wasUnmatchedZeroRow) {
+                                            val learnRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.upsertPhraseCorrection(
+                                                wrongPhrase = oldRawPhrase,
+                                                correctPhrase = mon.tenFood
+                                            )
+                                            if (learnRes != null) {
+                                                onShowFlash(
+                                                    if (learnRes.syncedToDevRepoJson) "🧠 ĐÃ HỌC & GHI FILE JSON DỰ ÁN" else "🧠 ĐÃ HỌC TỪ ĐIỂN GIỌNG NÓI",
+                                                    "\"$oldRawPhrase\" ➔ ${mon.tenFood}"
+                                                )
+                                            }
+                                        }
                                         val targetRowUid = activeNameRow.uid
                                         updateRow(targetRowUid) { curr ->
                                             curr.copy(
@@ -2678,31 +2774,14 @@ fun BanHangDonScreen(
     // HỘP THOẠI ĐÓNG HÓA ĐƠN KHI CHƯA CÓ MÓN (KHÔNG ĐƯA VÀO DOANH THU)
     // =========================================================================
     if (showCloseEmptyInvoiceDialog) {
-        AlertDialog(
-            onDismissRequest = { showCloseEmptyInvoiceDialog = false },
-            title = { Text("Đóng hóa đơn (Chưa có món)?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "Hóa đơn hiện chưa có hàng hóa / dịch vụ nào. Bạn muốn đóng hóa đơn này (làm mới phiếu, KHÔNG đưa vào doanh thu)?",
-                    fontSize = 13.5.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCloseEmptyInvoiceDialog = false
-                        resetInvoiceForm()
-                        onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Hóa đơn chưa có món đã đóng và không đưa vào doanh thu.")
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BtnResetRed)
-                ) {
-                    Text("Đóng (không tính DT)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showCloseEmptyInvoiceDialog = false }) {
-                    Text("Nhập món tiếp", maxLines = 1, softWrap = false)
-                }
+        EmptyInvoiceCloseDialog(
+            targetName = "Phiếu bán hàng đơn",
+            isBusy = isSavingInvoice,
+            onDismiss = { showCloseEmptyInvoiceDialog = false },
+            onConfirmClose = {
+                showCloseEmptyInvoiceDialog = false
+                resetInvoiceForm()
+                onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Hóa đơn chưa có món đã đóng và không đưa vào doanh thu.")
             }
         )
     }

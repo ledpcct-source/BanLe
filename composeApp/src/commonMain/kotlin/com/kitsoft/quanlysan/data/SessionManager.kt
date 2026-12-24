@@ -3,6 +3,7 @@ package com.kitsoft.quanlysan.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.model.D_NHANVIEN
 import com.kitsoft.quanlysan.model.StaffPermission
@@ -37,9 +38,11 @@ object SessionManager {
      * Token đăng nhập do máy chủ LAN (Spring Boot) cấp tại /api/san/auth/login.
      * Được gửi kèm mọi request qua header "Authorization: Bearer <token>" (xem [applyAuthHeader]).
      */
+    @Volatile
     var apiToken: String? = null
 
     /** Chữ ký xác thực phiên đăng nhập nội bộ do Máy quầy cấp để chống giả mạo quyền hạn trên mạng LAN */
+    @Volatile
     var lanSessionToken: String = ""
         private set
 
@@ -61,11 +64,14 @@ object SessionManager {
     var rememberMe: Boolean by mutableStateOf(true)
 
     fun loginSuccess(user: D_NHANVIEN, maQuan: String) {
-        currentUser = user
-        savedMaQuan = maQuan
-        savedUsername = user.tenDangNhap
-        isLoggedIn = true
+        Snapshot.withMutableSnapshot {
+            currentUser = user
+            savedMaQuan = maQuan
+            savedUsername = user.tenDangNhap
+            isLoggedIn = true
+        }
         AppConfig.updateMaQuan(maQuan)
+        com.kitsoft.quanlysan.theme.ThemePreferences.loadUserLayoutPreferences(user.tenDangNhap)
 
         if (rememberMe) {
             saveCredentials(maQuan, user.tenDangNhap)
@@ -81,10 +87,13 @@ object SessionManager {
     }
 
     fun logout() {
-        currentUser = null
-        isLoggedIn = false
+        Snapshot.withMutableSnapshot {
+            currentUser = null
+            isLoggedIn = false
+        }
         apiToken = null
         updateLanSessionToken("")
+        com.kitsoft.quanlysan.theme.ThemePreferences.loadUserLayoutPreferences("default")
         com.kitsoft.quanlysan.license.LicenseCloudService.setAutoLoginEnabled(false)
     }
 

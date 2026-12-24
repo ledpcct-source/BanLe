@@ -80,7 +80,7 @@
     {
       "idFood": 401,
       "maFood": "NU001",
-      "tenFood": "Nước suối Aquafina",
+      "tenFood": "Nước suối tinh khiết 500ml",
       "dviTinh": "Chai",
       "donGia": 10000,
       "loai": "Nước uống / Giải khát",
@@ -90,7 +90,7 @@
     {
       "idFood": 402,
       "maFood": "NU002",
-      "tenFood": "Revive Chanh Muối",
+      "tenFood": "Nước điện giải Chanh muối",
       "dviTinh": "Chai",
       "donGia": 15000,
       "loai": "Nước uống / Giải khát",
@@ -100,7 +100,7 @@
     {
       "idFood": 403,
       "maFood": "NU003",
-      "tenFood": "Bò Húc RedBull",
+      "tenFood": "Nước tăng lực lon 250ml",
       "dviTinh": "Lon",
       "donGia": 20000,
       "loai": "Nước uống / Giải khát",
@@ -130,7 +130,7 @@
     {
       "idFood": 406,
       "maFood": "PK001",
-      "tenFood": "Ống cầu lông Hải Yến",
+      "tenFood": "Ống cầu lông thi đấu (12 quả)",
       "dviTinh": "Ống",
       "donGia": 240000,
       "loai": "Phụ kiện thể thao",

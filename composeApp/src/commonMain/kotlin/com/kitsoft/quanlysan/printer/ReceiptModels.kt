@@ -58,7 +58,7 @@ enum class InvoicePaperFormat(
 
     companion object {
         private val POS80_NAME_REGEX = Regex("""(^|[^0-9])(k?80|pos[-_ ]?80|xp[-_ ]?80|rp[-_ ]?80|tp[-_ ]?80|tm[-_ ]?t?8[128]|t82|t88|m80|80mm)([^0-9]|$)""")
-        private val POS58_NAME_REGEX = Regex("""(^|[^0-9])(k?58|pos[-_ ]?58|xp[-_ ]?58|pt[-_ ]?210|mtp[-_ ]?2|sunphor|58mm)([^0-9]|$)""")
+        private val POS58_NAME_REGEX = Regex("""(^|[^0-9])(k?58|pos[-_ ]?58|xp[-_ ]?58|pt[-_ ]?210|mtp[-_ ]?2|58mm)([^0-9]|$)""")
 
         fun fromCode(raw: String?): InvoicePaperFormat {
             val upper = raw?.trim()?.uppercase().orEmpty()
@@ -66,7 +66,7 @@ enum class InvoicePaperFormat(
         }
 
         /**
-         * Nhận diện khổ giấy phù hợp từ tên máy in (VD: XP-80C, POS-80, TM-T82 -> POS_80; Sunphor 58, PT-210 -> POS_58)
+         * Nhận diện khổ giấy phù hợp từ tên máy in (VD: XP-80C, POS-80, TM-T82 -> POS_80; POS-58, PT-210 -> POS_58)
          */
         fun suggestFromPrinterName(printerName: String?): InvoicePaperFormat? {
             val lower = printerName?.trim()?.lowercase().orEmpty()
@@ -191,7 +191,8 @@ data class ReceiptData(
     val isTabularInvoiceLayout: Boolean = false,
     val paperFormatCode: String = "A4",
     val lienText: String = "",
-    val sttIn: Int = 0
+    val sttIn: Int = 0,
+    val maThietBi: String = ""
 )
 
 /**

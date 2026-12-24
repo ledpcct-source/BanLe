@@ -443,7 +443,7 @@ fun DialogThemMonDichVu(
                     },
                     placeholder = {
                         Text(
-                            text = "VD: Nước tăng lực Sting dâu, Nước suối...",
+                            text = "VD: Trà đào cam sả, Nước suối 500ml...",
                             fontSize = (12.5 * fontScale).sp
                         )
                     },

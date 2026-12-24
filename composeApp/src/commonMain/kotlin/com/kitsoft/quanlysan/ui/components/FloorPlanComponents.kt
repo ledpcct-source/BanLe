@@ -282,38 +282,40 @@ fun HallwayCard(
                     .align(Alignment.Center)
                     .padding(horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isDesignMode) 2.dp else 3.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (isCompact) 40.dp else 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(if (isDesignMode) 26.dp else if (isCompact) 30.dp else 32.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .background(accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = type.icon,
-                        fontSize = if (isCompact) 20.sp else 24.sp
+                        fontSize = if (isDesignMode) 14.sp else if (isCompact) 15.sp else 17.sp
                     )
                 }
 
                 Text(
                     text = slot.displayLabel.uppercase(),
-                    fontSize = if (isCompact) 12.sp else 13.sp,
+                    fontSize = if (isCompact || isDesignMode) 11.sp else 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Text(
-                    text = type.patternText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent.copy(alpha = 0.72f),
-                    maxLines = 1
-                )
+                if (!isDesignMode) {
+                    Text(
+                        text = type.patternText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                }
             }
 
             if (isDesignMode) {

@@ -11,7 +11,7 @@ data class ChatbotTtsState(
 
 /**
  * Bộ đọc văn bản thành giọng nói Tiếng Việt (TTS) tận dụng trực tiếp engine có sẵn của hệ điều hành:
- *  - Android: `android.speech.tts.TextToSpeech` (Google Speech / Samsung TTS, ưu tiên giọng vi-VN chất lượng cao offline).
+ *  - Android: `android.speech.tts.TextToSpeech` (System Speech Engine, ưu tiên giọng vi-VN chất lượng cao offline).
  *  - Windows/macOS Desktop: Windows SpeechSynthesizer (SAPI/OneCore) / macOS `say`.
  *  - iOS: `AVSpeechSynthesizer` (`vi-VN`).
  */

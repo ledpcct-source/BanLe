@@ -98,6 +98,8 @@ object LocalKhoService {
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_food ON phieu_kho(id_food);")
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_hdon ON phieu_kho(id_hdon);")
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_ncc ON phieu_kho(id_ncc);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_created_at ON phieu_kho(created_at);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_loai ON phieu_kho(loai);")
         LocalNccService.createNccSchema(conn)
     }
 
@@ -114,12 +116,12 @@ object LocalKhoService {
     )
 
     private val seedVatTu = listOf(
-        SeedVt(1001, "VT001", "Cà phê bột rang xay", "gram", 300.0, 5000.0, 1000.0, "Cà phê", "Trung Nguyên"),
-        SeedVt(1002, "VT002", "Sữa đặc Ông Thọ", "ml", 55.0, 3800.0, 1000.0, "Sữa", "Vinamilk"),
-        SeedVt(1003, "VT003", "Sữa tươi không đường", "ml", 32.0, 4000.0, 1000.0, "Sữa", "Vinamilk"),
+        SeedVt(1001, "VT001", "Cà phê bột rang xay", "gram", 300.0, 5000.0, 1000.0, "Cà phê", "Xưởng Rang Xay Nội Địa"),
+        SeedVt(1002, "VT002", "Sữa đặc có đường", "ml", 55.0, 3800.0, 1000.0, "Sữa", "Đại lý Sữa & Nguyên liệu"),
+        SeedVt(1003, "VT003", "Sữa tươi không đường", "ml", 32.0, 4000.0, 1000.0, "Sữa", "Đại lý Sữa & Nguyên liệu"),
         SeedVt(1004, "VT004", "Đường cát trắng", "gram", 25.0, 5000.0, 1000.0, "Gia vị"),
         SeedVt(1005, "VT005", "Đá viên tinh khiết", "gram", 2.0, 30000.0, 5000.0, "Đá & Nước"),
-        SeedVt(1006, "VT006", "Trà đen túi lọc", "gói", 1500.0, 200.0, 30.0, "Trà", "Cozy"),
+        SeedVt(1006, "VT006", "Trà đen túi lọc", "gói", 1500.0, 200.0, 30.0, "Trà", "Nhà cung cấp Trà & Thảo mộc"),
         SeedVt(1007, "VT007", "Đào ngâm (hộp)", "gram", 120.0, 3000.0, 500.0, "Trái cây"),
         SeedVt(1008, "VT008", "Siro vải", "ml", 90.0, 2000.0, 300.0, "Siro"),
         SeedVt(1009, "VT009", "Hạt chia", "gram", 150.0, 1000.0, 200.0, "Topping"),
@@ -127,9 +129,9 @@ object LocalKhoService {
         SeedVt(1011, "VT011", "Cam sành tươi", "quả", 4500.0, 60.0, 15.0, "Trái cây"),
         SeedVt(1012, "VT012", "Ly nhựa 500ml", "cái", 900.0, 500.0, 100.0, "Bao bì"),
         SeedVt(1013, "VT013", "Ống hút", "cái", 150.0, 1000.0, 200.0, "Bao bì"),
-        SeedVt(1014, "VT014", "Nước suối Aquafina 500ml", "chai", 5500.0, 48.0, 12.0, "Đồ uống đóng chai", "Suntory PepsiCo"),
-        SeedVt(1015, "VT015", "Bò Húc RedBull", "lon", 10500.0, 24.0, 12.0, "Đồ uống đóng chai"),
-        SeedVt(1016, "VT016", "Revive chanh muối", "chai", 9000.0, 24.0, 12.0, "Đồ uống đóng chai"),
+        SeedVt(1014, "VT014", "Nước suối tinh khiết 500ml", "chai", 5500.0, 48.0, 12.0, "Đồ uống đóng chai", "Đại lý Nước giải khát"),
+        SeedVt(1015, "VT015", "Nước tăng lực lon 250ml", "lon", 10500.0, 24.0, 12.0, "Đồ uống đóng chai"),
+        SeedVt(1016, "VT016", "Nước điện giải chanh muối", "chai", 9000.0, 24.0, 12.0, "Đồ uống đóng chai"),
         SeedVt(1017, "VT017", "Gạo tấm", "gram", 22.0, 10000.0, 2000.0, "Thực phẩm khô"),
         SeedVt(1018, "VT018", "Sườn heo cốt lết", "gram", 140.0, 5000.0, 1000.0, "Thịt"),
         SeedVt(1019, "VT019", "Bún tươi", "gram", 18.0, 5000.0, 1000.0, "Thực phẩm tươi"),
@@ -138,7 +140,7 @@ object LocalKhoService {
         SeedVt(1022, "VT022", "Hướng dương", "gram", 90.0, 2000.0, 400.0, "Đồ ăn vặt"),
         SeedVt(1023, "VT023", "Trứng gà", "quả", 3200.0, 60.0, 20.0, "Thực phẩm tươi"),
         SeedVt(1024, "VT024", "Mì trứng", "gram", 40.0, 3000.0, 500.0, "Thực phẩm khô"),
-        SeedVt(1025, "VT025", "Ống cầu lông Hải Yến", "ống", 195000.0, 20.0, 5.0, "Phụ kiện thể thao")
+        SeedVt(1025, "VT025", "Ống cầu lông thi đấu", "ống", 195000.0, 20.0, 5.0, "Phụ kiện thể thao")
     )
 
     /** Công thức định lượng mẫu: idFood -> danh sách (idVtu, định lượng) */
@@ -366,6 +368,38 @@ object LocalKhoService {
         if (du > 1e-9) consumeLotsFefoInternal(conn, idFood, du)
     }
 
+    /** Hoàn lại số lượng vào lô HSD còn hạn mới nhất khi hủy hóa đơn (tránh lệch số lượng lô) */
+    internal fun restoreLotsOnCancelInternal(conn: SQLiteConnection, idFood: Long, qtyToRestore: Double) {
+        if (idFood <= 0L || qtyToRestore <= 0.0) return
+        var targetPhieuId = 0L
+        var curConLai = 0.0
+        var maxOrigQty = 0.0
+        conn.prepare(
+            """
+            SELECT id_phieu, COALESCE(sl_con_lai, 0), COALESCE(so_luong, 0)
+            FROM phieu_kho
+            WHERE id_food = ? AND loai = 'NHAP' AND han_su_dung != ''
+            ORDER BY han_su_dung DESC, id_phieu DESC
+            LIMIT 1
+            """.trimIndent()
+        ).use { st ->
+            st.bindLong(1, idFood)
+            if (st.step()) {
+                targetPhieuId = st.getLong(0)
+                curConLai = st.getDouble(1)
+                maxOrigQty = st.getDouble(2).coerceAtLeast(0.0)
+            }
+        }
+        if (targetPhieuId > 0L) {
+            val updated = (curConLai + qtyToRestore).let { if (maxOrigQty > 0.0) minOf(it, maxOrigQty) else it }
+            conn.prepare("UPDATE phieu_kho SET sl_con_lai = ? WHERE id_phieu = ?").use { st ->
+                st.bindDouble(1, updated)
+                st.bindLong(2, targetPhieuId)
+                st.step()
+            }
+        }
+    }
+
     /** Tính lại giá vốn món = Σ(định lượng × đơn giá vật tư) và lưu vào mon_dich_vu.gia_von */
     internal fun recalcGiaVonInternal(conn: SQLiteConnection, idFood: Long): Long {
         var tong = 0.0
@@ -457,7 +491,7 @@ object LocalKhoService {
                 }
             }
             if (tenFood.isBlank() || quanLyTon == 0) return@forEach
-            val tonSau = if (OperatingMode.chanBanHetHang) (slTon - qty).coerceAtLeast(0.0) else (slTon - qty)
+            val tonSau = slTon - qty
             conn.prepare("UPDATE mon_dich_vu SET sl_ton = ? WHERE id_food = ?").use { st ->
                 st.bindDouble(1, tonSau)
                 st.bindLong(2, idFood)
@@ -640,6 +674,7 @@ object LocalKhoService {
                         nguoiTao = nguoiTao,
                         idFood = line.idFood
                     )
+                    restoreLotsOnCancelInternal(conn, line.idFood, line.absQty)
                     syncLotsWithStockInternal(conn, line.idFood, tonSau)
                     count++
                 }
@@ -1318,6 +1353,7 @@ object LocalKhoService {
                 var nhapQty: Double = 0.0,
                 var nhapTien: Long = 0L,
                 var banKhoQty: Double = 0.0,
+                var hoanDonQty: Double = 0.0,
                 var xuatKhacQty: Double = 0.0,
                 var kiemKeQty: Double = 0.0,
                 var afterPeriodDelta: Double = 0.0
@@ -1345,7 +1381,7 @@ object LocalKhoService {
                                 m.banKhoQty += abs(sl)
                             }
                             "HOAN_DON" -> {
-                                m.banKhoQty = (m.banKhoQty - abs(sl)).coerceAtLeast(0.0)
+                                m.hoanDonQty += abs(sl)
                             }
                             "XUAT_HUY", "XUAT_NOI_BO", "XUAT_TRA_NCC" -> {
                                 m.xuatKhacQty += abs(sl)
@@ -1361,13 +1397,12 @@ object LocalKhoService {
             mons.map { mon ->
                 val mv = moveMap[mon.idFood] ?: MoveStat()
                 val sd = soldMap[mon.idFood]
-                val slBan = if (mon.coQuanLyTon) mv.banKhoQty else (sd?.qty ?: 0.0)
-                val soldQtyForMoney = sd?.qty ?: slBan
-                val doanhThu = sd?.revenue ?: round(soldQtyForMoney * mon.donGia).toLong()
-                val giaVonBan = sd?.cost ?: round(soldQtyForMoney * mon.giaVon).toLong()
+                val slBan = if (mon.coQuanLyTon) (mv.banKhoQty - mv.hoanDonQty).coerceAtLeast(0.0) else (sd?.qty ?: 0.0)
+                val doanhThu = sd?.revenue ?: 0L
+                val giaVonBan = sd?.cost ?: 0L
                 val tonCuoi = if (mon.coQuanLyTon) (mon.slTon - mv.afterPeriodDelta) else 0.0
                 val tonDau = if (mon.coQuanLyTon) {
-                    tonCuoi - mv.nhapQty + mv.banKhoQty + mv.xuatKhacQty - mv.kiemKeQty
+                    tonCuoi - mv.nhapQty + mv.banKhoQty - mv.hoanDonQty + mv.xuatKhacQty - mv.kiemKeQty
                 } else 0.0
                 val dieuChinhNet = mv.kiemKeQty - mv.xuatKhacQty
 
@@ -1431,6 +1466,7 @@ object LocalKhoService {
 
     /** Thêm / sửa định lượng (nếu nguyên liệu đã có trong món thì cập nhật định lượng mới) */
     suspend fun saveDinhLuong(idFood: Long, idVtu: Long, dinhLuong: Double): Long = LocalSqliteService.dbMutex.withLock {
+        if (dinhLuong <= 0.0) throw Exception("Định lượng nguyên vật liệu phải lớn hơn 0!")
         val conn = LocalSqliteService.getOrOpenConnection()
         var existing = 0L
         conn.prepare("SELECT id_tpm FROM thanh_phan_mon WHERE id_food = ? AND id_vtu = ?").use { st ->
@@ -1512,8 +1548,16 @@ object LocalKhoService {
     suspend fun truKhoTheoDanhSach(items: List<Pair<Long, Double>>, idHdon: Long, tenBan: String): Int =
         LocalSqliteService.dbMutex.withLock {
             val conn = LocalSqliteService.getOrOpenConnection()
-            if (!OperatingMode.dinhLuong) return@withLock 0
-            runCatching { truKhoInternal(conn, items, idHdon, tenBan) }
+            if (!OperatingMode.dinhLuong && !OperatingMode.demTon) return@withLock 0
+            runCatching {
+                var count = 0
+                if (OperatingMode.dinhLuong) count += truKhoInternal(conn, items, idHdon, tenBan)
+                if (OperatingMode.demTon) {
+                    val shopItems = items.filter { (fid, _) -> isDirectStockItemInternal(conn, fid) }
+                    if (shopItems.isNotEmpty()) count += truKhoShopInternal(conn, shopItems, idHdon, tenBan)
+                }
+                count
+            }
                 .onFailure { KitLog.e("LocalKhoService", "Lỗi trừ kho hóa đơn $idHdon", it) }
                 .getOrDefault(0)
         }
@@ -1546,9 +1590,14 @@ object LocalKhoService {
         conn: SQLiteConnection,
         vatTu: List<D_VATTU>,
         thanhPhan: List<D_FOOD_THANHPHAN_MON>,
-        phieuKho: List<D_PHIEU_KHO>
+        phieuKho: List<D_PHIEU_KHO>,
+        replaceExisting: Boolean = true
     ) {
-        clearKhoInternal(conn)
+        if (replaceExisting) {
+            conn.execSQL("DELETE FROM thanh_phan_mon;")
+            conn.execSQL("DELETE FROM phieu_kho;")
+            conn.execSQL("DELETE FROM vat_tu;")
+        }
         vatTu.forEach { v ->
             conn.prepare(
                 """

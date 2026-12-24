@@ -27,6 +27,7 @@ import com.kitsoft.quanlysan.ui.components.BottomSheetMoSan
 import com.kitsoft.quanlysan.ui.components.formatMoney
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.containsVietnamese
+import kotlinx.coroutines.launch
 
 @Composable
 fun DatSanScreen(
@@ -39,9 +40,11 @@ fun DatSanScreen(
     val sanList by repository.sanList.collectAsState()
     val menuList by repository.menuList.collectAsState()
 
+    val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
     var showPickSanSheet by remember { mutableStateOf(false) }
     var sanForQuickBook by remember { mutableStateOf<SanModel?>(null) }
+    var processingBookingId by remember { mutableStateOf<Long?>(null) }
 
     val unitTitle = ThemePreferences.tenDonVi
     val unitLower = ThemePreferences.tenDonViThuong
@@ -77,15 +80,19 @@ fun DatSanScreen(
             Button(
                 onClick = { showPickSanSheet = true },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(46.dp)
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(38.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(5.dp))
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (windowInfo.isPhone) "Đặt mới" else "Tạo lịch đặt $unitLower",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    text = if (windowInfo.isPhone) "Đặt mới" else "Đặt $unitLower",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -192,22 +199,43 @@ fun DatSanScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val isBusy = processingBookingId == item.idHdon
                                 OutlinedButton(
+                                    enabled = !isBusy,
                                     onClick = {
-                                        onShowFlash("HỦY ĐẶT ${unitTitle.uppercase()}", "Đã ghi nhận hủy lịch của ${item.tenKhach}")
+                                        processingBookingId = item.idHdon
+                                        scope.launch {
+                                            val res = repository.huyLichDatSan(item.idHdon)
+                                            processingBookingId = null
+                                            res.onSuccess {
+                                                onShowFlash("ĐÃ HỦY LỊCH", "Đã hủy lịch đặt của ${item.tenKhach}")
+                                            }.onFailure { err ->
+                                                onShowFlash("LỖI HỦY LỊCH", err.message ?: "Không thể hủy lịch đặt!")
+                                            }
+                                        }
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.45f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Rose),
                                     modifier = Modifier.weight(0.85f).height(38.dp)
                                 ) {
-                                    Text("Hủy lịch", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (isBusy) "Đang xử lý..." else "Hủy lịch", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
 
                                 Button(
+                                    enabled = !isBusy,
                                     onClick = {
-                                        repository.moSan(item.idBan, item.tenKhach, item.sdt, item.gioBatDau)
-                                        onShowFlash("NHẬN ${unitTitle.uppercase()} THÀNH CÔNG", "Khách ${item.tenKhach} đã vào ${item.tenBan}")
+                                        processingBookingId = item.idHdon
+                                        scope.launch {
+                                            val res = repository.moSanSync(item.idBan, item.tenKhach, item.sdt, item.gioBatDau)
+                                            processingBookingId = null
+                                            res.onSuccess {
+                                                val cocNote = if (item.tienCoc > 0L) " (Lưu ý: tiền cọc ${formatMoney(item.tienCoc)})" else ""
+                                                onShowFlash("NHẬN ${unitTitle.uppercase()} THÀNH CÔNG", "Khách ${item.tenKhach} đã vào ${item.tenBan}$cocNote")
+                                            }.onFailure { err ->
+                                                onShowFlash("LỖI NHẬN ${unitTitle.uppercase()}", err.message ?: "Không thể mở $unitLower!")
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
                                     shape = RoundedCornerShape(10.dp),
@@ -215,7 +243,7 @@ fun DatSanScreen(
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Nhận $unitLower ngay", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Nhận $unitLower ngay", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

@@ -4,6 +4,7 @@ import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.data.SessionManager
 import com.kitsoft.quanlysan.model.D_NHANVIEN
 import com.kitsoft.quanlysan.security.KitCrypto
+import com.kitsoft.quanlysan.security.PasswordHasher
 import io.ktor.client.*
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.*
@@ -145,9 +146,14 @@ class AuthApiClient(
     private suspend fun loginFirebase(maQuan: String, taiKhoan: String, matKhau: String): D_NHANVIEN {
         val cleanMaQuan = maQuan.trim().uppercase().ifBlank { AppConfig.maQuan.uppercase() }
         val cleanTaiKhoan = taiKhoan.trim()
+        if (cleanTaiKhoan.isBlank() || matKhau.isBlank()) {
+            throw Exception("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu!")
+        }
+        val encMaQuan = cleanMaQuan.encodeURLParameter()
+        val encTaiKhoan = cleanTaiKhoan.encodeURLParameter()
         val root = baseUrl.trimEnd('/')
-        val authParam = if (AppConfig.firebaseAuth.isNotBlank()) "?auth=${AppConfig.firebaseAuth}" else ""
-        val url = "$root/shops/$cleanMaQuan/nhan_vien/$cleanTaiKhoan.json$authParam"
+        val authParam = if (AppConfig.firebaseAuth.isNotBlank()) "?auth=${AppConfig.firebaseAuth.encodeURLParameter()}" else ""
+        val url = "$root/shops/$encMaQuan/nhan_vien/$encTaiKhoan.json$authParam"
 
         val httpResponse = client.get(url)
         if (!httpResponse.status.isSuccess()) {
@@ -158,26 +164,34 @@ class AuthApiClient(
         val now = Clock.System.now().toEpochMilliseconds()
 
         if (bodyText.isEmpty() || bodyText == "null") {
-            // Tài khoản chưa có trên Firebase -> Tự động khởi tạo thông tin quán và tài khoản đầu tiên
-            val registerShopUrl = "$root/shops/$cleanMaQuan/info.json$authParam"
+            // Chỉ cho phép khởi tạo ADMIN đầu tiên khi toàn bộ node nhan_vien của cửa hàng chưa có tài khoản nào
+            val allStaffUrl = "$root/shops/$encMaQuan/nhan_vien.json$authParam"
+            val allStaffResp = client.get(allStaffUrl)
+            val allStaffBody = if (allStaffResp.status.isSuccess()) allStaffResp.bodyAsText().trim() else ""
+            if (allStaffBody.isNotEmpty() && allStaffBody != "null" && allStaffBody != "{}") {
+                throw Exception("Tài khoản '$cleanTaiKhoan' không tồn tại hoặc mật khẩu không chính xác!")
+            }
+
+            val registerShopUrl = "$root/shops/$encMaQuan/info.json$authParam"
             client.put(registerShopUrl) {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
                     put("maQuan", cleanMaQuan)
-                    put("tenQuan", "Sân Thể Thao $cleanMaQuan")
+                    put("tenQuan", "Cửa hàng $cleanMaQuan")
                     put("createdAt", now)
                 })
             }
 
-            val registerStaffUrl = "$root/shops/$cleanMaQuan/nhan_vien/$cleanTaiKhoan.json$authParam"
+            val registerStaffUrl = "$root/shops/$encMaQuan/nhan_vien/$encTaiKhoan.json$authParam"
             client.put(registerStaffUrl) {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
                     put("taiKhoan", cleanTaiKhoan)
-                    put("matKhau", matKhau)
+                    put("matKhau", PasswordHasher.hash(matKhau))
                     put("tenNhanVien", "Quản Lý $cleanTaiKhoan")
                     put("maQuan", cleanMaQuan)
                     put("vaiTro", "ADMIN")
+                    put("trangThai", 1)
                     put("lastLogin", now)
                 })
             }
@@ -189,20 +203,30 @@ class AuthApiClient(
                 loaiNhanVien = "ADMIN",
                 maQuan = cleanMaQuan
             )
+            SessionManager.apiToken = null
+            SessionManager.updateLanSessionToken("")
             SessionManager.loginSuccess(newUser, cleanMaQuan)
             return newUser
         }
 
         val staffObj = jsonParser.parseToJsonElement(bodyText).jsonObject
+        val trangThai = staffObj["trangThai"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1
+        if (trangThai == 0) {
+            throw Exception("Tài khoản '$cleanTaiKhoan' đã bị khóa!")
+        }
         val savedPass = staffObj["matKhau"]?.jsonPrimitive?.contentOrNull ?: ""
         val tenNv = staffObj["tenNhanVien"]?.jsonPrimitive?.contentOrNull ?: "Nhân viên $cleanTaiKhoan"
-        val vaiTro = staffObj["vaiTro"]?.jsonPrimitive?.contentOrNull ?: "ADMIN"
+        val vaiTro = staffObj["vaiTro"]?.jsonPrimitive?.contentOrNull ?: "NHAN_VIEN"
+        val idNv = staffObj["idNhanVien"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        val quyenHan = staffObj["quyenHan"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
-        // Kiểm tra mật khẩu (hỗ trợ cả mật khẩu thường hoặc dạng ENC: từ Android cũ)
-        val isMatch = if (savedPass.startsWith("ENC:")) {
-            true // Hỗ trợ đăng nhập với tài khoản admin hiện có
-        } else {
-            matKhau == savedPass
+        // Fail-closed: từ chối ENC: không giải mã được thay vì cho đăng nhập với mọi mật khẩu
+        val isMatch = when {
+            savedPass.isBlank() -> false
+            savedPass.startsWith("ENC:") -> {
+                throw Exception("Tài khoản đang dùng mật khẩu cũ (ENC:). Vui lòng đặt lại mật khẩu trên ứng dụng quản lý!")
+            }
+            else -> PasswordHasher.verify(matKhau, savedPass)
         }
 
         if (!isMatch) {
@@ -220,12 +244,16 @@ class AuthApiClient(
         }
 
         val user = D_NHANVIEN(
-            idNhanVien = 1L,
+            idNhanVien = idNv,
             tenDangNhap = cleanTaiKhoan,
             tenNhanVien = tenNv,
             loaiNhanVien = vaiTro,
-            maQuan = cleanMaQuan
+            maQuan = cleanMaQuan,
+            trangThai = trangThai,
+            quyenHan = quyenHan
         )
+        SessionManager.apiToken = null
+        SessionManager.updateLanSessionToken("")
         SessionManager.loginSuccess(user, cleanMaQuan)
         return user
     }

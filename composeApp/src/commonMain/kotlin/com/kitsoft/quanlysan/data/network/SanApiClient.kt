@@ -1631,6 +1631,9 @@ class SanApiClient(
                     PosOutbox.flush().getOrElse {
                         throw PosOfflineException("Cần kết nối Wi-Fi tới Máy quầy trước khi thực hiện Tạm thu!")
                     }
+                    if (PosOutbox.lastBatchHadRejections) {
+                        throw Exception("Có thao tác lưu tạm offline bị Máy quầy từ chối (${PosOutbox.lastFlushError}). Vui lòng kiểm tra lại đơn trước khi Tạm thu!")
+                    }
                 }
                 val elem = PosLanClient.call("tamThu", buildJsonObject {
                     put("idBan", idBan)
@@ -1993,6 +1996,9 @@ class SanApiClient(
                 if (PosOutbox.count > 0) {
                     PosOutbox.flush().getOrElse {
                         throw PosOfflineException("Còn ${PosOutbox.count} món lưu tạm chưa đồng bộ được lên Máy quầy. Vui lòng kết nối Wi-Fi trước khi thu tiền!")
+                    }
+                    if (PosOutbox.lastBatchHadRejections) {
+                        throw Exception("Có thao tác lưu tạm offline bị Máy quầy từ chối (${PosOutbox.lastFlushError}). Vui lòng kiểm tra lại hóa đơn trước khi Thu tiền!")
                     }
                 }
                 val skipHostAutoPrint = com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&

@@ -3,6 +3,9 @@
 **/build_admin/
 **/build_portable/
 **/build_apk/
+**/build_msi/
+**/build_msix/
+**/build_msix_staging/
 .gradle/
 .kotlin/
 kotlin-js-store/
@@ -56,4 +59,5 @@ GoogleService-Info.plist
 
 # Internal License Admin Tool & Master Signing Vault (keep local only)
 licenseAdminTool/
+licenseAdminMobile/
 run-license-admin.bat

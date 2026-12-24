@@ -424,7 +424,7 @@ object PosAiKnowledgeCatalog {
                 🔄 **Nâng cấp Mô hình, Chuyển Máy mới & Bản quyền Pro:**
                 • **Chuyển đổi `Shop ↔ Quán Cà phê / Sân bãi`:** Vào **⚙️ Cài đặt** -> bấm **`Đổi Mô hình (Shop ↔ Cafe/Sân)`**. Hệ thống tự sao lưu, giữ nguyên 100% hóa đơn lịch sử và ánh xạ tồn kho hàng sẵn có sang Vật tư 1-1!
                 • **Chuyển dữ liệu sang Máy tính mới qua Wi-Fi:** Vào **Sao lưu & Đồng bộ** -> tab **`🔄 Chuyển máy mới`**, nhập **IP + Mã PIN 6 số** của máy cũ rồi bấm **`⚡ KÉO TOÀN BỘ DỮ LIỆU SANG MÁY NÀY`**.
-                • **Kích hoạt / Chuyển Bản quyền Pro:** Vào **⚙️ Cài đặt** -> **`🔑 Bản quyền & Máy con`** để copy Mã máy CPU (`KSPOS-...`), dán Key hoặc chọn file `.klic` (Gói Tháng / Năm / Vĩnh viễn).
+                • **Đồng bộ Tài khoản & Chuyển phiên sang thiết bị mới:** Vào **⚙️ Cài đặt** -> **`🔑 Tài khoản & Thiết bị`** để bấm **Đồng bộ** hoặc xác nhận **Chuyển sang máy này** bằng tài khoản Email / Số điện thoại của cửa hàng.
             """.trimIndent(),
             quickAction = AiQuickAction("NAV_CAI_DAT", "👉 Mở Cài đặt Nâng cấp & Bản quyền", "CAI_DAT")
         ),
@@ -496,51 +496,51 @@ object PosAiKnowledgeCatalog {
         ),
         PosKnowledgeEntry(
             id = "KB_SO_SANH_FREE_VA_PRO",
-            category = "Bản quyền Free • Trial • Pro",
-            title = "Quyền lợi khi dùng Miễn phí (Free), Dùng thử 14 ngày & Mua gói Pro trả tiền",
+            category = "Tài khoản & Thiết bị",
+            title = "Quyền lợi Tài khoản cửa hàng đã đồng bộ & Kết nối Máy con nội bộ",
             sampleQuestions = listOf(
-                "Nếu tôi mua gói Pro hay bản trả tiền thì được gì?",
-                "Nếu tôi xài bản miễn phí (Free) thì được gì?",
-                "Gói Free khác gì so với gói Pro?"
+                "Quyền lợi tài khoản & Kết nối máy con là gì?",
+                "Ứng dụng có chứa quảng cáo không?",
+                "Chế độ cơ bản khác gì tài khoản đã đồng bộ đầy đủ?"
             ),
             phraseKeywords = listOf(
-                "mua goi pro", "ban tra tien", "goi pro duoc gi", "mua pro duoc gi",
+                "quyen loi tai khoan", "goi pro duoc gi", "mua goi pro", "ban tra tien",
                 "xai free", "xai mien phi", "ban mien phi", "dung free", "mien phi duoc gi",
-                "xai thi duoc gi", "so sanh free va pro", "quang cao", "10 hoa don", "dung thu 14 ngay"
+                "xai thi duoc gi", "so sanh free va pro", "quang cao", "10 hoa don", "ket noi may con"
             ),
             answerMarkdown = """
-                👑 **So sánh quyền lợi Dùng thử, Bản Free và Gói Pro trả tiền:**
-                • **🚀 Dùng thử Pro (14 ngày đầu - khi bật chương trình dùng thử):** Miễn phí 14 ngày đầy đủ tính năng Pro (**1 Máy chủ + 2 Máy con**, không giới hạn hóa đơn/ngày, không quảng cáo).
-                • **🌱 Bản Miễn phí (`Free`):** Dùng miễn phí không giới hạn số ngày cho cửa hàng nhỏ với giới hạn tối đa **10 hóa đơn thanh toán/ngày** và có **banner quảng cáo**.
-                • **👑 Gói Pro trả tiền (Tháng / 6 Tháng / Năm / Vĩnh viễn):**
-                  1. **Không giới hạn số hóa đơn/ngày** và **tắt hoàn toàn quảng cáo**.
-                  2. **Kết nối nhiều máy con:** Mặc định **1 Máy chủ + 2 Máy con** (có thể mở rộng lên *N máy con* theo nhu cầu quán).
-                  3. **Đầy đủ nghiệp vụ nâng cao:** Kho Xuất - Nhập - Tồn & định lượng (`KHO_XNT`), Giá vốn & Báo cáo Lợi nhuận ròng (`CHI_PHI_LOI_NHUAN`), Đồng bộ Cloud (`CLOUD_SYNC`), đủ 3 mô hình (*Cafe/Quán ăn, Sân thể thao, Shop bán lẻ*) và hỗ trợ tự chuyển bản quyền qua tài khoản Email/SĐT khi đổi máy.
+                🔑 **Quyền lợi Tài khoản Cửa hàng & Cam kết Không Quảng Cáo:**
+                • **✅ Cam kết giao diện sạch:** Phần mềm hoàn toàn **không chứa quảng cáo** ở mọi chế độ sử dụng.
+                • **👑 Tài khoản cửa hàng đã đồng bộ đầy đủ:**
+                  1. **Không giới hạn số hóa đơn/ngày**, bán hàng liên tục mọi khung giờ cao điểm.
+                  2. **Kết nối nhiều máy con nội bộ:** Hỗ trợ **Máy tính chủ + các Điện thoại nhân viên** đồng bộ qua Wi-Fi LAN.
+                  3. **Đầy đủ nghiệp vụ nâng cao:** 6 mô hình kinh doanh, Kho Xuất - Nhập - Tồn & định lượng (`KHO_XNT`), Giá vốn & Báo cáo Lợi nhuận ròng (`CHI_PHI_LOI_NHUAN`) và hỗ trợ chuyển phiên thiết bị qua tài khoản Email/SĐT.
+                • **🌱 Chế độ Cơ bản (chưa đồng bộ gói mở rộng):** Dùng cục bộ Offline trên 1 thiết bị độc lập, không quảng cáo, tối đa **10 hóa đơn thanh toán/ngày**.
             """.trimIndent(),
-            quickAction = AiQuickAction("DIALOG_LICENSE", "🔑 Mở Kích hoạt & Xem gói Pro", ""),
-            extraQuickActions = listOf(AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Bản quyền", "CAI_DAT"))
+            quickAction = AiQuickAction("DIALOG_LICENSE", "🔑 Mở Tài khoản & Thiết bị", ""),
+            extraQuickActions = listOf(AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Hệ thống", "CAI_DAT"))
         ),
         PosKnowledgeEntry(
             id = "KB_KIEM_TRA_BAN_QUYEN_PHIEN_BAN",
-            category = "Bản quyền & Phiên bản",
-            title = "Kiểm tra Bản quyền còn bao nhiêu ngày & Đang xài Phiên bản gì",
+            category = "Tài khoản & Phiên bản",
+            title = "Kiểm tra Thời hạn sử dụng Tài khoản & Phiên bản phần mềm đang dùng",
             sampleQuestions = listOf(
-                "Bản quyền tui còn bao nhiêu ngày?",
+                "Tài khoản còn bao nhiêu ngày sử dụng?",
                 "Tôi đang xài phiên bản gì?",
-                "Gói Pro của tôi khi nào hết hạn?"
+                "Thời hạn tài khoản của tôi khi nào hết hạn?"
             ),
             phraseKeywords = listOf(
                 "ban quyen con bao nhieu ngay", "ban quyen toi con bao nhieu ngay",
-                "con bao nhieu ngay", "con may ngay", "han ban quyen", "khi nao het han",
-                "toi dang xai phien ban gi", "dang dung phien ban gi", "phien ban hien tai",
-                "kiem tra ban quyen", "kiem tra phien ban"
+                "tai khoan con bao nhieu ngay", "con bao nhieu ngay", "con may ngay",
+                "han ban quyen", "khi nao het han", "toi dang xai phien ban gi",
+                "dang dung phien ban gi", "phien ban hien tai", "kiem tra ban quyen", "kiem tra phien ban"
             ),
             answerMarkdown = """
-                🔑 **Kiểm tra Thời hạn Bản quyền & Phiên bản đang dùng:**
-                • Bạn chỉ cần hỏi trực tiếp trong Chatbot: *"Bản quyền tui còn bao nhiêu ngày?"* hoặc *"Tôi đang xài phiên bản gì?"* để AI đọc trực tiếp trạng thái thực tế trên máy (**Số hiệu phiên bản `vX.Y.Z`**, **Gói `Free` hay `Pro`**, **Số ngày bản quyền còn lại / Ngày hết hạn**, hoặc **số hóa đơn miễn phí còn lại trong ngày**).
-                • Bạn cũng có thể bấm nút **`🔑 Xem Bản quyền`** bên dưới để đăng nhập tài khoản Email/SĐT, gửi đăng ký nâng cấp Pro hoặc đồng bộ gia hạn.
+                🔑 **Kiểm tra Thời hạn Tài khoản & Phiên bản đang dùng:**
+                • Bạn chỉ cần hỏi trực tiếp trong Chatbot: *"Tài khoản còn bao nhiêu ngày sử dụng?"* hoặc *"Tôi đang xài phiên bản gì?"* để AI đọc trực tiếp trạng thái thực tế trên máy (**Số hiệu phiên bản `vX.Y.Z`**, **Trạng thái gói đang đồng bộ** và **Số ngày sử dụng còn lại**).
+                • Bạn cũng có thể bấm nút **`🔑 Mở Tài khoản & Thiết bị`** bên dưới để đồng bộ trạng thái tài khoản hoặc chuyển phiên sang thiết bị mới.
             """.trimIndent(),
-            quickAction = AiQuickAction("DIALOG_LICENSE", "🔑 Xem / Đăng ký Bản quyền Pro", ""),
+            quickAction = AiQuickAction("DIALOG_LICENSE", "🔑 Mở Tài khoản & Thiết bị", ""),
             extraQuickActions = listOf(AiQuickAction("DIALOG_APP_UPDATE", "🔄 Kiểm tra cập nhật phiên bản", ""))
         ),
         PosKnowledgeEntry(

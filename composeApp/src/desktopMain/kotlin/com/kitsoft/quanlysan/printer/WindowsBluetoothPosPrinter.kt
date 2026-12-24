@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Giao tiếp trực tiếp với máy in nhiệt Bluetooth POS 58mm / POS 80mm (Sunphor 58, Xprinter, PT-210, MTP, HPRT, Zywell...)
+ * Giao tiếp trực tiếp với máy in nhiệt Bluetooth POS 58mm / POS 80mm (K58, K80, PT-210, MTP, RPP...)
  * đã ghép đôi (Paired) trên Windows 10 / Windows 11 mà KHÔNG cần cài đặt Driver Print Spooler phức tạp:
  *
  * 1. Quét tức thì (< 1ms) danh sách thiết bị Bluetooth đã ghép đôi qua `BluetoothApis.dll` (`BluetoothFindFirstDevice`),
@@ -44,8 +44,8 @@ internal object WindowsBluetoothPosPrinter {
     )
 
     private val PRINTER_NAME_HINTS = listOf(
-        "sunphor", "pos", "print", "xp-", "xprinter", "mpt", "mtp", "pt-", "rpp",
-        "hprt", "zywell", "gprinter", "rongta", "goojprt", "58", "80", "thermal", "spp"
+        "pos", "print", "xp-", "xp58", "xp80", "mpt", "mtp", "pt-", "rpp",
+        "k58", "k80", "58", "80", "thermal", "receipt", "spp"
     )
 
     // GUID chuẩn của Bluetooth Serial Port Profile (SPP): 00001101-0000-1000-8000-00805F9B34FB (định dạng mixed-endian của Windows GUID)

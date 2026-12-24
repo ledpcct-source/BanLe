@@ -54,7 +54,9 @@ import com.kitsoft.quanlysan.ui.components.DialogSuaGiaMon
 import com.kitsoft.quanlysan.ui.components.DialogThemMonDichVu
 import com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation
 import com.kitsoft.quanlysan.ui.components.buildSmartPriceCompletions
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoney
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoneyDots
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
@@ -449,7 +451,6 @@ fun ChiBanHangScreen(
             try {
                 val targetBan = walkInSan ?: repository.ensureWalkInTable().getOrNull()
                 if (targetBan == null) {
-                    repository.updateChiBanHangCart(emptyMap())
                     onShowFlash("LỖI KHỞI TẠO", "Không tìm thấy bàn mặc định Khách vãng lai!")
                     return@launch
                 }
@@ -468,7 +469,6 @@ fun ChiBanHangScreen(
                         onShowFlash("ĐÃ MỞ BÁN", "Sẵn sàng lên đơn cho '${targetBan.tenBan}'!")
                     }
                 } else {
-                    repository.updateChiBanHangCart(emptyMap())
                     onShowFlash("LỖI MỞ BÁN", res.exceptionOrNull()?.message ?: "Không thể mở bán!")
                 }
             } finally {
@@ -566,7 +566,8 @@ fun ChiBanHangScreen(
             loiChao = buildReceiptGreeting(),
             logoPath = ShopPreferences.shopLogoPath,
             isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-            paperFormatCode = activeFmt.code
+            paperFormatCode = activeFmt.code,
+            maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.code
         )
     }
 
@@ -605,7 +606,8 @@ fun ChiBanHangScreen(
             loiChao = buildReceiptGreeting(),
             logoPath = ShopPreferences.shopLogoPath,
             isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-            paperFormatCode = activeFmt.code
+            paperFormatCode = activeFmt.code,
+            maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.code
         )
     }
 
@@ -1205,6 +1207,7 @@ fun ChiBanHangScreen(
             }
             if (VoiceOrderPlatform.isSupported) {
                 showManualVoiceBar = true
+                com.kitsoft.quanlysan.voice.VoicePlatformBridge.updateCatalogHotwordsHint(menuList)
                 VoiceOrderPlatform.startContinuousListening { utterance ->
                     latestVoiceHandler(utterance)
                 }
@@ -2537,10 +2540,110 @@ fun ChiBanHangScreen(
             currentDonGia = target.donGia,
             defaultDonGia = catalogGia,
             isFixedCatalogPrice = isSettingFixedPrice,
+            editingFoodId = target.idFood,
+            catalogCandidates = menuList,
+            onMapToCatalogMon = { selectedMon ->
+                editingPriceMon = null
+                val learnRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.upsertPhraseCorrection(
+                    wrongPhrase = target.tenFood,
+                    correctPhrase = selectedMon.tenFood
+                )
+                repository.mutateChiBanHangCart { curr ->
+                    val next = curr.toMutableMap()
+                    val movedQty = (next.remove(target.idFood) ?: qty).coerceAtLeast(1)
+                    next[selectedMon.idFood] = (next[selectedMon.idFood] ?: 0) + movedQty
+                    next
+                }
+                repository.mutateChiBanHangPrices { curr ->
+                    val next = curr.toMutableMap()
+                    next.remove(target.idFood)
+                    if (selectedMon.isGiaDong && !next.containsKey(selectedMon.idFood)) {
+                        next[selectedMon.idFood] = selectedMon.donGia
+                    }
+                    next
+                }
+                lastVoiceOrderedMonId = selectedMon.idFood
+                voiceLogs = voiceLogs.map { chip ->
+                    if (chip.idFood == target.idFood) {
+                        chip.copy(
+                            idFood = selectedMon.idFood,
+                            text = "🧠 \"${target.tenFood}\" ➔ +$qty ${selectedMon.tenFood}",
+                            isAutoCreated = false
+                        )
+                    } else chip
+                }
+                scope.launch {
+                    if (daChotTinhTien && walkInSan != null) {
+                        val initialServerMap = serverItems.filter { !it.isKhuyenMaiLine }.mapNotNull { ct ->
+                            val fid = if (ct.idFood > 0) ct.idFood else ct.idHdct
+                            if (fid > 0) fid to ct.soLuongInt else null
+                        }.toMap()
+                        val latestCatalog = repository.menuList.value.ifEmpty { menuList }
+                        repository.capNhatChiTietMon(
+                            idBan = walkInSan.idBan,
+                            selectedQuantities = repository.chiBanHangCart.value,
+                            initialQuantities = initialServerMap,
+                            serverChiTietMon = serverItems,
+                            menuList = latestCatalog,
+                            customPrices = repository.chiBanHangPrices.value
+                        ).onSuccess {
+                            syncFromServerDetail(walkInSan.idBan)
+                        }
+                    }
+                    // Dọn sạch món tạm 0đ vừa bị tạo nhầm khỏi danh mục Thực đơn để không làm bẩn menu quán
+                    if (catalogMon != null && catalogMon.donGia == 0L && !catalogMon.isGiaDong &&
+                        catalogMon.idFood != selectedMon.idFood && canManageCatalog
+                    ) {
+                        repository.xoaMonDichVu(catalogMon.idFood)
+                    }
+                    onShowFlash(
+                        if (learnRes?.syncedToDevRepoJson == true) "🧠 ĐÃ HỌC & GHI FILE JSON DỰ ÁN" else "🧠 ĐÃ GÁN MÓN & HỌC TỪ ĐIỂN",
+                        "Lần sau đọc \"${target.tenFood}\" sẽ nhận ngay ${selectedMon.tenFood} (${formatMoney(selectedMon.donGia)})"
+                    )
+                }
+            },
+            onReportWrongRecognition = if ((catalogGia == 0L || target.donGia == 0L) && !(catalogMon?.isGiaDong ?: target.isGiaDong)) {
+                {
+                    editingPriceMon = null
+                    val wrongName = target.tenFood
+                    val wrongId = target.idFood
+                    val rejectRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.addRejectedPhrase(wrongName)
+
+                    // 1. Gỡ ngay khỏi danh sách món đã chọn trên đơn hiện tại
+                    repository.mutateChiBanHangCart { curr -> curr - wrongId }
+                    repository.mutateChiBanHangPrices { curr -> curr - wrongId }
+                    if (lastVoiceOrderedMonId == wrongId) lastVoiceOrderedMonId = 0L
+                    voiceLogs = voiceLogs.filterNot { it.idFood == wrongId }
+
+                    scope.launch {
+                        // 2. Nếu đơn đã từng lưu tạm lên bảng chi_tiet_mon thì xóa dòng đó trước để mở khóa xóa Thực đơn
+                        if (walkInSan != null) {
+                            val savedCt = serverItems.firstOrNull { !it.isKhuyenMaiLine && it.idFood == wrongId }
+                            if (savedCt != null) {
+                                repository.xoaMon(
+                                    idHdCt = savedCt.idHdct,
+                                    idHdon = savedCt.idHdon,
+                                    idBan = walkInSan.idBan,
+                                    idFood = wrongId
+                                )
+                                syncFromServerDetail(walkInSan.idBan)
+                            }
+                        }
+                        // 3. Xóa luôn món nhận diện sai khỏi danh sách Thực đơn của quán
+                        if (wrongId > 0L && canManageCatalog) {
+                            repository.xoaMonDichVu(wrongId)
+                        }
+                        onShowFlash(
+                            if (rejectRes?.syncedToDevRepoJson == true) "🚫 ĐÃ CHẶN VÀO JSON & XÓA MÓN" else "🚫 ĐÃ BÁO SAI & XÓA MÓN",
+                            "Đã xóa \"$wrongName\" khỏi đơn + Thực đơn và đưa vào nhóm từ sai"
+                        )
+                    }
+                }
+            } else null,
             onDismiss = { editingPriceMon = null },
             onConfirm = { newGia ->
                 editingPriceMon = null
-                if (catalogMon != null && newGia > 0L && canManageCatalog) {
+                if (catalogMon != null && !catalogMon.isGiaDong && newGia > 0L && canManageCatalog) {
                     val isFixedUpdate = !catalogMon.isGiaDong
                     repository.mutateChiBanHangPrices { it + (target.idFood to newGia) }
                     scope.launch {
@@ -2596,45 +2699,28 @@ fun ChiBanHangScreen(
 
     if (showCloseEmptyInvoiceDialog && walkInSan != null) {
         val targetBan = walkInSan
-        AlertDialog(
-            onDismissRequest = { showCloseEmptyInvoiceDialog = false },
-            title = { Text("Đóng hóa đơn (Chưa có món)?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "Hóa đơn của '${targetBan.tenBan}' hiện chưa có món nào. Đóng hóa đơn này (KHÔNG đưa vào doanh thu)?",
-                    fontSize = 13.5.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCloseEmptyInvoiceDialog = false
-                        isProcessing = true
-                        scope.launch {
-                            try {
-                                val res = repository.huyMoSan(targetBan.idBan)
-                                if (res.isSuccess) {
-                                    daChotTinhTien = false
-                                    serverItems = emptyList()
-                                    selectedKmId = 0L
-                                    repository.updateChiBanHangCart(emptyMap())
-                                    onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Đã đóng hóa đơn trống của '${targetBan.tenBan}' (không đưa vào doanh thu).")
-                                } else {
-                                    onShowFlash("KHÔNG THỂ ĐÓNG", res.exceptionOrNull()?.message ?: "Có lỗi xảy ra!")
-                                }
-                            } finally {
-                                isProcessing = false
-                            }
+        EmptyInvoiceCloseDialog(
+            targetName = targetBan.tenBan,
+            isBusy = isProcessing,
+            onDismiss = { showCloseEmptyInvoiceDialog = false },
+            onConfirmClose = {
+                showCloseEmptyInvoiceDialog = false
+                isProcessing = true
+                scope.launch {
+                    try {
+                        val res = repository.huyMoSan(targetBan.idBan)
+                        if (res.isSuccess) {
+                            daChotTinhTien = false
+                            serverItems = emptyList()
+                            selectedKmId = 0L
+                            repository.updateChiBanHangCart(emptyMap())
+                            onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Đã đóng hóa đơn trống của '${targetBan.tenBan}' (không đưa vào doanh thu).")
+                        } else {
+                            onShowFlash("KHÔNG THỂ ĐÓNG", res.exceptionOrNull()?.message ?: "Có lỗi xảy ra!")
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose)
-                ) {
-                    Text("Đóng (không tính DT)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showCloseEmptyInvoiceDialog = false }) {
-                    Text("Quay lại", maxLines = 1, softWrap = false)
+                    } finally {
+                        isProcessing = false
+                    }
                 }
             }
         )
@@ -2856,7 +2942,7 @@ private fun ChiBanHangMenuTablePane(
                         .fillMaxWidth()
                         .smartphoneVerticalDrag(menuListState)
                 ) {
-                    itemsIndexed(menuList, key = { idx, it -> "${it.idFood}_$idx" }) { _, mon ->
+                    itemsIndexed(menuList, key = { _, it -> it.idFood }) { _, mon ->
                         val qty = cartQuantities[mon.idFood] ?: 0
                         val interactionSource = remember { MutableInteractionSource() }
                         val isHovered by interactionSource.collectIsHoveredAsState()

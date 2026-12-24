@@ -274,7 +274,7 @@ object ServerConfigSync {
                     }
                 }
 
-                PosChangeBus.bump(PosChangeBus.SCOPE_CONFIG, remote = false)
+                PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
             }
 
             val elapsed = Clock.System.now().toEpochMilliseconds() - startedAt
@@ -376,7 +376,7 @@ object ServerConfigSync {
                 OperatingMode.applySnapshotInMemory(targetSnap)
                 runBoundedOnWorker(timeoutMs) {
                     OperatingMode.persistSnapshot(targetSnap)
-                    PosChangeBus.bump(PosChangeBus.SCOPE_CONFIG, remote = false)
+                    PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
                 }
                 if (onSuccess != null) {
                     withContext(Dispatchers.Main) {
@@ -472,7 +472,7 @@ object ServerConfigSync {
                     runCatching { KhoRepository.refreshAll() }
                 }
 
-                PosChangeBus.bump(PosChangeBus.SCOPE_CONFIG, remote = false)
+                PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
                 finalStats
             }
 

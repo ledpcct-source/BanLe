@@ -41,9 +41,10 @@ fun DialogHuyMon(
     onDismiss: () -> Unit,
     onConfirm: (lyDoHuy: String, soLuongHuy: Double) -> Unit
 ) {
-    val maxQty = soLuong.coerceAtLeast(1.0)
+    val maxQty = soLuong.coerceAtLeast(0.0)
+    val minQty = if (maxQty >= 1.0) 1.0 else maxQty
     var cancelQty by remember(tenFood, soLuong, defaultCancelQty) {
-        mutableStateOf(defaultCancelQty.coerceIn(1.0.coerceAtMost(maxQty), maxQty))
+        mutableStateOf(defaultCancelQty.coerceIn(minQty, maxQty))
     }
     var lyDo by remember(tenFood) { mutableStateOf("") }
     var showBlankReasonError by remember(tenFood) { mutableStateOf(false) }

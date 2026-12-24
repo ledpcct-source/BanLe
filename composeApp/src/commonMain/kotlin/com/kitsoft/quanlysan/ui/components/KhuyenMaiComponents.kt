@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 private val QUICK_PERCENTS = listOf(5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0)
+private val QUICK_CASH_VOUCHERS = listOf(20_000L, 50_000L, 100_000L, 200_000L, 500_000L)
 private val THU_OPTIONS = listOf(
     "2" to "T2",
     "3" to "T3",
@@ -55,7 +56,7 @@ private val THU_OPTIONS = listOf(
  * Tab Quản lý Chương trình Khuyến mãi dạng Master-Detail:
  *  - Cột trái: Danh sách Chương trình Khuyến mãi (lịch Thứ áp dụng, thời hạn, số lượt đã dùng / còn lại).
  *  - Cột phải: Danh sách Món áp dụng của CTKM đang chọn, cho phép gán % giảm riêng từng món / nhóm món
- *    (VD: Rượu bia 5%, Món ăn 10% ngay trong cùng 1 chương trình khuyến mãi).
+ *    (VD: Đồ uống 5%, Món ăn 10% ngay trong cùng 1 chương trình khuyến mãi).
  */
 @Composable
 fun KhuyenMaiTabContent(
@@ -235,7 +236,7 @@ fun KhuyenMaiTabContent(
                         EmptyStateView(
                             emoji = "🎁",
                             title = if (kmList.isEmpty()) "Chưa có chương trình khuyến mãi" else "Không tìm thấy CTKM phù hợp",
-                            subtitle = "Bấm '+ Thêm KM' để tạo chương trình rồi gán % giảm riêng cho từng món (VD: Rượu bia 5%, Món ăn 10%)."
+                            subtitle = "Bấm '+ Thêm KM' để tạo chương trình rồi gán % giảm riêng cho từng món (VD: Đồ uống 5%, Món ăn 10%)."
                         )
                     }
                 } else {
@@ -712,7 +713,7 @@ private fun KhuyenMaiDishDetailPane(
                 EmptyStateView(
                     emoji = "👈",
                     title = "Chọn một chương trình khuyến mãi bên trái",
-                    subtitle = "Hoặc tạo mới để cấu hình % giảm riêng cho từng món (VD: Rượu bia 5%, Món ăn 10%)."
+                    subtitle = "Hoặc tạo mới để cấu hình % giảm riêng cho từng món (VD: Đồ uống 5%, Món ăn 10%)."
                 )
             }
             return@Surface
@@ -1168,6 +1169,31 @@ private fun KhuyenMaiDishDetailPane(
                         }
                     }
                 }
+            } else if (selectedKm.isGiamTienHoaDon) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("🎟️", fontSize = 30.sp)
+                        Text(
+                            text = "Phiếu giảm ${formatTien(selectedKm.giaTri)} / hóa đơn",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = PosColors.Emerald,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Áp trực tiếp lên tổng hóa đơn (tiền giờ + món), không cần gán món lẻ.",
+                            fontSize = 12.5.sp,
+                            color = PosColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             } else {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1214,6 +1240,14 @@ private fun DialogThemSuaKhuyenMai(
     val scope = rememberCoroutineScope()
     var tenKm by remember { mutableStateOf(editing?.tenKm ?: "") }
     var maKm by remember { mutableStateOf(editing?.maKm ?: "") }
+    var loaiGiam by remember { mutableStateOf(if (editing?.isGiamTienHoaDon == true) "SO_TIEN" else "PHAN_TRAM") }
+    val isCashVoucher = loaiGiam == "SO_TIEN"
+    var soTienGiamText by remember {
+        mutableStateOf(
+            if (editing?.isGiamTienHoaDon == true && editing.giaTri > 0.0) editing.giaTri.roundToLong().toString()
+            else "50000"
+        )
+    }
     var ptMacDinhText by remember {
         mutableStateOf(
             editing?.effectiveDefaultPercent?.let { if (it > 0.0) formatPhanTramKm(it) else "10" } ?: "10"
@@ -1265,10 +1299,18 @@ private fun DialogThemSuaKhuyenMai(
             localError = "Vui lòng nhập tên chương trình khuyến mãi!"
             return
         }
+        val cashVal = soTienGiamText.filter { it.isDigit() }.take(10).toLongOrNull() ?: 0L
         val ptVal = ptMacDinhText.toSoDouble() ?: 0.0
-        if (ptVal <= 0.0 || ptVal > 100.0) {
-            localError = "Phần trăm mặc định phải từ 0.5% đến 100%!"
-            return
+        if (isCashVoucher) {
+            if (cashVal <= 0L) {
+                localError = "Vui lòng nhập số tiền giảm lớn hơn 0 đ (VD: 50000, 100000)!"
+                return
+            }
+        } else {
+            if (ptVal <= 0.0 || ptVal > 100.0) {
+                localError = "Phần trăm mặc định phải từ 0.5% đến 100%!"
+                return
+            }
         }
         if (selectedThu.isEmpty()) {
             localError = "Vui lòng chọn ít nhất 1 ngày trong tuần!"
@@ -1284,7 +1326,7 @@ private fun DialogThemSuaKhuyenMai(
             localError = "Ngày kết thúc không được nhỏ hơn ngày bắt đầu!"
             return
         }
-        val maxLuot = if (gioiHanLuot) (soLuotToiDaText.toIntOrNull() ?: 0) else 0
+        val maxLuot = if (gioiHanLuot) (soLuotToiDaText.filter { it.isDigit() }.take(7).toIntOrNull() ?: 0) else 0
         if (gioiHanLuot && maxLuot <= 0) {
             localError = "Vui lòng nhập số lượt tối đa lớn hơn 0 (hoặc tắt giới hạn lượt)!"
             return
@@ -1298,6 +1340,7 @@ private fun DialogThemSuaKhuyenMai(
 
         localError = null
         isSaving = true
+        val effectiveOpenAssign = openAssignAfter && !isCashVoucher
         scope.launch {
             val kmObj = D_KHUYEN_MAI(
                 idKm = editing?.idKm ?: 0L,
@@ -1307,16 +1350,19 @@ private fun DialogThemSuaKhuyenMai(
                 ngayKetThuc = ktIso,
                 khongThoiHan = if (khongThoiHan) 1 else 0,
                 thuApDung = thuStr,
-                phanTramMacDinh = ptVal,
+                phanTramMacDinh = if (isCashVoucher) 0.0 else ptVal,
                 soLuotToiDa = maxLuot,
                 soLuotDaDung = editing?.soLuotDaDung ?: 0,
-                donToiThieu = donToiThieuText.toLongOrNull() ?: 0L,
+                donToiThieu = donToiThieuText.filter { it.isDigit() }.take(12).toLongOrNull() ?: 0L,
                 trangThai = if (trangThaiBat) 1 else 0,
                 ghiChu = ghiChu.trim(),
-                soMonApDung = editing?.soMonApDung ?: 0,
-                chiTietMon = editing?.chiTietMon ?: emptyList()
+                soMonApDung = if (isCashVoucher) 0 else (editing?.soMonApDung ?: 0),
+                chiTietMon = if (isCashVoucher) emptyList() else (editing?.chiTietMon ?: emptyList()),
+                loaiGiam = loaiGiam,
+                giaTri = if (isCashVoucher) cashVal.toDouble() else ptVal,
+                phamVi = if (isCashVoucher) "TOAN_DON" else "THEO_MON"
             )
-            onSave(kmObj, openAssignAfter)
+            onSave(kmObj, effectiveOpenAssign)
             isSaving = false
         }
     }
@@ -1382,46 +1428,124 @@ private fun DialogThemSuaKhuyenMai(
                         value = tenKm,
                         onValueChange = { tenKm = it },
                         label = { Text("Tên chương trình khuyến mãi *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        placeholder = { Text("VD: Khuyến mãi Bia 5% - Món ăn 10%", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = {
+                            Text(
+                                if (isCashVoucher) "VD: Phiếu giảm 50k khách quen" else "VD: Khuyến mãi Đồ uống 5% - Món ăn 10%",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { loaiGiam = "PHAN_TRAM" },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (!isCashVoucher) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(
+                                if (!isCashVoucher) 1.5.dp else 1.dp,
+                                if (!isCashVoucher) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "🏷️ Giảm % theo món",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (!isCashVoucher) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { loaiGiam = "SO_TIEN" },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isCashVoucher) PosColors.Emerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(
+                                if (isCashVoucher) 1.5.dp else 1.dp,
+                                if (isCashVoucher) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "🎟️ Phiếu giảm tiền (HĐ)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCashVoucher) PosColors.Emerald else PosColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
 
                     if (isCompact) {
                         OutlinedTextField(
                             value = maKm,
                             onValueChange = { maKm = it.uppercase() },
                             label = { Text("Mã KM (tự sinh nếu trống)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            placeholder = { Text("VD: KMCUOI_TUAN") },
+                            placeholder = { Text(if (isCashVoucher) "VD: GIAM50K" else "VD: KMCUOI_TUAN") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
-                            value = ptMacDinhText,
-                            onValueChange = { ptMacDinhText = filterDecimalInput(it) },
-                            label = { Text("% Mặc định gợi ý *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (isCashVoucher) {
                             OutlinedTextField(
-                                value = maKm,
-                                onValueChange = { maKm = it.uppercase() },
-                                label = { Text("Mã KM (tự sinh nếu trống)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                placeholder = { Text("VD: KMCUOI_TUAN") },
+                                value = soTienGiamText,
+                                onValueChange = { soTienGiamText = it.filter { c -> c.isDigit() }.take(10) },
+                                label = { Text("Số tiền giảm / hóa đơn (đ) *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             )
+                        } else {
                             OutlinedTextField(
                                 value = ptMacDinhText,
                                 onValueChange = { ptMacDinhText = filterDecimalInput(it) },
                                 label = { Text("% Mặc định gợi ý *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = maKm,
+                                onValueChange = { maKm = it.uppercase() },
+                                label = { Text("Mã KM (tự sinh nếu trống)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                placeholder = { Text(if (isCashVoucher) "VD: GIAM50K" else "VD: KMCUOI_TUAN") },
+                                singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (isCashVoucher) {
+                                OutlinedTextField(
+                                    value = soTienGiamText,
+                                    onValueChange = { soTienGiamText = it.filter { c -> c.isDigit() }.take(10) },
+                                    label = { Text("Số tiền giảm / hóa đơn (đ) *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                OutlinedTextField(
+                                    value = ptMacDinhText,
+                                    onValueChange = { ptMacDinhText = filterDecimalInput(it) },
+                                    label = { Text("% Mặc định gợi ý *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -1430,15 +1554,28 @@ private fun DialogThemSuaKhuyenMai(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Chọn nhanh %:", fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
-                        QUICK_PERCENTS.forEach { p ->
-                            val lbl = formatPhanTramKm(p)
-                            FilterPill(
-                                label = "-$lbl%",
-                                selected = ptMacDinhText == lbl,
-                                color = PosColors.Emerald,
-                                onClick = { ptMacDinhText = lbl }
-                            )
+                        if (isCashVoucher) {
+                            Text("Chọn nhanh:", fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
+                            QUICK_CASH_VOUCHERS.forEach { amt ->
+                                val raw = amt.toString()
+                                FilterPill(
+                                    label = "-${amt / 1000L}k",
+                                    selected = soTienGiamText == raw,
+                                    color = PosColors.Emerald,
+                                    onClick = { soTienGiamText = raw }
+                                )
+                            }
+                        } else {
+                            Text("Chọn nhanh %:", fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
+                            QUICK_PERCENTS.forEach { p ->
+                                val lbl = formatPhanTramKm(p)
+                                FilterPill(
+                                    label = "-$lbl%",
+                                    selected = ptMacDinhText == lbl,
+                                    color = PosColors.Emerald,
+                                    onClick = { ptMacDinhText = lbl }
+                                )
+                            }
                         }
                     }
 
@@ -1714,7 +1851,7 @@ private fun DialogThemSuaKhuyenMai(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (editing == null) {
+                        if (editing == null && !isCashVoucher) {
                             Button(
                                 enabled = !isSaving,
                                 onClick = { submitSave(openAssignAfter = true) },
@@ -1774,7 +1911,7 @@ private fun DialogThemSuaKhuyenMai(
                                     modifier = Modifier.weight(1.15f).height(40.dp)
                                 ) {
                                     Text(
-                                        text = if (isSaving) "Đang lưu..." else "💾 Lưu thay đổi",
+                                        text = if (isSaving) "Đang lưu..." else if (editing == null) "💾 Lưu phiếu giảm" else "💾 Lưu thay đổi",
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false,
@@ -1796,7 +1933,7 @@ private fun DialogThemSuaKhuyenMai(
                             Text("Hủy", maxLines = 1, softWrap = false)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        if (editing == null) {
+                        if (editing == null && !isCashVoucher) {
                             OutlinedButton(
                                 enabled = !isSaving,
                                 onClick = { submitSave(openAssignAfter = false) }
@@ -1823,7 +1960,7 @@ private fun DialogThemSuaKhuyenMai(
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                             ) {
                                 Text(
-                                    if (isSaving) "Đang lưu..." else "💾 Lưu thay đổi",
+                                    if (isSaving) "Đang lưu..." else if (editing == null) "💾 Lưu phiếu giảm" else "💾 Lưu thay đổi",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -1839,7 +1976,7 @@ private fun DialogThemSuaKhuyenMai(
 
 /**
  * Dialog Dò & Gán Món Vào Khuyến Mãi.
- * Hỗ trợ lọc nhóm (VD: Rượu bia -> áp 5% -> Chọn tiếp nhóm Món ăn -> áp 10%).
+ * Hỗ trợ lọc nhóm (VD: Đồ uống -> áp 5% -> Chọn tiếp nhóm Món ăn -> áp 10%).
  */
 @Composable
 private fun DialogChonMonKhuyenMai(
@@ -1943,7 +2080,7 @@ private fun DialogChonMonKhuyenMai(
                         )
                         if (!isCompact) {
                             Text(
-                                "Chọn nhóm món (VD: Rượu bia -> đặt 5% -> Áp & Chọn tiếp -> Món ăn -> đặt 10%)",
+                                "Chọn nhóm món (VD: Đồ uống -> đặt 5% -> Áp & Chọn tiếp -> Món ăn -> đặt 10%)",
                                 fontSize = 11.sp,
                                 color = PosColors.TextMuted,
                                 maxLines = 1,
@@ -2483,7 +2620,7 @@ private fun DialogSuaPhanTramMotMon(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(ptText.toSoDouble() ?: 0.0) },
+                onClick = { onConfirm((ptText.toSoDouble() ?: 0.0).coerceIn(0.0, 100.0)) },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
                 Text("Lưu %", maxLines = 1, softWrap = false)

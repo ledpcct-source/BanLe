@@ -120,7 +120,7 @@ object OperatingMode {
     val chanBanHetHang: Boolean get() = isOn(TinhNang.CHAN_BAN_HET_HANG)
     val khoNangCao: Boolean get() = isOn(TinhNang.KHO_NANG_CAO)
     val baoHanh: Boolean get() = isOn(TinhNang.BAO_HANH)
-    val maVach: Boolean get() = com.kitsoft.quanlysan.theme.ThemePreferences.enableBarcodeOrderInput
+    val maVach: Boolean get() = isOn(TinhNang.MA_VACH) && com.kitsoft.quanlysan.theme.ThemePreferences.enableBarcodeOrderInput
     val giongNoi: Boolean get() = com.kitsoft.quanlysan.theme.ThemePreferences.enableVoiceOrderInput
     val datTruoc: Boolean get() = isOn(TinhNang.DAT_TRUOC)
     val soThuBanGiao: Boolean get() = isOn(TinhNang.SO_THU_BAN_GIAO)
@@ -198,6 +198,7 @@ object OperatingMode {
         val snap = buildPresetSnapshot(targetMode)
         applySnapshotInMemory(snap)
         persistSafe(snap)
+        com.kitsoft.quanlysan.theme.ThemePreferences.saveBarcodeOrderInput(snap.flags[TinhNang.MA_VACH] == true)
     }
 
     /** Bật / tắt riêng 1 tính năng (giữ nguyên chế độ nền) */
@@ -223,6 +224,7 @@ object OperatingMode {
             val snap = buildPresetSnapshot(CheDoVanHanh.BAN_HANG_DON)
             applySnapshotInMemory(snap)
             persistSafe(snap)
+            com.kitsoft.quanlysan.theme.ThemePreferences.saveBarcodeOrderInput(snap.flags[TinhNang.MA_VACH] == true)
             return
         }
         if (modeCode.isBlank()) return
@@ -231,6 +233,7 @@ object OperatingMode {
         val snap = ModeSnapshot(cheDo = mode, flags = resolvedFlags, daChonCheDo = true)
         applySnapshotInMemory(snap)
         persistSafe(snap)
+        com.kitsoft.quanlysan.theme.ThemePreferences.saveBarcodeOrderInput(resolvedFlags[TinhNang.MA_VACH] == true)
     }
 
     fun loadFromStorage() {

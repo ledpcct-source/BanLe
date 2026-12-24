@@ -298,8 +298,17 @@ actual object LanHostPlatform {
     private fun checkPinValid(call: ApplicationCall): Boolean {
         val requiredPin = LanServerConfig.pin.trim()
         if (requiredPin.isEmpty()) return true
-        val provided = (call.request.headers[PosLan.HEADER_PIN] ?: call.request.queryParameters["pin"]).orEmpty().trim()
-        return provided == requiredPin
+        val provided = call.request.headers[PosLan.HEADER_PIN].orEmpty().trim()
+        val a = provided.encodeToByteArray()
+        val b = requiredPin.encodeToByteArray()
+        var diff = a.size xor b.size
+        val maxLen = maxOf(a.size, b.size)
+        for (i in 0 until maxLen) {
+            val ba = if (i < a.size) a[i].toInt() else 0
+            val bb = if (i < b.size) b[i].toInt() else 0
+            diff = diff or (ba xor bb)
+        }
+        return diff == 0
     }
 
     private fun Application.configurePosRoutes(port: Int) {
@@ -397,7 +406,17 @@ actual object LanHostPlatform {
                         return@post
                     }
 
-                    val resp = PosLanRpcDispatcher.dispatch(req)
+                    val rawDevHeader = call.request.headers[PosLan.HEADER_DEVICE]
+                    val decodedDevName = rawDevHeader?.takeIf { it.isNotBlank() }?.let {
+                        runCatching { it.decodeURLQueryComponent() }.getOrDefault(it)
+                    }.orEmpty()
+                    val clientIdHeader = call.request.headers[PosLan.HEADER_CLIENT_ID].orEmpty()
+                    val resp = PosLanRpcDispatcher.dispatch(
+                        req = req,
+                        clientDeviceId = clientIdHeader,
+                        clientDeviceName = decodedDevName,
+                        clientIp = ip
+                    )
                     call.respondText(
                         PosJson.encodeToString(PosRpcResponse.serializer(), resp),
                         ContentType.Application.Json

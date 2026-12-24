@@ -640,31 +640,37 @@ class SanRepository(
         }
         realtimeJob = scope.launch(Dispatchers.Default) {
             val sseClient = HttpClient()
-            while (isActive) {
-                try {
-                    val sseUrl = AppConfig.Endpoints.streamEvents(baseUrl)
-                    sseClient.prepareGet(sseUrl) {
-                        header(HttpHeaders.Accept, "text/event-stream")
-                        header(HttpHeaders.CacheControl, "no-cache")
-                        SessionManager.applyAuthHeader(this)
-                    }.execute { response ->
-                        if (response.status.isSuccess()) {
-                            _isOnline.value = true
-                            val channel: ByteReadChannel = response.bodyAsChannel()
-                            while (!channel.isClosedForRead && isActive) {
-                                val line = channel.readUTF8Line() ?: break
-                                if (line.startsWith("data:")) {
-                                    val data = line.removePrefix("data:").trim()
-                                    handleRealtimeEvent(data, baseUrl)
+            try {
+                while (isActive) {
+                    try {
+                        val sseUrl = AppConfig.Endpoints.streamEvents(baseUrl)
+                        sseClient.prepareGet(sseUrl) {
+                            header(HttpHeaders.Accept, "text/event-stream")
+                            header(HttpHeaders.CacheControl, "no-cache")
+                            SessionManager.applyAuthHeader(this)
+                        }.execute { response ->
+                            if (response.status.isSuccess()) {
+                                _isOnline.value = true
+                                val channel: ByteReadChannel = response.bodyAsChannel()
+                                while (!channel.isClosedForRead && isActive) {
+                                    val line = channel.readUTF8Line() ?: break
+                                    if (line.startsWith("data:")) {
+                                        val data = line.removePrefix("data:").trim()
+                                        handleRealtimeEvent(data, baseUrl)
+                                    }
                                 }
                             }
                         }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        // Nếu mạng không hỗ trợ SSE stream dài, fallback kiểm tra timestamp
+                        fallbackPollVersion(baseUrl)
                     }
-                } catch (e: Exception) {
-                    // Nếu mạng không hỗ trợ SSE stream dài, fallback kiểm tra timestamp
-                    fallbackPollVersion(baseUrl)
+                    delay(3000)
                 }
-                delay(3000)
+            } finally {
+                runCatching { sseClient.close() }
             }
         }
     }
@@ -758,24 +764,30 @@ class SanRepository(
                                             LanConnectionState.markOnline(ev.v)
                                             if (ev.s == "INIT") {
                                                 if (prevVer == 0L || prevVer != ev.v) {
-                                                    ServerConfigSync.refreshFromMayQuay()
-                                                    refreshData()
-                                                    KhoRepository.refreshAll()
+                                                    scope.launch(Dispatchers.Default) {
+                                                        ServerConfigSync.refreshFromMayQuay()
+                                                        refreshData()
+                                                        KhoRepository.refreshAll()
+                                                        NhanSuRepository.refreshAll()
+                                                    }
                                                 }
                                             } else {
-                                                when (ev.s) {
-                                                    PosChangeBus.SCOPE_CONFIG -> {
-                                                        ServerConfigSync.refreshFromMayQuay()
-                                                        _realtimeNotification.tryEmit("⚙️ Máy quầy vừa đổi chế độ: ${com.kitsoft.quanlysan.config.OperatingMode.cheDo.title}")
-                                                    }
-                                                    PosChangeBus.SCOPE_SAN -> refreshSansAndBookingsOnly()
-                                                    PosChangeBus.SCOPE_MENU -> refreshMenu()
-                                                    PosChangeBus.SCOPE_KHO -> KhoRepository.refreshAll()
-                                                    PosChangeBus.SCOPE_NHAN_SU -> NhanSuRepository.refreshAll()
-                                                    else -> {
-                                                        refreshData()
-                                                        KhoRepository.notifyExternalChange()
-                                                        NhanSuRepository.refreshAll()
+                                                val eventScope = ev.s
+                                                scope.launch(Dispatchers.Default) {
+                                                    when (eventScope) {
+                                                        PosChangeBus.SCOPE_CONFIG -> {
+                                                            ServerConfigSync.refreshFromMayQuay()
+                                                            _realtimeNotification.tryEmit("⚙️ Máy quầy vừa đổi chế độ: ${com.kitsoft.quanlysan.config.OperatingMode.cheDo.title}")
+                                                        }
+                                                        PosChangeBus.SCOPE_SAN -> refreshSansAndBookingsOnly()
+                                                        PosChangeBus.SCOPE_MENU -> refreshMenu()
+                                                        PosChangeBus.SCOPE_KHO -> KhoRepository.refreshAll()
+                                                        PosChangeBus.SCOPE_NHAN_SU -> NhanSuRepository.refreshAll()
+                                                        else -> {
+                                                            refreshData()
+                                                            KhoRepository.notifyExternalChange()
+                                                            NhanSuRepository.refreshAll()
+                                                        }
                                                     }
                                                 }
                                             }
@@ -902,6 +914,7 @@ class SanRepository(
     }
 
     fun moSan(idBan: Long, tenKhach: String, sdt: String, tgVao: String) {
+        val previousSnapshot = _sanList.value.firstOrNull { it.idBan == idBan }
         val tempHdonId = Clock.System.now().toEpochMilliseconds()
         val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
@@ -928,11 +941,21 @@ class SanRepository(
                     if (san.idBan == idBan) san.copy(idHdonHienTai = realHdonId) else san
                 }
                 refreshData()
+            } else {
+                // Hoàn tác trạng thái hiển thị về Trống/cũ nếu lệnh mở bàn dưới DB/Server thất bại
+                if (previousSnapshot != null) {
+                    _sanList.value = _sanList.value.map { san ->
+                        if (san.idBan == idBan) previousSnapshot else san
+                    }
+                }
+                _realtimeNotification.emit("Không thể mở bàn: ${res.exceptionOrNull()?.message ?: "Lỗi kết nối"}")
+                refreshSansAndBookingsOnly()
             }
         }
     }
 
     suspend fun moSanSync(idBan: Long, tenKhach: String, sdt: String, tgVao: String): Result<Long> {
+        val previousSnapshot = _sanList.value.firstOrNull { it.idBan == idBan }
         val tempHdonId = Clock.System.now().toEpochMilliseconds()
         val menus = _menuList.value
         _sanList.value = _sanList.value.map { san ->
@@ -959,6 +982,11 @@ class SanRepository(
             }
             refreshData()
             return Result.success(realHdonId)
+        }
+        if (previousSnapshot != null) {
+            _sanList.value = _sanList.value.map { san ->
+                if (san.idBan == idBan) previousSnapshot else san
+            }
         }
         return res
     }
@@ -1136,6 +1164,28 @@ class SanRepository(
         }
     }
 
+    suspend fun huyLichDatSan(idHdon: Long): Result<Boolean> = runCatching {
+        val ok = when (AppConfig.serverType) {
+            ServerType.SQLITE_LOCAL -> LocalSqliteService.huyLichDatSan(idHdon)
+            ServerType.MAY_QUAY -> {
+                com.kitsoft.quanlysan.data.lan.PosLanClient.call(
+                    "huyLichDatSan",
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("idHdon", kotlinx.serialization.json.JsonPrimitive(idHdon))
+                    }
+                ).let { true }
+            }
+            else -> throw UnsupportedOperationException("Hủy lịch đặt trước hiện chỉ hỗ trợ ở chế độ SQLite cục bộ và Máy quầy LAN.")
+        }
+        if (ok) {
+            if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
+                PosChangeBus.bump(PosChangeBus.SCOPE_SAN, remote = false)
+            }
+            refreshData()
+        }
+        ok
+    }
+
     fun addOrder(idBan: Long, item: MonDichVu, quantity: Int = 1) {
         val map = _currentOrders.value.toMutableMap()
         val list = (map[idBan] ?: emptyList()).toMutableList()
@@ -1175,6 +1225,30 @@ class SanRepository(
                 idBan = idBan
             )
             refreshData()
+        }
+    }
+
+    /**
+     * Ghi nốt các thay đổi món còn đang chờ trên luồng nền của Repository (an toàn tuyệt đối khi người dùng vuốt Back / nhấn ESC thoát nhanh).
+     */
+    fun flushChiTietMonAsync(
+        idBan: Long,
+        selectedQuantities: Map<Long, Int>,
+        initialQuantities: Map<Long, Int>,
+        serverChiTietMon: List<D_FOOD_HDON_CTIET>,
+        menuList: List<D_FOOD_MON>,
+        customPrices: Map<Long, Long> = emptyMap()
+    ) {
+        if (idBan <= 0L) return
+        scope.launch {
+            capNhatChiTietMon(
+                idBan = idBan,
+                selectedQuantities = selectedQuantities,
+                initialQuantities = initialQuantities,
+                serverChiTietMon = serverChiTietMon,
+                menuList = menuList,
+                customPrices = customPrices
+            )
         }
     }
 
@@ -1628,5 +1702,37 @@ class SanRepository(
             KhoRepository.refreshAll()
         }
         return res
+    }
+
+    suspend fun getFloorPlan2D(zoneKey: String): Result<ZoneFloorPlan2D?> = runCatching {
+        if (AppConfig.serverType == ServerType.MAY_QUAY) {
+            val elem = com.kitsoft.quanlysan.data.lan.PosLanClient.call(
+                "getFloorPlan2D",
+                kotlinx.serialization.json.buildJsonObject {
+                    put("zoneKey", kotlinx.serialization.json.JsonPrimitive(zoneKey.ifBlank { "TAT_CA" }))
+                }
+            )
+            if (elem == kotlinx.serialization.json.JsonNull) null
+            else com.kitsoft.quanlysan.data.lan.PosJson.decodeFromJsonElement(ZoneFloorPlan2D.serializer(), elem)
+        } else {
+            LocalSqliteService.getFloorPlan2D(zoneKey)
+        }
+    }
+
+    suspend fun saveFloorPlan2D(plan: ZoneFloorPlan2D): Result<ZoneFloorPlan2D> = runCatching {
+        val actor = SessionManager.currentUser?.tenDangNhap.orEmpty()
+        if (AppConfig.serverType == ServerType.MAY_QUAY) {
+            val elem = com.kitsoft.quanlysan.data.lan.PosLanClient.call(
+                "saveFloorPlan2D",
+                kotlinx.serialization.json.buildJsonObject {
+                    put("plan", com.kitsoft.quanlysan.data.lan.PosJson.encodeToJsonElement(ZoneFloorPlan2D.serializer(), plan))
+                }
+            )
+            com.kitsoft.quanlysan.data.lan.PosJson.decodeFromJsonElement(ZoneFloorPlan2D.serializer(), elem)
+        } else {
+            val saved = LocalSqliteService.saveFloorPlan2D(plan, actor)
+            com.kitsoft.quanlysan.data.lan.PosChangeBus.bump(com.kitsoft.quanlysan.data.lan.PosChangeBus.SCOPE_SAN, remote = false)
+            saved
+        }
     }
 }

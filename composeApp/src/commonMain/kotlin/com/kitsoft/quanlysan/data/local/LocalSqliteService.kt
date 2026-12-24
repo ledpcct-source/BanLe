@@ -67,7 +67,8 @@ data class PaidInvoiceRecord(
     val taiKhoanThu: String = "",
     val giamGia: Long = 0L,
     val tenKhuyenMai: String = "",
-    val idKmai: Long = 0L
+    val idKmai: Long = 0L,
+    val idMonGio: Long = 0L
 )
 
 @Serializable
@@ -439,6 +440,9 @@ object LocalSqliteService {
         ensureColumn(conn, "hoa_don", "ten_khuyen_mai", "TEXT NOT NULL DEFAULT ''")
         ensureColumn(conn, "hoa_don", "id_kmai", "INTEGER NOT NULL DEFAULT 0")
         ensureColumn(conn, "hoa_don", "id_mon_gio", "INTEGER NOT NULL DEFAULT 0")
+        ensureColumn(conn, "hoa_don", "ma_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "hoa_don", "ten_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "hoa_don", "canh_bao_tb", "TEXT NOT NULL DEFAULT ''")
 
         conn.execSQL(
             """
@@ -542,6 +546,9 @@ object LocalSqliteService {
         )
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_pthu_hdon ON phieu_thu(id_hdon);")
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_pthu_nv ON phieu_thu(tai_khoan_nv, da_ban_giao);")
+        ensureColumn(conn, "phieu_thu", "ma_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "phieu_thu", "ten_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "phieu_thu", "canh_bao_tb", "TEXT NOT NULL DEFAULT ''")
 
         conn.execSQL(
             """
@@ -634,6 +641,49 @@ object LocalSqliteService {
         )
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hdon_lich_su_in_hdon ON hoa_don_lich_su_in(id_hdon, stt_in);")
         conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hdon_lich_su_in_time ON hoa_don_lich_su_in(in_luc_ms DESC);")
+        ensureColumn(conn, "hoa_don_lich_su_in", "ma_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "hoa_don_lich_su_in", "ten_thiet_bi", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "hoa_don_lich_su_in", "canh_bao_tb", "TEXT NOT NULL DEFAULT ''")
+
+        conn.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS thiet_bi_nhan_vien (
+                ma_thiet_bi TEXT PRIMARY KEY,
+                ten_thiet_bi TEXT NOT NULL DEFAULT '',
+                id_nhanvien_gan INTEGER NOT NULL DEFAULT 0,
+                tai_khoan_gan TEXT NOT NULL DEFAULT '',
+                ten_nvien_gan TEXT NOT NULL DEFAULT '',
+                trang_thai TEXT NOT NULL DEFAULT 'CHO_DUYET',
+                is_may_chu INTEGER NOT NULL DEFAULT 0,
+                last_user TEXT NOT NULL DEFAULT '',
+                last_ip TEXT NOT NULL DEFAULT '',
+                last_seen_ms INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                ghi_chu TEXT NOT NULL DEFAULT '',
+                so_lan_lech INTEGER NOT NULL DEFAULT 0
+            );
+            """.trimIndent()
+        )
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_tb_nv_tk ON thiet_bi_nhan_vien(tai_khoan_gan, trang_thai);")
+        conn.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS so_do_mat_bang_2d (
+                zone_key TEXT PRIMARY KEY,
+                layout_json TEXT NOT NULL DEFAULT '{}',
+                updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            """.trimIndent()
+        )
+        // Index tối ưu hiệu năng báo cáo, tìm mã vạch & quét tồn kho khi dữ liệu lớn
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hoa_don_paid_at ON hoa_don(paid_at);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hoa_don_created_at ON hoa_don(created_at);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hoa_don_ngay_dat ON hoa_don(ngay_dat);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hoa_don_tt_paid_at ON hoa_don(tinh_trang, paid_at);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_ctm_id_food ON chi_tiet_mon(id_food);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_phieu_thu_created_at ON phieu_thu(created_at);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_mon_ma_vach ON mon_dich_vu(ma_vach);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_mon_ma_food ON mon_dich_vu(ma_food);")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_san_id_hdon ON danh_sach_san(id_hdon_hien_tai);")
 
         LocalKhoService.createKhoSchema(conn)
     }
@@ -678,7 +728,7 @@ object LocalSqliteService {
                         D_FOOD_MON(idFood = 201L, tenFood = "Cà phê đen đá", dviTinh = "Ly", donGia = 18000L, loai = "Cà phê truyền thống", favourite = 1, quanLyTon = 0),
                         D_FOOD_MON(idFood = 202L, tenFood = "Cà phê sữa đá", dviTinh = "Ly", donGia = 22000L, loai = "Cà phê truyền thống", favourite = 1, quanLyTon = 0),
                         D_FOOD_MON(idFood = 205L, tenFood = "Trà đào cam sả", dviTinh = "Ly", donGia = 32000L, loai = "Trà trái cây", favourite = 1, quanLyTon = 0),
-                        D_FOOD_MON(idFood = 212L, tenFood = "Nước suối Aquafina", dviTinh = "Chai", donGia = 10000L, loai = "Đồ uống đóng chai", favourite = 0, quanLyTon = 0)
+                        D_FOOD_MON(idFood = 212L, tenFood = "Nước suối tinh khiết 500ml", dviTinh = "Chai", donGia = 10000L, loai = "Đồ uống đóng chai", favourite = 0, quanLyTon = 0)
                     )
                     defaultMenus.forEach { upsertMonInternal(conn, it) }
                 }
@@ -730,7 +780,8 @@ object LocalSqliteService {
             """
             DELETE FROM mon_khung_gio
             WHERE id_food NOT IN (SELECT DISTINCT id_food FROM chi_tiet_mon WHERE id_food > 0)
-              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_gio, 0) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) > 0);
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_gio, 0) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) > 0)
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_mdinh, 0) FROM danh_sach_san WHERE COALESCE(id_mon_mdinh, 0) > 0);
             """.trimIndent()
         )
         conn.execSQL(
@@ -738,7 +789,7 @@ object LocalSqliteService {
             DELETE FROM mon_dich_vu
             WHERE id_food NOT IN (SELECT DISTINCT id_food FROM chi_tiet_mon WHERE id_food > 0)
               AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_gio, 0) FROM hoa_don WHERE COALESCE(id_mon_gio, 0) > 0)
-              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_mac_dinh, 0) FROM danh_sach_san WHERE COALESCE(id_mon_mac_dinh, 0) > 0);
+              AND id_food NOT IN (SELECT DISTINCT COALESCE(id_mon_mdinh, 0) FROM danh_sach_san WHERE COALESCE(id_mon_mdinh, 0) > 0);
             """.trimIndent()
         )
     }
@@ -802,7 +853,15 @@ object LocalSqliteService {
             stmt.bindText(7, san.khachDangThue)
             stmt.bindText(8, san.sdtKhach)
             stmt.bindText(9, san.tgBatDau)
-            stmt.bindLong(10, if (san.tinhTrangStr == "DANG_THUE") Clock.System.now().toEpochMilliseconds() else 0L)
+            val existingMoLucMs = if (san.tinhTrangStr == "DANG_THUE") {
+                var savedMs = 0L
+                conn.prepare("SELECT COALESCE(mo_luc_ms, 0) FROM danh_sach_san WHERE id_ban = ?").use { s ->
+                    s.bindLong(1, san.idBan)
+                    if (s.step()) savedMs = s.getLong(0)
+                }
+                if (savedMs > 0L) savedMs else Clock.System.now().toEpochMilliseconds()
+            } else 0L
+            stmt.bindLong(10, existingMoLucMs)
             stmt.bindText(11, san.thoiGianDaChoi)
             stmt.bindLong(12, san.soLuongMon.toLong())
             stmt.bindLong(13, san.tongTienTamTinh)
@@ -1147,7 +1206,15 @@ object LocalSqliteService {
      * Chỉ tự khởi tạo tài khoản ADMIN đầu tiên khi DB chưa có nhân viên nào;
      * sau đó kiểm tra nghiêm ngặt tài khoản, mật khẩu, trạng thái hoạt động và trả về đầy đủ quyền hạn.
      */
-    suspend fun login(maQuan: String, taiKhoan: String, matKhau: String): D_NHANVIEN = dbMutex.withLock {
+    suspend fun login(
+        maQuan: String,
+        taiKhoan: String,
+        matKhau: String,
+        maThietBi: String = "",
+        tenThietBi: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
+    ): D_NHANVIEN = dbMutex.withLock {
         val conn = getOrOpenConnection()
         val cleanQuan = maQuan.trim().uppercase().ifBlank { "QUAN01" }
         val cleanUser = taiKhoan.trim().ifBlank { "admin" }
@@ -1223,7 +1290,7 @@ object LocalSqliteService {
             }
         }
 
-        D_NHANVIEN(
+        val loggedUser = D_NHANVIEN(
             idNhanVien = foundId.coerceAtLeast(1L),
             tenDangNhap = cleanUser,
             tenNhanVien = foundName,
@@ -1235,10 +1302,25 @@ object LocalSqliteService {
             lastLogin = now,
             luongThang = foundLuong
         )
+        evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = maThietBi,
+            rawDeviceName = tenThietBi,
+            actorUsername = loggedUser.tenDangNhap,
+            actorName = loggedUser.tenNhanVien,
+            actorRole = loggedUser.loaiNhanVien,
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = true,
+            enforceStrictBlock = !isHostDevice
+        )
+        loggedUser
     }
 
     /**
      * Khởi tạo phiên Chủ cửa hàng cục bộ (SQLite) cho chế độ đăng nhập bằng Email / Số điện thoại hoặc Dùng ngay Offline.
+     * Lưu ý: `tenDangNhap` trả về PHẢI khớp cột `tai_khoan` trong bảng `nhan_vien` để mọi kiểm tra quyền (`requirePermissionInternal`),
+     * Thu tiền (`traSan`), Sổ thu nhân viên và đồng bộ LAN luôn nhận diện đúng tài khoản.
      */
     suspend fun loginOrProvisionOwnerSession(
         accountIdentifier: String,
@@ -1250,58 +1332,115 @@ object LocalSqliteService {
         val cleanDisplay = displayName.trim().ifBlank {
             if (cleanAccount.equals("admin", ignoreCase = true)) "Chủ cửa hàng" else cleanAccount
         }
+        val phoneFromAccount = if (!cleanAccount.contains("@") && cleanAccount.any { it.isDigit() }) cleanAccount else ""
 
         var adminId = 0L
+        var resolvedUsername = "admin"
         var existingName = ""
+        var resolvedMaQuan = AppConfig.maQuan.trim().uppercase().ifBlank { "QUAN01" }
+        var resolvedRole = "ADMIN"
+        var resolvedPhone = ""
+        var resolvedPerms = "ALL"
+        var resolvedLuong = 0L
+
+        // 1. Ưu tiên khớp chính xác nếu đã có dòng mang đúng cleanAccount (VD: đã từng tạo thủ công)
         conn.prepare(
-            "SELECT id_nhanvien, ten_nhanvien FROM nhan_vien WHERE vai_tro = 'ADMIN' OR LOWER(tai_khoan) = 'admin' ORDER BY id_nhanvien ASC LIMIT 1"
+            "SELECT id_nhanvien, tai_khoan, ten_nhanvien, ma_quan, vai_tro, sdt, quyen_han, COALESCE(luong_thang, 0) FROM nhan_vien WHERE LOWER(tai_khoan) = LOWER(?) LIMIT 1"
         ).use { stmt ->
+            stmt.bindText(1, cleanAccount)
             if (stmt.step()) {
                 adminId = stmt.getLong(0)
-                existingName = stmt.getText(1)
+                resolvedUsername = stmt.getText(1).ifBlank { cleanAccount }
+                existingName = stmt.getText(2)
+                resolvedMaQuan = stmt.getText(3).ifBlank { resolvedMaQuan }
+                resolvedRole = stmt.getText(4).ifBlank { "ADMIN" }
+                resolvedPhone = stmt.getText(5)
+                resolvedPerms = stmt.getText(6).ifBlank { "ALL" }
+                resolvedLuong = stmt.getLong(7)
+            }
+        }
+
+        // 2. Nếu chưa có dòng trùng Email/SĐT, gắn vào tài khoản ADMIN mặc định của máy (`admin`)
+        if (adminId <= 0L) {
+            conn.prepare(
+                "SELECT id_nhanvien, tai_khoan, ten_nhanvien, ma_quan, vai_tro, sdt, quyen_han, COALESCE(luong_thang, 0) FROM nhan_vien WHERE vai_tro = 'ADMIN' OR LOWER(tai_khoan) = 'admin' ORDER BY trang_thai DESC, id_nhanvien ASC LIMIT 1"
+            ).use { stmt ->
+                if (stmt.step()) {
+                    adminId = stmt.getLong(0)
+                    resolvedUsername = stmt.getText(1).ifBlank { "admin" }
+                    existingName = stmt.getText(2)
+                    resolvedMaQuan = stmt.getText(3).ifBlank { resolvedMaQuan }
+                    resolvedRole = stmt.getText(4).ifBlank { "ADMIN" }
+                    resolvedPhone = stmt.getText(5)
+                    resolvedPerms = stmt.getText(6).ifBlank { "ALL" }
+                    resolvedLuong = stmt.getLong(7)
+                }
             }
         }
 
         val resolvedName = if (displayName.isNotBlank()) cleanDisplay else existingName.ifBlank { cleanDisplay }
+        val finalPhone = resolvedPhone.ifBlank { phoneFromAccount }
         if (adminId > 0L) {
-            conn.prepare("UPDATE nhan_vien SET last_login = ?, ten_nhanvien = ?, trang_thai = 1 WHERE id_nhanvien = ?").use { stmt ->
+            conn.prepare("UPDATE nhan_vien SET last_login = ?, ten_nhanvien = ?, sdt = ?, trang_thai = 1 WHERE id_nhanvien = ?").use { stmt ->
                 stmt.bindLong(1, now)
                 stmt.bindText(2, resolvedName)
-                stmt.bindLong(3, adminId)
+                stmt.bindText(3, finalPhone)
+                stmt.bindLong(4, adminId)
                 stmt.step()
             }
         } else {
             conn.prepare(
-                "INSERT INTO nhan_vien (ma_quan, tai_khoan, mat_khau, ten_nhanvien, vai_tro, last_login, sdt, quyen_han, trang_thai) VALUES ('QUAN01', 'admin', ?, ?, 'ADMIN', ?, '', 'ALL', 1)"
+                "INSERT INTO nhan_vien (ma_quan, tai_khoan, mat_khau, ten_nhanvien, vai_tro, last_login, sdt, quyen_han, trang_thai) VALUES (?, 'admin', ?, ?, 'ADMIN', ?, ?, 'ALL', 1)"
             ).use { stmt ->
-                stmt.bindText(1, PasswordHasher.hash("123456"))
-                stmt.bindText(2, resolvedName)
-                stmt.bindLong(3, now)
+                stmt.bindText(1, resolvedMaQuan)
+                stmt.bindText(2, PasswordHasher.hash("123456"))
+                stmt.bindText(3, resolvedName)
+                stmt.bindLong(4, now)
+                stmt.bindText(5, finalPhone)
                 stmt.step()
             }
-            adminId = 1L
+            conn.prepare("SELECT id_nhanvien FROM nhan_vien WHERE LOWER(tai_khoan) = 'admin' ORDER BY id_nhanvien ASC LIMIT 1").use { s ->
+                if (s.step()) adminId = s.getLong(0)
+            }
+            resolvedUsername = "admin"
+            resolvedRole = "ADMIN"
+            resolvedPerms = "ALL"
         }
 
-        D_NHANVIEN(
+        val ownerUser = D_NHANVIEN(
             idNhanVien = adminId.coerceAtLeast(1L),
-            tenDangNhap = cleanAccount,
+            tenDangNhap = resolvedUsername,
             tenNhanVien = resolvedName,
-            loaiNhanVien = "ADMIN",
-            maQuan = "QUAN01",
-            phone = if (!cleanAccount.contains("@") && cleanAccount.any { it.isDigit() }) cleanAccount else "",
-            quyenHan = "ALL",
+            loaiNhanVien = resolvedRole,
+            maQuan = resolvedMaQuan,
+            phone = finalPhone,
+            quyenHan = resolvedPerms,
             trangThai = 1,
             lastLogin = now,
-            luongThang = 0L
+            luongThang = resolvedLuong
         )
+        evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = "",
+            rawDeviceName = "",
+            actorUsername = ownerUser.tenDangNhap,
+            actorName = ownerUser.tenNhanVien,
+            actorRole = ownerUser.loaiNhanVien,
+            clientIp = "local",
+            isHostDevice = true,
+            countMismatchEvent = false,
+            enforceStrictBlock = false
+        )
+        ownerUser
     }
 
     internal fun getNhanVienByUsernameInternal(conn: SQLiteConnection, username: String): D_NHANVIEN? {
-        if (username.isBlank()) return null
+        val clean = username.trim()
+        if (clean.isBlank()) return null
         conn.prepare(
             "SELECT id_nhanvien, ma_quan, tai_khoan, ten_nhanvien, vai_tro, sdt, quyen_han, trang_thai, last_login, COALESCE(luong_thang, 0) FROM nhan_vien WHERE LOWER(tai_khoan) = LOWER(?)"
         ).use { st ->
-            st.bindText(1, username.trim())
+            st.bindText(1, clean)
             if (st.step()) {
                 return D_NHANVIEN(
                     idNhanVien = st.getLong(0),
@@ -1317,12 +1456,40 @@ object LocalSqliteService {
                 )
             }
         }
+        // Fallback an toàn: nếu actor là định danh Email / SĐT của Chủ cửa hàng đang đăng nhập Cloud hợp lệ, ánh xạ về tài khoản ADMIN đang hoạt động
+        val cloudAcc = com.kitsoft.quanlysan.license.LicenseCloudService.currentAccount
+        if (cloudAcc != null) {
+            val normalizedClean = com.kitsoft.quanlysan.license.LicenseManager.normalizeAccountIdentifier(clean)
+            val matchesOwner = clean.equals(cloudAcc.displayIdentifier, ignoreCase = true) ||
+                (normalizedClean != null && normalizedClean == cloudAcc.normalizedIdentifier)
+            if (matchesOwner) {
+                conn.prepare(
+                    "SELECT id_nhanvien, ma_quan, tai_khoan, ten_nhanvien, vai_tro, sdt, quyen_han, trang_thai, last_login, COALESCE(luong_thang, 0) FROM nhan_vien WHERE vai_tro = 'ADMIN' OR LOWER(tai_khoan) = 'admin' ORDER BY trang_thai DESC, id_nhanvien ASC LIMIT 1"
+                ).use { st ->
+                    if (st.step()) {
+                        return D_NHANVIEN(
+                            idNhanVien = st.getLong(0),
+                            maQuan = st.getText(1),
+                            tenDangNhap = st.getText(2),
+                            tenNhanVien = st.getText(3),
+                            loaiNhanVien = st.getText(4),
+                            phone = st.getText(5),
+                            quyenHan = st.getText(6),
+                            trangThai = st.getLong(7).toInt(),
+                            lastLogin = st.getLong(8),
+                            luongThang = st.getLong(9)
+                        )
+                    }
+                }
+            }
+        }
         return null
     }
 
     internal fun requirePermissionInternal(conn: SQLiteConnection, actorUsername: String, perm: StaffPermission) {
         if (actorUsername.isBlank()) return
-        val nv = getNhanVienByUsernameInternal(conn, actorUsername) ?: return
+        val nv = getNhanVienByUsernameInternal(conn, actorUsername)
+            ?: throw Exception("Không tìm thấy tài khoản nhân viên '$actorUsername'!")
         if (!nv.dangHoatDong) {
             throw Exception("Tài khoản '${nv.tenDangNhap}' đã bị khóa!")
         }
@@ -1393,6 +1560,9 @@ object LocalSqliteService {
     }
 
     suspend fun requireStaffPermission(actorUsername: String, perm: StaffPermission) = dbMutex.withLock {
+        if (actorUsername.isBlank()) {
+            throw Exception("Chưa xác thực tài khoản nhân viên thực hiện thao tác!")
+        }
         val conn = getOrOpenConnection()
         requirePermissionInternal(conn, actorUsername, perm)
     }
@@ -1619,8 +1789,9 @@ object LocalSqliteService {
             val startM = parts[1].take(2).toIntOrNull()
             if (startH != null && startM != null) {
                 val nowLocal = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-                val diff = (nowLocal.hour * 60 + nowLocal.minute) - (startH * 60 + startM)
-                if (diff >= 0) return diff.toLong().coerceAtLeast(1L)
+                var diff = (nowLocal.hour * 60 + nowLocal.minute) - (startH * 60 + startM)
+                if (diff < 0) diff += 1440 // Qua nửa đêm (VD: 23:00 -> 01:00 = 120 phút)
+                return diff.toLong().coerceAtLeast(1L)
             }
         }
         return 1L
@@ -1733,12 +1904,8 @@ object LocalSqliteService {
         )
     }
 
-    private fun computeTienGio(donGiaGio: Long, soPhutChoi: Long): Long {
-        if (donGiaGio <= 0L) return 0L
-        if (soPhutChoi <= 60L) return donGiaGio
-        val raw = (donGiaGio * soPhutChoi) / 60L
-        return ((raw + 500L) / 1000L) * 1000L
-    }
+    private fun computeTienGio(donGiaGio: Long, soPhutChoi: Long): Long =
+        computeHourlyFeeByMinutes(donGiaGio, soPhutChoi)
 
     private fun recalculateSanSummaryInternal(conn: SQLiteConnection, idBan: Long, idHdon: Long) {
         var totalQty = 0
@@ -1747,7 +1914,7 @@ object LocalSqliteService {
         val querySql = if (idHdon > 0L) {
             "SELECT so_luong, don_gia, thanh_tien, COALESCE(is_kmai, 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(id_nvien_huy, 0) = 0"
         } else {
-            "SELECT so_luong, don_gia, thanh_tien, COALESCE(is_kmai, 0) FROM chi_tiet_mon WHERE id_ban = ? AND COALESCE(id_nvien_huy, 0) = 0"
+            "SELECT so_luong, don_gia, thanh_tien, COALESCE(is_kmai, 0) FROM chi_tiet_mon WHERE id_ban = ? AND id_hdon = 0 AND COALESCE(id_nvien_huy, 0) = 0"
         }
         val targetKey = if (idHdon > 0L) idHdon else idBan
 
@@ -1912,7 +2079,7 @@ object LocalSqliteService {
                     val dvSql = if (san.idHdonHienTai > 0L) {
                         "SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(id_nvien_huy, 0) = 0"
                     } else {
-                        "SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_ban = ? AND COALESCE(id_nvien_huy, 0) = 0"
+                        "SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_ban = ? AND id_hdon = 0 AND COALESCE(id_nvien_huy, 0) = 0"
                     }
                     conn.prepare(dvSql).use { s ->
                         s.bindLong(1, key)
@@ -2182,14 +2349,13 @@ object LocalSqliteService {
             st.step()
         }
         conn.prepare(
-            "UPDATE hoa_don SET ten_ban = ?, ten_khach = ? WHERE id_ban = ? AND tinh_trang = 'DANG_PHUC_VU'"
+            "UPDATE hoa_don SET ten_ban = ? WHERE id_ban = ? AND tinh_trang = 'DANG_PHUC_VU'"
         ).use { st ->
             st.bindText(1, clean)
-            st.bindText(2, clean)
-            st.bindLong(3, idBan)
+            st.bindLong(2, idBan)
             st.step()
         }
-        if (idBan == 900L || getWalkInDefaultName().equals(clean, ignoreCase = true) || idBan > 0L) {
+        if (idBan == 900L) {
             saveWalkInDefaultName(clean)
         }
         true
@@ -2580,6 +2746,12 @@ object LocalSqliteService {
         if (actorUsername.isNotBlank()) {
             requirePermissionInternal(conn, actorUsername, StaffPermission.MO_BAN_GOI_MON)
         }
+        if (soLuong <= 0) {
+            throw Exception("Số lượng món phải lớn hơn 0!")
+        }
+        if (donGia < 0L) {
+            throw Exception("Đơn giá không được âm!")
+        }
         var realHdon = idHdon
         var realBan = idBan
 
@@ -2593,21 +2765,26 @@ object LocalSqliteService {
             realHdon = if (realBan > 0L) realBan else Clock.System.now().toEpochMilliseconds()
         }
 
-        // Kiểm tra món này đã có trong hóa đơn hiện tại chưa (chỉ xét dòng món gốc, bỏ qua dòng tách KM)
+        // Chỉ gộp dòng cùng món VÀ cùng đơn giá để không ghi đè giá của món Giá động
         val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
         var existingIdHdct = 0L
         var existingQty = 0.0
-        conn.prepare("SELECT id_hdct, so_luong FROM chi_tiet_mon WHERE id_hdon = ? AND id_food = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
+        var totalFoodQtyOnHdon = 0.0
+        conn.prepare("SELECT id_hdct, so_luong, don_gia FROM chi_tiet_mon WHERE id_hdon = ? AND id_food = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
             stmt.bindLong(1, realHdon)
             stmt.bindLong(2, idFood)
-            if (stmt.step()) {
-                existingIdHdct = stmt.getLong(0)
-                existingQty = stmt.getDouble(1)
+            while (stmt.step()) {
+                val rQty = stmt.getDouble(1)
+                totalFoodQtyOnHdon += rQty
+                if (existingIdHdct <= 0L && stmt.getLong(2) == donGia) {
+                    existingIdHdct = stmt.getLong(0)
+                    existingQty = rQty
+                }
             }
         }
 
         val targetQty = existingQty + soLuong
-        val giaVonLucBan = verifyShopStockAvailableInternal(conn, idFood, targetQty, realHdon)
+        val giaVonLucBan = verifyShopStockAvailableInternal(conn, idFood, totalFoodQtyOnHdon + soLuong, realHdon)
 
         if (existingIdHdct > 0L) {
             val newThanhTien = (targetQty * donGia).roundToLong()
@@ -2794,9 +2971,11 @@ object LocalSqliteService {
         )
         val tienGio = hourlyCalc.tienGio
         val tienDichVuGoc = items.filter { !it.isKhuyenMaiLine }.sumOf { it.thanhTien }
-        val giamGiaKm = items.filter { it.isKhuyenMaiLine }.sumOf { -it.thanhTien }.coerceAtLeast(0L)
+        val giamGiaKmRaw = items.filter { it.isKhuyenMaiLine }.sumOf { -it.thanhTien }.coerceAtLeast(0L)
+        val tongTruocGiam = tienGio + tienDichVuGoc
+        val giamGiaKm = giamGiaKmRaw.coerceIn(0L, tongTruocGiam)
         val tienDichVu = (tienDichVuGoc - giamGiaKm).coerceAtLeast(0L)
-        val tongTien = (tienGio + tienDichVu).coerceAtLeast(0L)
+        val tongTien = (tongTruocGiam - giamGiaKm).coerceAtLeast(0L)
         val daTamThu = tamThuList.sumOf { it.soTien }
         val conPhaiThu = (tongTien - daTamThu).coerceAtLeast(0L)
         val resolvedIdKm = if (idKmaiDb > 0L) idKmaiDb else (items.firstOrNull { it.isKhuyenMaiLine }?.idKmai ?: 0L)
@@ -2899,7 +3078,7 @@ object LocalSqliteService {
             if (finalQty > currentQty && resolvedFoodId > 0L) {
                 verifyShopStockAvailableInternal(conn, resolvedFoodId, finalQty, realHdon)
             }
-            val calcThanhTien = if (thanhTien > 0L && donGia < 0L) thanhTien else (effectiveDonGia * finalQty).roundToLong()
+            val calcThanhTien = (effectiveDonGia * finalQty).roundToLong()
             conn.prepare("UPDATE chi_tiet_mon SET so_luong = ?, don_gia = ?, thanh_tien = ? WHERE id_hdct = ?").use { stmt ->
                 stmt.bindDouble(1, finalQty)
                 stmt.bindLong(2, effectiveDonGia)
@@ -3058,10 +3237,22 @@ object LocalSqliteService {
                         st.step()
                     }
                 }
+            } else if (activeKmId > 0L && realHdon > 0L) {
+                rebuildKhuyenMaiLinesInternal(conn, realHdon, idBan, activeKmId, strictValidate = false)
             }
         }
 
         if (idBan > 0L) {
+            conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
+                s.bindLong(1, idBan)
+                s.step()
+            }
+            if (realHdon > 0L) {
+                conn.prepare("UPDATE hoa_don SET da_chot_tinh_tien = 0 WHERE id_hdon = ?").use { s ->
+                    s.bindLong(1, realHdon)
+                    s.step()
+                }
+            }
             recalculateSanSummaryInternal(conn, idBan, realHdon)
         }
         true
@@ -3164,7 +3355,7 @@ object LocalSqliteService {
         }
         if (targetIdHdct <= 0L && idFood > 0L && idBan > 0L) {
             conn.prepare(
-                "SELECT $selectCols FROM chi_tiet_mon WHERE id_ban = ? AND id_food = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0 ORDER BY id_hdct DESC LIMIT 1"
+                "SELECT $selectCols FROM chi_tiet_mon WHERE id_ban = ? AND id_hdon = 0 AND id_food = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0 ORDER BY id_hdct DESC LIMIT 1"
             ).use { st ->
                 st.bindLong(1, idBan)
                 st.bindLong(2, idFood)
@@ -3319,7 +3510,10 @@ object LocalSqliteService {
         ngay = st.getText(11),
         createdAt = st.getLong(12),
         daBanGiao = st.getLong(13).toInt(),
-        idBanGiao = st.getLong(14)
+        idBanGiao = st.getLong(14),
+        maThietBi = if (st.getColumnCount() > 15) st.getText(15) else "",
+        tenThietBi = if (st.getColumnCount() > 16) st.getText(16) else "",
+        canhBaoTb = if (st.getColumnCount() > 17) st.getText(17) else ""
     )
 
     private fun resolveActorInternal(
@@ -3329,8 +3523,9 @@ object LocalSqliteService {
         actorName: String
     ): Triple<Long, String, String> {
         val sessionUser = com.kitsoft.quanlysan.data.SessionManager.currentUser
-        val tk = actorUsername.trim().ifBlank { sessionUser?.tenDangNhap ?: "admin" }
-        val fromDb = getNhanVienByUsernameInternal(conn, tk)
+        val requestedTk = actorUsername.trim().ifBlank { sessionUser?.tenDangNhap ?: "admin" }
+        val fromDb = getNhanVienByUsernameInternal(conn, requestedTk)
+        val resolvedTk = fromDb?.tenDangNhap?.ifBlank { requestedTk } ?: requestedTk
         val id = when {
             actorId > 0L -> actorId
             fromDb != null -> fromDb.idNhanVien
@@ -3338,7 +3533,7 @@ object LocalSqliteService {
             else -> 1L
         }
         val ten = actorName.trim().ifBlank { fromDb?.tenNhanVien ?: sessionUser?.tenNhanVien ?: "Quản lý" }
-        return Triple(id, tk, ten)
+        return Triple(id, resolvedTk, ten)
     }
 
     /**
@@ -3352,11 +3547,28 @@ object LocalSqliteService {
         ghiChu: String = "",
         actorId: Long = 0L,
         actorUsername: String = "",
-        actorName: String = ""
+        actorName: String = "",
+        maThietBi: String = "",
+        tenThietBi: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
     ): D_PHIEU_THU = dbMutex.withLock {
         val conn = getOrOpenConnection()
         val (nvId, nvTk, nvTen) = resolveActorInternal(conn, actorId, actorUsername, actorName)
         requirePermissionInternal(conn, nvTk, StaffPermission.TAM_THU)
+        val nvRole = getNhanVienByUsernameInternal(conn, nvTk)?.loaiNhanVien.orEmpty()
+        val deviceAudit = evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = maThietBi,
+            rawDeviceName = tenThietBi,
+            actorUsername = nvTk,
+            actorName = nvTen,
+            actorRole = nvRole,
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = true,
+            enforceStrictBlock = !isHostDevice
+        )
         if (!com.kitsoft.quanlysan.config.OperatingMode.tamThu) {
             throw Exception("Chức năng Tạm thu đang tắt (Chế độ Đơn giản). Vui lòng bấm Thu tiền trực tiếp!")
         }
@@ -3418,8 +3630,9 @@ object LocalSqliteService {
                 """
                 INSERT INTO phieu_thu (
                     id_hdon, id_ban, ten_ban, loai_thu, so_tien, hinh_thuc,
-                    id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao
-                ) VALUES (?, ?, ?, 'TAM_THU', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+                    id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao,
+                    ma_thiet_bi, ten_thiet_bi, canh_bao_tb
+                ) VALUES (?, ?, ?, 'TAM_THU', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
                 """.trimIndent()
             ).use { st ->
                 st.bindLong(1, idHdon)
@@ -3433,6 +3646,9 @@ object LocalSqliteService {
                 st.bindText(9, ghiChu.trim().ifBlank { "Tạm thu tại $tenBan" })
                 st.bindText(10, ngayStr)
                 st.bindLong(11, nowMs)
+                st.bindText(12, deviceAudit.maThietBi)
+                st.bindText(13, deviceAudit.tenThietBi)
+                st.bindText(14, deviceAudit.canhBaoTb)
                 st.step()
             }
 
@@ -3478,7 +3694,10 @@ object LocalSqliteService {
             tenNhanVien = nvTen,
             ghiChu = ghiChu.trim().ifBlank { "Tạm thu tại $tenBan" },
             ngay = ngayStr,
-            createdAt = nowMs
+            createdAt = nowMs,
+            maThietBi = deviceAudit.maThietBi,
+            tenThietBi = deviceAudit.tenThietBi,
+            canhBaoTb = deviceAudit.canhBaoTb
         )
     }
 
@@ -3488,7 +3707,11 @@ object LocalSqliteService {
     suspend fun chotTinhTien(
         idBan: Long,
         actorUsername: String = "",
-        actorName: String = ""
+        actorName: String = "",
+        maThietBi: String = "",
+        tenThietBi: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
     ): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
         val (_, nvTk, nvTen) = resolveActorInternal(conn, 0L, actorUsername, actorName)
@@ -3496,6 +3719,18 @@ object LocalSqliteService {
         if (nvObj != null && !nvObj.hasPermission(StaffPermission.TINH_TIEN) && !nvObj.hasPermission(StaffPermission.THU_TIEN)) {
             throw Exception("Tài khoản '$nvTk' không được cấp quyền Tính tiền!")
         }
+        val deviceAudit = evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = maThietBi,
+            rawDeviceName = tenThietBi,
+            actorUsername = nvTk,
+            actorName = nvTen,
+            actorRole = nvObj?.loaiNhanVien.orEmpty(),
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = true,
+            enforceStrictBlock = !isHostDevice
+        )
 
         var idHdon = 0L
         conn.prepare("SELECT id_hdon_hien_tai FROM danh_sach_san WHERE id_ban = ?").use { st ->
@@ -3507,9 +3742,14 @@ object LocalSqliteService {
             st.step()
         }
         if (idHdon > 0L) {
-            conn.prepare("UPDATE hoa_don SET da_chot_tinh_tien = 1, nguoi_tinh_tien = ? WHERE id_hdon = ?").use { st ->
+            conn.prepare(
+                "UPDATE hoa_don SET da_chot_tinh_tien = 1, nguoi_tinh_tien = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ? WHERE id_hdon = ?"
+            ).use { st ->
                 st.bindText(1, nvTen)
-                st.bindLong(2, idHdon)
+                st.bindText(2, deviceAudit.maThietBi)
+                st.bindText(3, deviceAudit.tenThietBi)
+                st.bindText(4, deviceAudit.canhBaoTb)
+                st.bindLong(5, idHdon)
                 st.step()
             }
         }
@@ -3525,13 +3765,30 @@ object LocalSqliteService {
         ghiChu: String = "",
         giamGia: Long = 0L,
         tenKhuyenMai: String = "",
-        idKm: Long = 0L
+        idKm: Long = 0L,
+        maThietBi: String = "",
+        tenThietBi: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
     ): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
         val (nvId, nvTk, nvTen) = resolveActorInternal(conn, actorId, actorUsername, actorName)
         if (actorUsername.isNotBlank()) {
             requirePermissionInternal(conn, nvTk, StaffPermission.THU_TIEN)
         }
+        val nvRole = getNhanVienByUsernameInternal(conn, nvTk)?.loaiNhanVien.orEmpty()
+        val deviceAudit = evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = maThietBi,
+            rawDeviceName = tenThietBi,
+            actorUsername = nvTk,
+            actorName = nvTen,
+            actorRole = nvRole,
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = true,
+            enforceStrictBlock = !isHostDevice
+        )
         refreshTodayPaidCacheInternal(conn)
         com.kitsoft.quanlysan.license.LicenseManager.ensureCanProcessSale(cachedTodayPaidSummary.third)
 
@@ -3676,7 +3933,7 @@ object LocalSqliteService {
                         giam_gia = ?, ten_khuyen_mai = ?, id_kmai = ?,
                         tinh_trang = 'DA_THANH_TOAN', paid_at = ?, ngay_dat = ?,
                         da_tam_thu = ?, hinh_thuc_tt = ?, nguoi_thu_tien = ?, tai_khoan_thu = ?,
-                        id_mon_gio = ?
+                        id_mon_gio = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ?
                     WHERE id_hdon = ?
                     """.trimIndent()
                 ).use { stmt ->
@@ -3694,7 +3951,10 @@ object LocalSqliteService {
                     stmt.bindText(12, nvTen)
                     stmt.bindText(13, nvTk)
                     stmt.bindLong(14, hourlyCalc.idMonTinhGio)
-                    stmt.bindLong(15, idHdon)
+                    stmt.bindText(15, deviceAudit.maThietBi)
+                    stmt.bindText(16, deviceAudit.tenThietBi)
+                    stmt.bindText(17, deviceAudit.canhBaoTb)
+                    stmt.bindLong(18, idHdon)
                     stmt.step()
                 }
             } else {
@@ -3704,8 +3964,9 @@ object LocalSqliteService {
                         id_hdon, id_ban, ten_ban, ngay_dat, gio_bat_dau, gio_ket_thuc,
                         ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, giam_gia, ten_khuyen_mai, id_kmai,
                         ghi_chu, tinh_trang, created_at, paid_at,
-                        da_tam_thu, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, id_mon_gio
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?)
+                        da_tam_thu, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, id_mon_gio,
+                        ma_thiet_bi, ten_thiet_bi, canh_bao_tb
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 ).use { stmt ->
                     stmt.bindLong(1, idHdon)
@@ -3729,6 +3990,9 @@ object LocalSqliteService {
                     stmt.bindText(19, nvTen)
                     stmt.bindText(20, nvTk)
                     stmt.bindLong(21, hourlyCalc.idMonTinhGio)
+                    stmt.bindText(22, deviceAudit.maThietBi)
+                    stmt.bindText(23, deviceAudit.tenThietBi)
+                    stmt.bindText(24, deviceAudit.canhBaoTb)
                     stmt.step()
                 }
             }
@@ -3749,8 +4013,9 @@ object LocalSqliteService {
                     """
                     INSERT INTO phieu_thu (
                         id_hdon, id_ban, ten_ban, loai_thu, so_tien, hinh_thuc,
-                        id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao
-                    ) VALUES (?, ?, ?, 'THU_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+                        id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao,
+                        ma_thiet_bi, ten_thiet_bi, canh_bao_tb
+                    ) VALUES (?, ?, ?, 'THU_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
                     """.trimIndent()
                 ).use { st ->
                     st.bindLong(1, idHdon)
@@ -3767,15 +4032,17 @@ object LocalSqliteService {
                     })
                     st.bindText(10, currentDateTimeDisplay())
                     st.bindLong(11, nowMs)
+                    st.bindText(12, deviceAudit.maThietBi)
+                    st.bindText(13, deviceAudit.tenThietBi)
+                    st.bindText(14, deviceAudit.canhBaoTb)
                     st.step()
                 }
             }
         }
 
-        // Tự động trừ kho (Shop: trừ trực tiếp 1-1 theo mặt hàng | Quán/Sân: trừ nguyên vật liệu theo định lượng)
+        // Tự động trừ kho (lỗi trừ kho phải ROLLBACK toàn bộ giao dịch để không lệch sổ)
         if (idHdon > 0L) {
-            runCatching { LocalKhoService.truKhoTheoHoaDonInternal(conn, idHdon, tenBan, nvTen) }
-                .onFailure { KitLog.e("LocalSqliteService", "Lỗi trừ kho hóa đơn $idHdon", it) }
+            LocalKhoService.truKhoTheoHoaDonInternal(conn, idHdon, tenBan, nvTen)
         }
 
         // Đưa bàn / sân / đơn về trạng thái TRỐNG
@@ -4030,7 +4297,8 @@ object LocalSqliteService {
         if (chuaBanGiaoOnly) conds.add("da_ban_giao = 0")
         val sql = """
             SELECT id_phieu_thu, id_hdon, id_ban, ten_ban, loai_thu, so_tien, hinh_thuc,
-                   id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao
+                   id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao,
+                   COALESCE(ma_thiet_bi, ''), COALESCE(ten_thiet_bi, ''), COALESCE(canh_bao_tb, '')
             FROM phieu_thu
             WHERE ${conds.joinToString(" AND ")}
             ORDER BY id_phieu_thu DESC LIMIT ?
@@ -4097,9 +4365,9 @@ object LocalSqliteService {
                 val ts = st.getLong(7)
 
                 val acc = map.getOrPut(tk.lowercase()) { Acc(idNv = idNv, tk = tk, ten = ten) }
-                if (daNop == 0) {
+                if (daNop == 0 && ht != "CHUYEN_KHOAN") {
                     acc.cntChuaNop++
-                    if (ht != "CHUYEN_KHOAN") acc.tienMatChuaNop += soTien
+                    acc.tienMatChuaNop += soTien
                 }
                 if (ts in fromEpochMs..toEpochMs) {
                     if (loai == "TAM_THU") {
@@ -4361,6 +4629,40 @@ object LocalSqliteService {
             stmt.bindText(3, gioBd)
             stmt.bindLong(4, idBan)
             stmt.step()
+        }
+        true
+    }
+
+    suspend fun huyLichDatSan(idHdon: Long): Boolean = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        var idBan = 0L
+        var status = ""
+        conn.prepare("SELECT id_ban, tinh_trang FROM hoa_don WHERE id_hdon = ?").use { st ->
+            st.bindLong(1, idHdon)
+            if (st.step()) {
+                idBan = st.getLong(0)
+                status = st.getText(1)
+            }
+        }
+        if (status != "DAT_TRUOC") return@withLock false
+        conn.prepare("UPDATE hoa_don SET tinh_trang = 'DA_HUY' WHERE id_hdon = ? AND tinh_trang = 'DAT_TRUOC'").use { st ->
+            st.bindLong(1, idHdon)
+            st.step()
+        }
+        if (idBan > 0L) {
+            var remainingBookings = 0L
+            conn.prepare("SELECT COUNT(*) FROM hoa_don WHERE id_ban = ? AND tinh_trang = 'DAT_TRUOC'").use { st ->
+                st.bindLong(1, idBan)
+                if (st.step()) remainingBookings = st.getLong(0)
+            }
+            if (remainingBookings == 0L) {
+                conn.prepare(
+                    "UPDATE danh_sach_san SET tinh_trang = 'TRONG', khach_dang_thue = '', sdt_khach = '', tg_bat_dau = '' WHERE id_ban = ? AND tinh_trang = 'DAT_TRUOC'"
+                ).use { st ->
+                    st.bindLong(1, idBan)
+                    st.step()
+                }
+            }
         }
         true
     }
@@ -4794,11 +5096,14 @@ object LocalSqliteService {
             while (st.step()) {
                 val idKm = st.getLong(0)
                 val ctList = detailsByKm[idKm] ?: emptyList()
-                val ptDefault = st.getDouble(12).let { if (it > 0.0) it else st.getDouble(4).coerceIn(0.0, 100.0) }
                 val bd = st.getText(8)
                 val kt = st.getText(9)
                 val kthDb = st.getLong(10).toInt()
                 val resolvedKth = if (bd.isNotBlank() || kt.isNotBlank()) kthDb else 1
+                val rawLoaiGiam = st.getText(3).ifBlank { "PHAN_TRAM" }.uppercase()
+                val isCashVoucher = rawLoaiGiam == "SO_TIEN"
+                val rawGiaTri = st.getDouble(4)
+                val ptDefault = if (isCashVoucher) 0.0 else st.getDouble(12).let { if (it > 0.0) it else rawGiaTri.coerceIn(0.0, 100.0) }
                 list.add(
                     D_KHUYEN_MAI(
                         idKm = idKm,
@@ -4814,11 +5119,11 @@ object LocalSqliteService {
                         donToiThieu = st.getLong(7),
                         trangThai = st.getLong(15).toInt(),
                         ghiChu = st.getText(16),
-                        soMonApDung = ctList.size,
-                        chiTietMon = ctList,
-                        loaiGiam = st.getText(3).ifBlank { "PHAN_TRAM" },
-                        giaTri = if (st.getDouble(4) > 0.0) st.getDouble(4) else ptDefault,
-                        phamVi = if (ctList.isNotEmpty()) "THEO_MON" else st.getText(5).ifBlank { "TOAN_DON" },
+                        soMonApDung = if (isCashVoucher) 0 else ctList.size,
+                        chiTietMon = if (isCashVoucher) emptyList() else ctList,
+                        loaiGiam = if (isCashVoucher) "SO_TIEN" else "PHAN_TRAM",
+                        giaTri = if (isCashVoucher) rawGiaTri.coerceAtLeast(0.0) else (if (rawGiaTri > 0.0) rawGiaTri else ptDefault),
+                        phamVi = if (isCashVoucher) "TOAN_DON" else (if (ctList.isNotEmpty()) "THEO_MON" else st.getText(5).ifBlank { "TOAN_DON" }),
                         dsIdMon = st.getText(6)
                     )
                 )
@@ -4843,7 +5148,7 @@ object LocalSqliteService {
         strictValidate: Boolean
     ): Pair<Long, String> {
         if (idHdon <= 0L) return 0L to ""
-        conn.prepare("DELETE FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1").use { st ->
+        conn.prepare("DELETE FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
             st.bindLong(1, idHdon)
             st.step()
         }
@@ -4920,8 +5225,34 @@ object LocalSqliteService {
             }
         }
 
-        if (regularItems.isEmpty()) {
-            if (strictValidate) throw Exception("Hóa đơn chưa có món nào để áp dụng khuyến mãi!")
+        val tienGioHienTai = run {
+            var sanDg = 0L
+            var sanMoMs = 0L
+            var sanTgBd = ""
+            var sanTt = ""
+            var sanMonMdId = 0L
+            var sanMonMdTen = ""
+            conn.prepare(
+                "SELECT don_gia_gio, mo_luc_ms, tg_bat_dau, tinh_trang, COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?"
+            ).use { st ->
+                st.bindLong(1, idBan)
+                if (st.step()) {
+                    sanDg = st.getLong(0)
+                    sanMoMs = st.getLong(1)
+                    sanTgBd = st.getText(2)
+                    sanTt = st.getText(3)
+                    sanMonMdId = st.getLong(4)
+                    sanMonMdTen = st.getText(5)
+                }
+            }
+            if (sanTt == "DANG_THUE") {
+                val mins = computeElapsedMinutes(sanMoMs, sanTgBd)
+                computeEffectiveTienGioInternal(conn, sanDg, sanMonMdId, sanMonMdTen, sanMoMs, sanTgBd, mins, true).tienGio
+            } else 0L
+        }
+
+        if (regularItems.isEmpty() && !(km.isGiamTienHoaDon && tienGioHienTai > 0L)) {
+            if (strictValidate) throw Exception("Hóa đơn chưa có món hoặc tiền giờ nào để áp dụng khuyến mãi!")
             conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
                 st.bindLong(1, idHdon)
                 st.step()
@@ -4929,19 +5260,21 @@ object LocalSqliteService {
             return 0L to ""
         }
 
-        val tongTruocGiam = regularItems.sumOf { it.thanhTien }
+        val tongTruocGiam = tienGioHienTai + regularItems.sumOf { it.thanhTien }
         if (tongTruocGiam < km.donToiThieu) {
             if (strictValidate) {
                 throw Exception("Đơn hàng chưa đạt mức tối thiểu ${groupThousands(km.donToiThieu)} đ của chương trình '${km.tenKm}'!")
             }
-            conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
-                st.bindLong(1, idHdon)
+            // Giữ lại id_kmai khi chỉ tạm tụt dưới đơn tối thiểu để tăng lại món tự động áp tiếp
+            conn.prepare("UPDATE hoa_don SET giam_gia = 0, ten_khuyen_mai = ? WHERE id_hdon = ?").use { st ->
+                st.bindText(1, km.tenKm)
+                st.bindLong(2, idHdon)
                 st.step()
             }
             return 0L to ""
         }
 
-        val promoLines = km.tachDongKhuyenMaiTuOrder(regularItems, idHdon)
+        val promoLines = km.tachDongKhuyenMaiTuOrder(regularItems, idHdon, tienGio = tienGioHienTai)
         if (promoLines.isEmpty()) {
             if (strictValidate) {
                 throw Exception("Chưa có món nào trong hóa đơn thuộc danh sách được giảm của '${km.tenKm}'!")
@@ -5012,6 +5345,14 @@ object LocalSqliteService {
             throw Exception("Bàn/đơn chưa được mở hoặc chưa có món để áp dụng khuyến mãi!")
         }
         rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, idKm, strictValidate = true)
+        conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
+            s.bindLong(1, idBan)
+            s.step()
+        }
+        conn.prepare("UPDATE hoa_don SET da_chot_tinh_tien = 0 WHERE id_hdon = ?").use { s ->
+            s.bindLong(1, idHdon)
+            s.step()
+        }
         recalculateSanSummaryInternal(conn, idBan, idHdon)
         getChiTietSanInternal(conn, idBan)
     }
@@ -5028,6 +5369,14 @@ object LocalSqliteService {
         }
         if (idHdon > 0L) {
             rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, 0L, strictValidate = false)
+            conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
+                s.bindLong(1, idBan)
+                s.step()
+            }
+            conn.prepare("UPDATE hoa_don SET da_chot_tinh_tien = 0 WHERE id_hdon = ?").use { s ->
+                s.bindLong(1, idHdon)
+                s.step()
+            }
             recalculateSanSummaryInternal(conn, idBan, idHdon)
         }
         getChiTietSanInternal(conn, idBan)
@@ -5045,13 +5394,29 @@ object LocalSqliteService {
         }
         val cleanTen = km.tenKm.trim()
         if (cleanTen.isBlank()) throw Exception("Vui lòng nhập tên chương trình khuyến mãi!")
-        val resolvedPtDefault = when {
-            km.phanTramMacDinh > 0.0 -> km.phanTramMacDinh
-            km.giaTri > 0.0 -> km.giaTri
-            else -> 10.0
-        }
-        if (resolvedPtDefault < 0.0 || resolvedPtDefault > 100.0) {
-            throw Exception("Phần trăm mặc định phải nằm trong khoảng 1% - 100%!")
+        val isCashVoucher = km.loaiGiam.equals("SO_TIEN", ignoreCase = true)
+        val cleanLoaiGiam = if (isCashVoucher) "SO_TIEN" else "PHAN_TRAM"
+        val cleanPhamVi = if (isCashVoucher) "TOAN_DON" else if (km.phamVi.equals("TOAN_DON", ignoreCase = true) && km.chiTietMon.isEmpty()) "TOAN_DON" else "THEO_MON"
+
+        val resolvedGiaTri: Double
+        val resolvedPtDefault: Double
+        if (isCashVoucher) {
+            val amount = km.giaTri.roundToLong()
+            if (amount <= 0L) {
+                throw Exception("Số tiền giảm (phiếu giảm hóa đơn) phải lớn hơn 0 đ!")
+            }
+            resolvedGiaTri = amount.toDouble()
+            resolvedPtDefault = 0.0
+        } else {
+            resolvedPtDefault = when {
+                km.phanTramMacDinh > 0.0 -> km.phanTramMacDinh
+                km.giaTri > 0.0 -> km.giaTri
+                else -> 10.0
+            }
+            if (resolvedPtDefault <= 0.0 || resolvedPtDefault > 100.0) {
+                throw Exception("Phần trăm mặc định phải nằm trong khoảng 0.5% - 100%!")
+            }
+            resolvedGiaTri = resolvedPtDefault
         }
         val cleanKth = if (km.khongThoiHan != 0) 1 else 0
         val cleanBd = if (cleanKth == 1) "" else (parseNgayVnToIso(km.ngayBatDau) ?: km.ngayBatDau.trim())
@@ -5065,7 +5430,7 @@ object LocalSqliteService {
         val cleanThu = km.thuApDung.trim().uppercase().ifBlank { "ALL" }
         val cleanMaxLuot = km.soLuotToiDa.coerceAtLeast(0)
 
-        var existingDaDung = km.soLuotDaDung.coerceAtLeast(0)
+        var existingDaDung = 0
         if (km.idKm > 0L) {
             conn.prepare("SELECT COALESCE(so_luot_da_dung, 0) FROM khuyen_mai WHERE id_km = ?").use { st ->
                 st.bindLong(1, km.idKm)
@@ -5080,28 +5445,36 @@ object LocalSqliteService {
                 don_toi_thieu, ngay_bat_dau, ngay_ket_thuc,
                 khong_thoi_han, thu_ap_dung, phan_tram_mac_dinh,
                 so_luot_toi_da, so_luot_da_dung, trang_thai, ghi_chu
-            ) VALUES (?, ?, ?, 'PHAN_TRAM', ?, 'THEO_MON', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { st ->
             st.bindLong(1, resolvedId)
             st.bindText(2, resolvedMa)
             st.bindText(3, cleanTen)
-            st.bindDouble(4, resolvedPtDefault)
-            st.bindLong(5, km.donToiThieu.coerceAtLeast(0L))
-            st.bindText(6, cleanBd)
-            st.bindText(7, cleanKt)
-            st.bindLong(8, cleanKth.toLong())
-            st.bindText(9, cleanThu)
-            st.bindDouble(10, resolvedPtDefault)
-            st.bindLong(11, cleanMaxLuot.toLong())
-            st.bindLong(12, existingDaDung.toLong())
-            st.bindLong(13, if (km.trangThai != 0) 1L else 0L)
-            st.bindText(14, km.ghiChu.trim())
+            st.bindText(4, cleanLoaiGiam)
+            st.bindDouble(5, resolvedGiaTri)
+            st.bindText(6, cleanPhamVi)
+            st.bindLong(7, km.donToiThieu.coerceAtLeast(0L))
+            st.bindText(8, cleanBd)
+            st.bindText(9, cleanKt)
+            st.bindLong(10, cleanKth.toLong())
+            st.bindText(11, cleanThu)
+            st.bindDouble(12, resolvedPtDefault)
+            st.bindLong(13, cleanMaxLuot.toLong())
+            st.bindLong(14, existingDaDung.toLong())
+            st.bindLong(15, if (km.trangThai != 0) 1L else 0L)
+            st.bindText(16, km.ghiChu.trim())
             st.step()
         }
 
-        // Nếu truyền kèm chiTietMon khi khởi tạo mới (VD gán sẵn từng món và % riêng), tự động lưu vào khuyen_mai_ctiet
-        if (km.idKm <= 0L && km.chiTietMon.isNotEmpty()) {
+        if (isCashVoucher) {
+            // Phiếu giảm tiền mặt áp trực tiếp lên hóa đơn, không gắn món lẻ
+            conn.prepare("DELETE FROM khuyen_mai_ctiet WHERE id_km = ?").use { st ->
+                st.bindLong(1, resolvedId)
+                st.step()
+            }
+        } else if (km.idKm <= 0L && km.chiTietMon.isNotEmpty()) {
+            // Nếu truyền kèm chiTietMon khi khởi tạo mới (VD gán sẵn từng món và % riêng), tự động lưu vào khuyen_mai_ctiet
             for (ct in km.chiTietMon) {
                 if (ct.idFood > 0L && ct.phanTram > 0.0) {
                     conn.prepare(
@@ -5125,6 +5498,9 @@ object LocalSqliteService {
             idKm = resolvedId,
             maKm = resolvedMa,
             tenKm = cleanTen,
+            loaiGiam = cleanLoaiGiam,
+            giaTri = resolvedGiaTri,
+            phamVi = cleanPhamVi,
             phanTramMacDinh = resolvedPtDefault,
             soLuotToiDa = cleanMaxLuot,
             soLuotDaDung = existingDaDung
@@ -5248,6 +5624,14 @@ object LocalSqliteService {
         if (actorUsername.isNotBlank()) {
             requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_DANH_MUC)
         }
+        var usedCount = 0L
+        conn.prepare("SELECT COUNT(*) FROM hoa_don WHERE id_kmai = ?").use { st ->
+            st.bindLong(1, idKm)
+            if (st.step()) usedCount = st.getLong(0)
+        }
+        if (usedCount > 0L) {
+            throw Exception("Chương trình đã được áp dụng trên $usedCount hóa đơn. Vui lòng TẠM TẮT thay vì xóa!")
+        }
         conn.prepare("DELETE FROM khuyen_mai_ctiet WHERE id_km = ?").use { st ->
             st.bindLong(1, idKm)
             st.step()
@@ -5301,7 +5685,10 @@ object LocalSqliteService {
             val tenKm: String,
             val hinhThucTt: String,
             val nguoiThu: String,
-            val tkThu: String
+            val tkThu: String,
+            val maThietBi: String,
+            val tenThietBi: String,
+            val canhBaoTb: String
         )
 
         val rawInvoices = mutableListOf<RawInv>()
@@ -5311,13 +5698,13 @@ object LocalSqliteService {
                    COALESCE(NULLIF(paid_at, 0), created_at) AS ts,
                    COALESCE(tien_gio, 0), COALESCE(tien_dich_vu, 0), COALESCE(tong_tien, 0),
                    COALESCE(giam_gia, 0), COALESCE(id_kmai, 0), COALESCE(ten_khuyen_mai, ''),
-                   COALESCE(hinh_thuc_tt, 'TIEN_MAT'), COALESCE(nguoi_thu_tien, ''), COALESCE(tai_khoan_thu, '')
+                   COALESCE(hinh_thuc_tt, 'TIEN_MAT'), COALESCE(nguoi_thu_tien, ''), COALESCE(tai_khoan_thu, ''),
+                   COALESCE(ma_thiet_bi, ''), COALESCE(ten_thiet_bi, ''), COALESCE(canh_bao_tb, '')
             FROM hoa_don
             WHERE tinh_trang = 'DA_THANH_TOAN'
               AND COALESCE(NULLIF(paid_at, 0), created_at) >= ?
               AND COALESCE(NULLIF(paid_at, 0), created_at) <= ?
             ORDER BY ts DESC, id_hdon DESC
-            LIMIT 500
             """.trimIndent()
         ).use { st ->
             st.bindLong(1, fromEpochMs)
@@ -5341,7 +5728,10 @@ object LocalSqliteService {
                         tenKm = st.getText(13),
                         hinhThucTt = st.getText(14).ifBlank { "TIEN_MAT" },
                         nguoiThu = st.getText(15),
-                        tkThu = st.getText(16)
+                        tkThu = st.getText(16),
+                        maThietBi = st.getText(17),
+                        tenThietBi = st.getText(18),
+                        canhBaoTb = st.getText(19)
                     )
                 )
             }
@@ -5367,7 +5757,10 @@ object LocalSqliteService {
             val sanTgBd: String,
             val sanTinhTrang: String,
             val sanIdMonMdinh: Long,
-            val sanTenMonMdinh: String
+            val sanTenMonMdinh: String,
+            val maThietBi: String,
+            val tenThietBi: String,
+            val canhBaoTb: String
         )
 
         val rawUnpaidCalc = mutableListOf<RawUnpaidCalcInv>()
@@ -5379,7 +5772,8 @@ object LocalSqliteService {
                    COALESCE(h.giam_gia, 0), COALESCE(h.id_kmai, 0), COALESCE(h.ten_khuyen_mai, ''),
                    COALESCE(h.nguoi_tinh_tien, ''),
                    COALESCE(s.don_gia_gio, 0), COALESCE(s.mo_luc_ms, 0), COALESCE(s.tg_bat_dau, ''), COALESCE(s.tinh_trang, ''),
-                   COALESCE(s.id_mon_mdinh, 0), COALESCE(s.ten_mon_mdinh, '')
+                   COALESCE(s.id_mon_mdinh, 0), COALESCE(s.ten_mon_mdinh, ''),
+                   COALESCE(h.ma_thiet_bi, ''), COALESCE(h.ten_thiet_bi, ''), COALESCE(h.canh_bao_tb, '')
             FROM hoa_don h
             LEFT JOIN danh_sach_san s ON s.id_hdon_hien_tai = h.id_hdon
             WHERE h.tinh_trang != 'DA_THANH_TOAN'
@@ -5414,7 +5808,10 @@ object LocalSqliteService {
                         sanTgBd = st.getText(15),
                         sanTinhTrang = st.getText(16),
                         sanIdMonMdinh = st.getLong(17),
-                        sanTenMonMdinh = st.getText(18)
+                        sanTenMonMdinh = st.getText(18),
+                        maThietBi = st.getText(19),
+                        tenThietBi = st.getText(20),
+                        canhBaoTb = st.getText(21)
                     )
                 )
             }
@@ -5532,6 +5929,9 @@ object LocalSqliteService {
                 taiKhoanThu = inv.tkThu,
                 soLanIn = printMeta?.first ?: 0,
                 lanInCuoiLuc = printMeta?.second.orEmpty(),
+                maThietBi = inv.maThietBi,
+                tenThietBi = inv.tenThietBi,
+                canhBaoTb = inv.canhBaoTb,
                 items = items
             )
         }
@@ -5636,6 +6036,9 @@ object LocalSqliteService {
                 nguoiTinhTien = inv.nguoiTinhTien,
                 soLanIn = printMeta?.first ?: 0,
                 lanInCuoiLuc = printMeta?.second.orEmpty(),
+                maThietBi = inv.maThietBi,
+                tenThietBi = inv.tenThietBi,
+                canhBaoTb = inv.canhBaoTb,
                 items = items
             )
         }
@@ -5659,7 +6062,7 @@ object LocalSqliteService {
                     .thenByDescending { it.trangThai }
                     .thenByDescending { it.soLuotDaDung }
             ),
-            danhSachHoaDon = invoiceRows
+            danhSachHoaDon = invoiceRows.take(500)
         )
     }
 
@@ -5778,7 +6181,7 @@ object LocalSqliteService {
                    ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, ghi_chu, tinh_trang, created_at, paid_at,
                    COALESCE(da_tam_thu, 0), COALESCE(hinh_thuc_tt, 'TIEN_MAT'), COALESCE(da_chot_tinh_tien, 0),
                    COALESCE(nguoi_mo, ''), COALESCE(nguoi_tinh_tien, ''), COALESCE(nguoi_thu_tien, ''),
-                   COALESCE(tai_khoan_thu, ''), COALESCE(giam_gia, 0), COALESCE(ten_khuyen_mai, ''), COALESCE(id_kmai, 0)
+                   COALESCE(tai_khoan_thu, ''), COALESCE(giam_gia, 0), COALESCE(ten_khuyen_mai, ''), COALESCE(id_kmai, 0), COALESCE(id_mon_gio, 0)
             FROM hoa_don ORDER BY id_hdon DESC
             """.trimIndent()
         ).use { stmt ->
@@ -5827,7 +6230,8 @@ object LocalSqliteService {
                             taiKhoanThu = stmt.getText(21),
                             giamGia = stmt.getLong(22),
                             tenKhuyenMai = stmt.getText(23),
-                            idKmai = stmt.getLong(24)
+                            idKmai = stmt.getLong(24),
+                            idMonGio = stmt.getLong(25)
                         )
                     )
                 }
@@ -6005,8 +6409,8 @@ object LocalSqliteService {
                         id_hdon, id_ban, ten_ban, ngay_dat, gio_bat_dau, gio_ket_thuc,
                         ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, ghi_chu, tinh_trang, created_at, paid_at,
                         da_tam_thu, hinh_thuc_tt, da_chot_tinh_tien, nguoi_mo, nguoi_tinh_tien, nguoi_thu_tien, tai_khoan_thu,
-                        giam_gia, ten_khuyen_mai, id_kmai
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        giam_gia, ten_khuyen_mai, id_kmai, id_mon_gio
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 ).use { stmt ->
                     stmt.bindLong(1, inv.idHdon)
@@ -6034,6 +6438,7 @@ object LocalSqliteService {
                     stmt.bindLong(23, inv.giamGia)
                     stmt.bindText(24, inv.tenKhuyenMai)
                     stmt.bindLong(25, inv.idKmai)
+                    stmt.bindLong(26, inv.idMonGio)
                     stmt.step()
                 }
             }
@@ -6130,7 +6535,7 @@ object LocalSqliteService {
                 }
             }
             if (snapshot.vatTu.isNotEmpty() || snapshot.thanhPhanMon.isNotEmpty() || snapshot.phieuKho.isNotEmpty()) {
-                LocalKhoService.importKhoInternal(conn, snapshot.vatTu, snapshot.thanhPhanMon, snapshot.phieuKho)
+                LocalKhoService.importKhoInternal(conn, snapshot.vatTu, snapshot.thanhPhanMon, snapshot.phieuKho, replaceExisting)
             }
             if (snapshot.nhaCungCap.isNotEmpty() || snapshot.phieuChiNcc.isNotEmpty()) {
                 LocalNccService.importNccInternal(conn, snapshot.nhaCungCap, snapshot.phieuChiNcc, replaceExisting)
@@ -6817,18 +7222,26 @@ object LocalSqliteService {
             val spanDays = (eDay - sDay + 1).coerceAtLeast(1)
 
             if (LoaiChiPhiVanHanh.fromCode(cp.loaiChiPhi) == LoaiChiPhiVanHanh.LUONG_NHAN_VIEN && cp.idNhanVienNhan > 0L) {
-                if (cp.kyThangNam.isNotBlank()) {
-                    paidSalaryStaffMonths.add(cp.idNhanVienNhan to cp.kyThangNam.trim())
-                }
-                if (sDay > 0) {
-                    val sDt = kotlinx.datetime.LocalDate.fromEpochDays(sDay)
-                    val eDt = kotlinx.datetime.LocalDate.fromEpochDays(eDay)
-                    var y = sDt.year
-                    var m = sDt.monthNumber
-                    val maxYm = eDt.year * 12 + eDt.monthNumber
-                    while (y * 12 + m <= maxYm) {
-                        paidSalaryStaffMonths.add(cp.idNhanVienNhan to "${m.toString().padStart(2, '0')}/$y")
-                        if (m == 12) { m = 1; y++ } else { m++ }
+                val tenLower = cp.tenKhoanChi.let { com.kitsoft.quanlysan.utils.StringUtils.removeVietnameseAccents(it) }.lowercase()
+                val isExtraPay = tenLower.contains("thuong") ||
+                    tenLower.contains("tam ung") ||
+                    tenLower.contains("phu cap") ||
+                    tenLower.contains("tang ca") ||
+                    tenLower.contains("hoa hong")
+                if (!isExtraPay) {
+                    if (cp.kyThangNam.isNotBlank()) {
+                        paidSalaryStaffMonths.add(cp.idNhanVienNhan to cp.kyThangNam.trim())
+                    }
+                    if (sDay > 0) {
+                        val sDt = kotlinx.datetime.LocalDate.fromEpochDays(sDay)
+                        val eDt = kotlinx.datetime.LocalDate.fromEpochDays(eDay)
+                        var y = sDt.year
+                        var m = sDt.monthNumber
+                        val maxYm = eDt.year * 12 + eDt.monthNumber
+                        while (y * 12 + m <= maxYm) {
+                            paidSalaryStaffMonths.add(cp.idNhanVienNhan to "${m.toString().padStart(2, '0')}/$y")
+                            if (m == 12) { m = 1; y++ } else { m++ }
+                        }
                     }
                 }
             }
@@ -7149,71 +7562,78 @@ object LocalSqliteService {
         val creator = actorName.trim().ifBlank { com.kitsoft.quanlysan.data.SessionManager.currentUser?.tenNhanVien ?: "Quản lý" }
         var updated = 0
 
-        items.forEach { item ->
-            val cleanTon = item.slTonMoi.coerceAtLeast(0.0)
-            val cleanGia = item.giaVonMoi.coerceAtLeast(0L)
-            if (isShopMode) {
-                conn.prepare(
-                    "UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, quan_ly_ton = 1 WHERE id_food = ?"
-                ).use { st ->
-                    st.bindDouble(1, cleanTon)
-                    st.bindLong(2, cleanGia)
-                    st.bindLong(3, item.idTarget)
-                    st.step()
+        var txDone = false
+        conn.execSQL("BEGIN IMMEDIATE TRANSACTION;")
+        try {
+            items.forEach { item ->
+                val cleanTon = item.slTonMoi.coerceAtLeast(0.0)
+                val cleanGia = item.giaVonMoi.coerceAtLeast(0L)
+                if (isShopMode) {
+                    conn.prepare(
+                        "UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, quan_ly_ton = 1 WHERE id_food = ?"
+                    ).use { st ->
+                        st.bindDouble(1, cleanTon)
+                        st.bindLong(2, cleanGia)
+                        st.bindLong(3, item.idTarget)
+                        st.step()
+                    }
+                    conn.prepare(
+                        """
+                        INSERT INTO phieu_kho (
+                            id_vtu, id_food, ten_vtu, dvi_tinh, loai, so_luong, don_gia, thanh_tien, ton_sau,
+                            so_chung_tu, ghi_chu, nguoi_tao, ngay, created_at, sl_con_lai
+                        ) VALUES (0, ?, ?, ?, 'DAU_KY', ?, ?, ?, ?, 'TON-DAU-KY', 'Chốt tồn đầu kỳ khi bật Kho XNT', ?, ?, ?, 0)
+                        """.trimIndent()
+                    ).use { st ->
+                        st.bindLong(1, item.idTarget)
+                        st.bindText(2, item.ten)
+                        st.bindText(3, item.dviTinh)
+                        st.bindDouble(4, cleanTon)
+                        st.bindDouble(5, cleanGia.toDouble())
+                        st.bindLong(6, (cleanTon * cleanGia).roundToLong())
+                        st.bindDouble(7, cleanTon)
+                        st.bindText(8, creator)
+                        st.bindText(9, ngayStr)
+                        st.bindLong(10, nowMs)
+                        st.step()
+                    }
+                } else {
+                    conn.prepare(
+                        "UPDATE vat_tu SET sl_ton = ?, don_gia = ? WHERE id_vtu = ?"
+                    ).use { st ->
+                        st.bindDouble(1, cleanTon)
+                        st.bindDouble(2, cleanGia.toDouble())
+                        st.bindLong(3, item.idTarget)
+                        st.step()
+                    }
+                    conn.prepare(
+                        """
+                        INSERT INTO phieu_kho (
+                            id_vtu, id_food, ten_vtu, dvi_tinh, loai, so_luong, don_gia, thanh_tien, ton_sau,
+                            so_chung_tu, ghi_chu, nguoi_tao, ngay, created_at, sl_con_lai
+                        ) VALUES (?, 0, ?, ?, 'DAU_KY', ?, ?, ?, ?, 'TON-DAU-KY', 'Chốt tồn đầu kỳ khi bật Kho XNT', ?, ?, ?, 0)
+                        """.trimIndent()
+                    ).use { st ->
+                        st.bindLong(1, item.idTarget)
+                        st.bindText(2, item.ten)
+                        st.bindText(3, item.dviTinh)
+                        st.bindDouble(4, cleanTon)
+                        st.bindDouble(5, cleanGia.toDouble())
+                        st.bindLong(6, (cleanTon * cleanGia).roundToLong())
+                        st.bindDouble(7, cleanTon)
+                        st.bindText(8, creator)
+                        st.bindText(9, ngayStr)
+                        st.bindLong(10, nowMs)
+                        st.step()
+                    }
                 }
-                conn.prepare(
-                    """
-                    INSERT INTO phieu_kho (
-                        id_vtu, id_food, ten_vtu, dvi_tinh, loai, so_luong, don_gia, thanh_tien, ton_sau,
-                        so_chung_tu, ghi_chu, nguoi_tao, ngay, created_at, sl_con_lai
-                    ) VALUES (0, ?, ?, ?, 'KIEM_KE', ?, ?, ?, ?, 'TON-DAU-KY', 'Chốt tồn đầu kỳ khi bật Kho XNT', ?, ?, ?, ?)
-                    """.trimIndent()
-                ).use { st ->
-                    st.bindLong(1, item.idTarget)
-                    st.bindText(2, item.ten)
-                    st.bindText(3, item.dviTinh)
-                    st.bindDouble(4, cleanTon)
-                    st.bindDouble(5, cleanGia.toDouble())
-                    st.bindLong(6, (cleanTon * cleanGia).roundToLong())
-                    st.bindDouble(7, cleanTon)
-                    st.bindText(8, creator)
-                    st.bindText(9, ngayStr)
-                    st.bindLong(10, nowMs)
-                    st.bindDouble(11, cleanTon)
-                    st.step()
-                }
-            } else {
-                conn.prepare(
-                    "UPDATE vat_tu SET sl_ton = ?, don_gia = ? WHERE id_vtu = ?"
-                ).use { st ->
-                    st.bindDouble(1, cleanTon)
-                    st.bindDouble(2, cleanGia.toDouble())
-                    st.bindLong(3, item.idTarget)
-                    st.step()
-                }
-                conn.prepare(
-                    """
-                    INSERT INTO phieu_kho (
-                        id_vtu, id_food, ten_vtu, dvi_tinh, loai, so_luong, don_gia, thanh_tien, ton_sau,
-                        so_chung_tu, ghi_chu, nguoi_tao, ngay, created_at, sl_con_lai
-                    ) VALUES (?, 0, ?, ?, 'KIEM_KE', ?, ?, ?, ?, 'TON-DAU-KY', 'Chốt tồn đầu kỳ khi bật Kho XNT', ?, ?, ?, ?)
-                    """.trimIndent()
-                ).use { st ->
-                    st.bindLong(1, item.idTarget)
-                    st.bindText(2, item.ten)
-                    st.bindText(3, item.dviTinh)
-                    st.bindDouble(4, cleanTon)
-                    st.bindDouble(5, cleanGia.toDouble())
-                    st.bindLong(6, (cleanTon * cleanGia).roundToLong())
-                    st.bindDouble(7, cleanTon)
-                    st.bindText(8, creator)
-                    st.bindText(9, ngayStr)
-                    st.bindLong(10, nowMs)
-                    st.bindDouble(11, cleanTon)
-                    st.step()
-                }
+                updated++
             }
-            updated++
+            conn.execSQL("COMMIT;")
+            txDone = true
+        } catch (ex: Throwable) {
+            if (!txDone) runCatching { conn.execSQL("ROLLBACK;") }
+            throw ex
         }
         PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
         updated
@@ -7233,7 +7653,11 @@ object LocalSqliteService {
         hinhThucIn: String = "",
         soBanMayIn: String = "",
         actorUsername: String = "",
-        actorName: String = ""
+        actorName: String = "",
+        maThietBi: String = "",
+        tenThietBi: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
     ): List<HoaDonPrintLogRow> = dbMutex.withLock {
         val safeCopies = copies.coerceIn(1, 10)
         val conn = getOrOpenConnection()
@@ -7253,6 +7677,20 @@ object LocalSqliteService {
                 }
             }
         }
+        val (_, nvTk, nvTen) = resolveActorInternal(conn, 0L, actorUsername, actorName)
+        val nvRole = getNhanVienByUsernameInternal(conn, nvTk)?.loaiNhanVien.orEmpty()
+        val deviceAudit = evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = maThietBi,
+            rawDeviceName = tenThietBi,
+            actorUsername = nvTk,
+            actorName = nvTen,
+            actorRole = nvRole,
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = true,
+            enforceStrictBlock = false
+        )
         if (resolvedHdonId <= 0L) {
             return@withLock (1..safeCopies).map { idx ->
                 HoaDonPrintLogRow(
@@ -7262,12 +7700,14 @@ object LocalSqliteService {
                     lienLabel = if (safeCopies > 1) "Liên $idx" else "",
                     loaiPhieu = loaiPhieu,
                     hinhThucIn = hinhThucIn,
-                    soBanMayIn = soBanMayIn
+                    soBanMayIn = soBanMayIn,
+                    maThietBi = deviceAudit.maThietBi,
+                    tenThietBi = deviceAudit.tenThietBi,
+                    canhBaoTb = deviceAudit.canhBaoTb
                 )
             }
         }
 
-        val (_, nvTk, nvTen) = resolveActorInternal(conn, 0L, actorUsername, actorName)
         val nowMs = Clock.System.now().toEpochMilliseconds()
         val timeDisplay = currentDateTimeDisplay()
         var currentMaxStt = 0
@@ -7289,8 +7729,9 @@ object LocalSqliteService {
                 """
                 INSERT INTO hoa_don_lich_su_in (
                     id_hdon, stt_in, lien_label, loai_phieu, hinh_thuc_in,
-                    so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms,
+                    ma_thiet_bi, ten_thiet_bi, canh_bao_tb
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent()
             ).use { st ->
                 st.bindLong(1, resolvedHdonId)
@@ -7303,6 +7744,9 @@ object LocalSqliteService {
                 st.bindText(8, nvTk)
                 st.bindText(9, timeDisplay)
                 st.bindLong(10, nowMs)
+                st.bindText(11, deviceAudit.maThietBi)
+                st.bindText(12, deviceAudit.tenThietBi)
+                st.bindText(13, deviceAudit.canhBaoTb)
                 st.step()
             }
             var insertedId = 0L
@@ -7321,7 +7765,10 @@ object LocalSqliteService {
                     nguoiIn = nvTen,
                     taiKhoanIn = nvTk,
                     thoiGianIn = timeDisplay,
-                    inLucMs = nowMs
+                    inLucMs = nowMs,
+                    maThietBi = deviceAudit.maThietBi,
+                    tenThietBi = deviceAudit.tenThietBi,
+                    canhBaoTb = deviceAudit.canhBaoTb
                 )
             )
         }
@@ -7344,7 +7791,8 @@ object LocalSqliteService {
             conn.prepare(
                 """
                 SELECT id_in, id_hdon, stt_in, lien_label, loai_phieu, hinh_thuc_in,
-                       so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms
+                       so_ban_may_in, nguoi_in, tai_khoan_in, thoi_gian_in, in_luc_ms,
+                       COALESCE(ma_thiet_bi, ''), COALESCE(ten_thiet_bi, ''), COALESCE(canh_bao_tb, '')
                 FROM hoa_don_lich_su_in
                 WHERE id_hdon = ?
                 ORDER BY stt_in ASC, id_in ASC
@@ -7366,7 +7814,10 @@ object LocalSqliteService {
                             nguoiIn = st.getText(7),
                             taiKhoanIn = st.getText(8),
                             thoiGianIn = st.getText(9),
-                            inLucMs = st.getLong(10)
+                            inLucMs = st.getLong(10),
+                            maThietBi = st.getText(11),
+                            tenThietBi = st.getText(12),
+                            canhBaoTb = st.getText(13)
                         )
                     )
                 }
@@ -7376,7 +7827,8 @@ object LocalSqliteService {
                 """
                 SELECT p.id_in, p.id_hdon, p.stt_in, p.lien_label, p.loai_phieu, p.hinh_thuc_in,
                        COALESCE(NULLIF(p.so_ban_may_in, ''), COALESCE(h.ten_ban, '')) AS ban_label,
-                       p.nguoi_in, p.tai_khoan_in, p.thoi_gian_in, p.in_luc_ms
+                       p.nguoi_in, p.tai_khoan_in, p.thoi_gian_in, p.in_luc_ms,
+                       COALESCE(p.ma_thiet_bi, ''), COALESCE(p.ten_thiet_bi, ''), COALESCE(p.canh_bao_tb, '')
                 FROM hoa_don_lich_su_in p
                 LEFT JOIN hoa_don h ON h.id_hdon = p.id_hdon
                 WHERE p.in_luc_ms >= ? AND p.in_luc_ms <= ?
@@ -7400,12 +7852,439 @@ object LocalSqliteService {
                             nguoiIn = st.getText(7),
                             taiKhoanIn = st.getText(8),
                             thoiGianIn = st.getText(9),
-                            inLucMs = st.getLong(10)
+                            inLucMs = st.getLong(10),
+                            maThietBi = st.getText(11),
+                            tenThietBi = st.getText(12),
+                            canhBaoTb = st.getText(13)
                         )
                     )
                 }
             }
         }
         list
+    }
+
+    // ==================== QUẢN LÝ MÃ THIẾT BỊ & GẮN THIẾT BỊ NHÂN VIÊN ====================
+
+    private const val META_DEVICE_BINDING_POLICY = "device_binding_policy_v1"
+
+    private data class DeviceAuditResult(
+        val maThietBi: String = "",
+        val tenThietBi: String = "",
+        val canhBaoTb: String = "",
+        val status: String = StaffDeviceStatus.CHO_DUYET
+    )
+
+    private fun readStaffDeviceRow(st: SQLiteStatement): StaffDeviceRecord = StaffDeviceRecord(
+        maThietBi = st.getText(0),
+        tenThietBi = st.getText(1),
+        idNhanVienGan = st.getLong(2),
+        taiKhoanGan = st.getText(3),
+        tenNvienGan = st.getText(4),
+        trangThai = st.getText(5).ifBlank { StaffDeviceStatus.CHO_DUYET },
+        isMayChu = st.getLong(6).toInt() != 0,
+        lastUser = st.getText(7),
+        lastIp = st.getText(8),
+        lastSeenMs = st.getLong(9),
+        createdAt = st.getLong(10),
+        ghiChu = st.getText(11),
+        soLanLech = st.getLong(12).toInt()
+    )
+
+    private fun getDeviceBindingPolicyInternal(conn: SQLiteConnection): String {
+        val raw = readSysMetaGuardInternal(conn, META_DEVICE_BINDING_POLICY)?.trim().orEmpty()
+        return if (raw == DeviceBindingPolicy.CHAN_NGHIEM) DeviceBindingPolicy.CHAN_NGHIEM else DeviceBindingPolicy.CANH_BAO
+    }
+
+    private fun evaluateAndRecordDeviceInternal(
+        conn: SQLiteConnection,
+        rawDeviceCode: String,
+        rawDeviceName: String,
+        actorUsername: String,
+        actorName: String,
+        actorRole: String,
+        clientIp: String,
+        isHostDevice: Boolean,
+        countMismatchEvent: Boolean,
+        enforceStrictBlock: Boolean
+    ): DeviceAuditResult {
+        val resolvedCode = if (rawDeviceCode.isNotBlank()) {
+            com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(rawDeviceCode)
+        } else if (isHostDevice) {
+            com.kitsoft.quanlysan.data.DeviceIdentity.code
+        } else {
+            ""
+        }
+        if (resolvedCode.isBlank()) return DeviceAuditResult()
+
+        val cleanName = rawDeviceName.trim().substringBefore(" • ").trim().ifBlank {
+            if (isHostDevice) com.kitsoft.quanlysan.data.DeviceIdentity.displayName else "Thiết bị $resolvedCode"
+        }.take(60)
+        val cleanActor = actorUsername.trim()
+        val cleanIp = clientIp.trim().ifBlank { if (isHostDevice) "local" else "" }.take(64)
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val policy = getDeviceBindingPolicyInternal(conn)
+        val isAdminRole = actorRole.equals("ADMIN", ignoreCase = true)
+
+        var existing: StaffDeviceRecord? = null
+        conn.prepare(
+            """
+            SELECT ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                   trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+            FROM thiet_bi_nhan_vien WHERE ma_thiet_bi = ?
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, resolvedCode)
+            if (st.step()) existing = readStaffDeviceRow(st)
+        }
+
+        if (existing == null) {
+            val initStatus = if (isHostDevice) StaffDeviceStatus.DA_DUYET else StaffDeviceStatus.CHO_DUYET
+            val initMayChu = if (isHostDevice) 1L else 0L
+            conn.prepare(
+                """
+                INSERT INTO thiet_bi_nhan_vien (
+                    ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                    trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+                ) VALUES (?, ?, 0, '', '', ?, ?, ?, ?, ?, ?, '', 0)
+                """.trimIndent()
+            ).use { st ->
+                st.bindText(1, resolvedCode)
+                st.bindText(2, cleanName)
+                st.bindText(3, initStatus)
+                st.bindLong(4, initMayChu)
+                st.bindText(5, cleanActor)
+                st.bindText(6, cleanIp)
+                st.bindLong(7, nowMs)
+                st.bindLong(8, nowMs)
+                st.step()
+            }
+            existing = StaffDeviceRecord(
+                maThietBi = resolvedCode,
+                tenThietBi = cleanName,
+                trangThai = initStatus,
+                isMayChu = isHostDevice,
+                lastUser = cleanActor,
+                lastIp = cleanIp,
+                lastSeenMs = nowMs,
+                createdAt = nowMs
+            )
+        }
+
+        val dev = existing!!
+        val finalName = dev.tenThietBi.ifBlank { cleanName }
+
+        // Tìm xem nhân viên hiện tại đã được gắn cố định thiết bị nào KHÁC chưa
+        var actorBoundDeviceCode = ""
+        if (cleanActor.isNotBlank()) {
+            conn.prepare(
+                """
+                SELECT ma_thiet_bi FROM thiet_bi_nhan_vien
+                WHERE LOWER(tai_khoan_gan) = LOWER(?) AND trang_thai = 'DA_DUYET' AND ma_thiet_bi != ?
+                LIMIT 1
+                """.trimIndent()
+            ).use { st ->
+                st.bindText(1, cleanActor)
+                st.bindText(2, resolvedCode)
+                if (st.step()) actorBoundDeviceCode = st.getText(0)
+            }
+        }
+
+        var warning = ""
+        var hardBlockMessage = ""
+        when {
+            dev.isLocked -> {
+                warning = "Thiết bị bị khóa ($resolvedCode)"
+                if (!dev.isMayChu) {
+                    hardBlockMessage = "Thiết bị '$finalName' ($resolvedCode) đã bị Quản lý khóa! Vui lòng liên hệ Quản lý."
+                }
+            }
+            !dev.isMayChu && dev.taiKhoanGan.isNotBlank() && cleanActor.isNotBlank() && !dev.taiKhoanGan.equals(cleanActor, ignoreCase = true) -> {
+                val boundLabel = dev.tenNvienGan.ifBlank { dev.taiKhoanGan }
+                val actorLabel = actorName.ifBlank { cleanActor }
+                warning = "Dùng nhầm TB của $boundLabel"
+                if (!(isAdminRole && isHostDevice)) {
+                    hardBlockMessage = "Thiết bị ($resolvedCode) đã gắn cho '$boundLabel', không được dùng tài khoản '$actorLabel'!"
+                }
+            }
+            !dev.isMayChu && cleanActor.isNotBlank() && !dev.taiKhoanGan.equals(cleanActor, ignoreCase = true) && actorBoundDeviceCode.isNotBlank() -> {
+                val actorLabel = actorName.ifBlank { cleanActor }
+                warning = "Khác TB đã gắn ($actorBoundDeviceCode)"
+                if (!isAdminRole) {
+                    hardBlockMessage = "Tài khoản '$actorLabel' đã gắn với thiết bị '$actorBoundDeviceCode'. Không được thao tác trên thiết bị '$resolvedCode'!"
+                }
+            }
+            !dev.isMayChu && dev.isPending -> {
+                warning = "TB chưa duyệt"
+            }
+        }
+
+        val isRealMismatch = dev.isLocked ||
+            warning.startsWith("Dùng nhầm") ||
+            warning.startsWith("Khác TB")
+
+        val nextMismatchCount = if (countMismatchEvent && isRealMismatch) dev.soLanLech + 1 else dev.soLanLech
+        val updatedHostFlag = if (isHostDevice || dev.isMayChu) 1L else 0L
+        val updatedDisplayName = if (dev.tenThietBi.isBlank()) cleanName else dev.tenThietBi
+        conn.prepare(
+            """
+            UPDATE thiet_bi_nhan_vien
+            SET ten_thiet_bi = ?, is_may_chu = ?, last_user = ?, last_ip = ?, last_seen_ms = ?, so_lan_lech = ?
+            WHERE ma_thiet_bi = ?
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, updatedDisplayName)
+            st.bindLong(2, updatedHostFlag)
+            st.bindText(3, cleanActor.ifBlank { dev.lastUser })
+            st.bindText(4, cleanIp.ifBlank { dev.lastIp })
+            st.bindLong(5, nowMs)
+            st.bindLong(6, nextMismatchCount.toLong())
+            st.bindText(7, resolvedCode)
+            st.step()
+        }
+
+        if (enforceStrictBlock && (dev.isLocked || (policy == DeviceBindingPolicy.CHAN_NGHIEM && isRealMismatch)) && hardBlockMessage.isNotBlank()) {
+            throw Exception(hardBlockMessage)
+        }
+
+        return DeviceAuditResult(
+            maThietBi = resolvedCode,
+            tenThietBi = finalName,
+            canhBaoTb = warning,
+            status = dev.trangThai
+        )
+    }
+
+    suspend fun getDeviceBindingPolicy(): String = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        getDeviceBindingPolicyInternal(conn)
+    }
+
+    suspend fun setDeviceBindingPolicy(policy: String, actorUsername: String = ""): String = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_NHAN_SU)
+        }
+        val clean = if (policy == DeviceBindingPolicy.CHAN_NGHIEM) DeviceBindingPolicy.CHAN_NGHIEM else DeviceBindingPolicy.CANH_BAO
+        writeSysMetaGuardInternal(conn, META_DEVICE_BINDING_POLICY, clean)
+        clean
+    }
+
+    /**
+     * Thiết bị tự xin / gửi lại mã thiết bị lên Máy chủ để Quản lý duyệt và gắn vào đúng tài khoản nhân viên.
+     */
+    suspend fun registerOrRequestDevice(
+        rawDeviceCode: String = "",
+        rawDeviceName: String = "",
+        actorUsername: String = "",
+        actorName: String = "",
+        clientIp: String = "",
+        isHostDevice: Boolean = true
+    ): StaffDeviceRecord = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        val nvObj = if (actorUsername.isNotBlank()) getNhanVienByUsernameInternal(conn, actorUsername) else null
+        val audit = evaluateAndRecordDeviceInternal(
+            conn = conn,
+            rawDeviceCode = rawDeviceCode,
+            rawDeviceName = rawDeviceName,
+            actorUsername = nvObj?.tenDangNhap ?: actorUsername,
+            actorName = nvObj?.tenNhanVien ?: actorName,
+            actorRole = nvObj?.loaiNhanVien.orEmpty(),
+            clientIp = clientIp,
+            isHostDevice = isHostDevice,
+            countMismatchEvent = false,
+            enforceStrictBlock = false
+        )
+        conn.prepare(
+            """
+            SELECT ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                   trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+            FROM thiet_bi_nhan_vien WHERE ma_thiet_bi = ?
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, audit.maThietBi)
+            if (st.step()) return@withLock readStaffDeviceRow(st)
+        }
+        StaffDeviceRecord(maThietBi = audit.maThietBi, tenThietBi = audit.tenThietBi)
+    }
+
+    suspend fun getDeviceRegistrySnapshot(actorUsername: String = "", includeAll: Boolean = true): DeviceRegistrySnapshot = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        val policy = getDeviceBindingPolicyInternal(conn)
+        val devices = mutableListOf<StaffDeviceRecord>()
+        if (includeAll && actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_NHAN_SU)
+        }
+        conn.prepare(
+            """
+            SELECT ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                   trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+            FROM thiet_bi_nhan_vien
+            ORDER BY is_may_chu DESC,
+                     CASE trang_thai WHEN 'CHO_DUYET' THEN 0 WHEN 'DA_DUYET' THEN 1 ELSE 2 END ASC,
+                     so_lan_lech DESC,
+                     last_seen_ms DESC
+            """.trimIndent()
+        ).use { st ->
+            while (st.step()) devices.add(readStaffDeviceRow(st))
+        }
+        DeviceRegistrySnapshot(policy = policy, devices = devices)
+    }
+
+    suspend fun approveOrBindDevice(
+        maThietBi: String,
+        tenThietBi: String,
+        idNhanVienGan: Long,
+        trangThai: String = StaffDeviceStatus.DA_DUYET,
+        ghiChu: String = "",
+        actorUsername: String = ""
+    ): StaffDeviceRecord = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_NHAN_SU)
+        }
+        val code = com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(maThietBi)
+        require(code.isNotBlank()) { "Mã thiết bị không hợp lệ!" }
+        val cleanStatus = when (trangThai.uppercase()) {
+            StaffDeviceStatus.DA_DUYET -> StaffDeviceStatus.DA_DUYET
+            StaffDeviceStatus.DA_KHOA -> StaffDeviceStatus.DA_KHOA
+            else -> StaffDeviceStatus.CHO_DUYET
+        }
+
+        var bindId = 0L
+        var bindTk = ""
+        var bindTen = ""
+        if (idNhanVienGan > 0L) {
+            conn.prepare("SELECT id_nhanvien, tai_khoan, ten_nhanvien FROM nhan_vien WHERE id_nhanvien = ?").use { st ->
+                st.bindLong(1, idNhanVienGan)
+                if (st.step()) {
+                    bindId = st.getLong(0)
+                    bindTk = st.getText(1)
+                    bindTen = st.getText(2)
+                }
+            }
+        }
+
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        var exists = false
+        conn.prepare("SELECT 1 FROM thiet_bi_nhan_vien WHERE ma_thiet_bi = ?").use { st ->
+            st.bindText(1, code)
+            exists = st.step()
+        }
+        val cleanName = tenThietBi.trim().ifBlank { "Thiết bị $code" }.take(60)
+        if (exists) {
+            conn.prepare(
+                """
+                UPDATE thiet_bi_nhan_vien
+                SET ten_thiet_bi = ?, id_nhanvien_gan = ?, tai_khoan_gan = ?, ten_nvien_gan = ?,
+                    trang_thai = ?, ghi_chu = ?, so_lan_lech = CASE WHEN ? = 'DA_DUYET' THEN 0 ELSE so_lan_lech END
+                WHERE ma_thiet_bi = ?
+                """.trimIndent()
+            ).use { st ->
+                st.bindText(1, cleanName)
+                st.bindLong(2, bindId)
+                st.bindText(3, bindTk)
+                st.bindText(4, bindTen)
+                st.bindText(5, cleanStatus)
+                st.bindText(6, ghiChu.trim().take(160))
+                st.bindText(7, cleanStatus)
+                st.bindText(8, code)
+                st.step()
+            }
+        } else {
+            conn.prepare(
+                """
+                INSERT INTO thiet_bi_nhan_vien (
+                    ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                    trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, '', '', ?, ?, ?, 0)
+                """.trimIndent()
+            ).use { st ->
+                st.bindText(1, code)
+                st.bindText(2, cleanName)
+                st.bindLong(3, bindId)
+                st.bindText(4, bindTk)
+                st.bindText(5, bindTen)
+                st.bindText(6, cleanStatus)
+                st.bindLong(7, nowMs)
+                st.bindLong(8, nowMs)
+                st.bindText(9, ghiChu.trim().take(160))
+                st.step()
+            }
+        }
+
+        conn.prepare(
+            """
+            SELECT ma_thiet_bi, ten_thiet_bi, id_nhanvien_gan, tai_khoan_gan, ten_nvien_gan,
+                   trang_thai, is_may_chu, last_user, last_ip, last_seen_ms, created_at, ghi_chu, so_lan_lech
+            FROM thiet_bi_nhan_vien WHERE ma_thiet_bi = ?
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, code)
+            if (st.step()) return@withLock readStaffDeviceRow(st)
+        }
+        throw Exception("Không lưu được thông tin thiết bị '$code'!")
+    }
+
+    suspend fun deleteDevice(maThietBi: String, actorUsername: String = ""): Boolean = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_NHAN_SU)
+        }
+        val code = com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(maThietBi)
+        conn.prepare("DELETE FROM thiet_bi_nhan_vien WHERE ma_thiet_bi = ? AND is_may_chu = 0").use { st ->
+            st.bindText(1, code)
+            st.step()
+        }
+        true
+    }
+
+    // ==================== SƠ ĐỒ MẶT BẰNG 2D TỰ DO (LƯU SQLITE + ĐỒNG BỘ LAN) ====================
+
+    private val floorPlanJson = kotlinx.serialization.json.Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = true
+    }
+
+    suspend fun getFloorPlan2D(zoneKey: String): ZoneFloorPlan2D? = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        val key = zoneKey.trim().ifBlank { "TAT_CA" }
+        conn.prepare("SELECT layout_json FROM so_do_mat_bang_2d WHERE zone_key = ?").use { st ->
+            st.bindText(1, key)
+            if (st.step()) {
+                val raw = st.getText(0)
+                if (raw.isNotBlank()) {
+                    return@withLock runCatching {
+                        floorPlanJson.decodeFromString(ZoneFloorPlan2D.serializer(), raw)
+                    }.getOrNull()
+                }
+            }
+        }
+        null
+    }
+
+    suspend fun saveFloorPlan2D(plan: ZoneFloorPlan2D, actorUsername: String = ""): ZoneFloorPlan2D = dbMutex.withLock {
+        val conn = getOrOpenConnection()
+        if (actorUsername.isNotBlank()) {
+            requirePermissionInternal(conn, actorUsername, StaffPermission.QUAN_LY_DANH_MUC)
+        }
+        val key = plan.zoneKey.trim().ifBlank { "TAT_CA" }
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        val stamped = plan.copy(zoneKey = key, updatedAt = nowMs)
+        val encoded = floorPlanJson.encodeToString(ZoneFloorPlan2D.serializer(), stamped)
+        conn.prepare(
+            """
+            INSERT INTO so_do_mat_bang_2d (zone_key, layout_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(zone_key) DO UPDATE SET layout_json = excluded.layout_json, updated_at = excluded.updated_at
+            """.trimIndent()
+        ).use { st ->
+            st.bindText(1, key)
+            st.bindText(2, encoded)
+            st.bindLong(3, nowMs)
+            st.step()
+        }
+        stamped
     }
 }

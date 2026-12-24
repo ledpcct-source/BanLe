@@ -418,59 +418,81 @@ private fun MonListPane(
             modifier = Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Tiêu đề gọn + Làm mới + Thêm món mới (tối giản giống màn hình Bán hàng)
+            // Dòng tiêu đề gọn 1 hàng
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isRetailShop) "🛍️ Bảng hàng hóa (${filteredMenu.size})" else "🍽️ Bảng thực đơn (${filteredMenu.size})",
+                    style = PosText.sectionTitle,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (hasKho) {
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isRetailShop) "🛍️ Bảng hàng hóa (${filteredMenu.size})" else "🍽️ Bảng thực đơn (${filteredMenu.size})",
-                        style = PosText.sectionTitle,
-                        fontSize = 15.sp
+                        text = if (isShopMode) "$shopConHang còn hàng • $shopHetSapHet sắp hết / hết hàng"
+                        else "$daDinhLuong đã định lượng • $chuaDinhLuong chưa thiết lập",
+                        fontSize = 11.5.sp,
+                        color = PosColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (hasKho) {
-                        Text(
-                            text = if (isShopMode) "$shopConHang còn hàng • $shopHetSapHet sắp hết / hết hàng"
-                            else "$daDinhLuong đã định lượng • $chuaDinhLuong chưa thiết lập",
-                            fontSize = 11.5.sp,
-                            color = PosColors.TextMuted
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Tải lại", tint = PosColors.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                    if (canManageCatalog) {
-                        Button(
-                            onClick = onThemMon,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = if (windowInfo.isFoldableCover) 8.dp else 11.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = if (windowInfo.isFoldableCover) "Thêm" else if (isRetailShop) "Thêm SP" else "Thêm món",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
                 }
             }
 
-            PosSearchField(
-                value = searchKey,
-                onValueChange = onSearch,
-                placeholder = if (isRetailShop) "Tìm tên hàng, mã hàng, nhóm..." else "Tìm nhanh tên món (không dấu)...",
-                modifier = Modifier.fillMaxWidth()
-            )
+            // Ô tìm kiếm nằm cùng hàng ngang với nút Tải lại & + Thêm món (Quy tắc 4 AGENTS.md)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PosSearchField(
+                    value = searchKey,
+                    onValueChange = onSearch,
+                    placeholder = if (isRetailShop) "Tìm tên hàng, mã hàng, nhóm..." else "Tìm nhanh tên món (không dấu)...",
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Tải lại",
+                            tint = PosColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (canManageCatalog) {
+                    Button(
+                        onClick = onThemMon,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = if (windowInfo.isFoldableCover) 8.dp else 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = if (windowInfo.isFoldableCover) "Thêm" else if (isRetailShop) "Thêm SP" else "Thêm món",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),

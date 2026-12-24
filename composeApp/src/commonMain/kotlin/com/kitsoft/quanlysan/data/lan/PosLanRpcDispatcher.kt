@@ -10,12 +10,15 @@ import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
 import com.kitsoft.quanlysan.utils.SystemLogEntry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -33,6 +36,7 @@ object PosLanRpcDispatcher {
 
     private val dedupMutex = Mutex()
     private val recentResponses = LinkedHashMap<String, PosRpcResponse>(256)
+    private val inFlightRequests = mutableMapOf<String, CompletableDeferred<PosRpcResponse>>()
     private const val MAX_DEDUP_ENTRIES = 500
     private val hostAutoPrintScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + AppDiagnosticLogger.coroutineExceptionHandler("HostAutoPrint")
@@ -47,7 +51,7 @@ object PosLanRpcDispatcher {
         return "$d/$m/${dt.year} $hh:$mm"
     }
 
-    private fun triggerHostAutoPrintOnTinhTien(idBan: Long, cashierName: String, copies: Int) {
+    private fun triggerHostAutoPrintOnTinhTien(idBan: Long, cashierName: String, copies: Int, deviceCode: String = "") {
         if (idBan <= 0L || copies <= 0) return
         hostAutoPrintScope.launch {
             runCatching {
@@ -98,7 +102,8 @@ object PosLanRpcDispatcher {
                     loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
                     logoPath = ShopPreferences.shopLogoPath,
                     isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-                    paperFormatCode = activeFmt.code
+                    paperFormatCode = activeFmt.code,
+                    maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(deviceCode)
                 )
                 val printMsg = com.kitsoft.quanlysan.printer.PosPrinterService.printSilentlyOnLocalHost(
                     receipt = receipt,
@@ -117,7 +122,8 @@ object PosLanRpcDispatcher {
         prePayDetail: ChiTietSanResponse?,
         fallbackCashier: String,
         fallbackMethod: String,
-        copies: Int
+        copies: Int,
+        deviceCode: String = ""
     ) {
         if (idBan <= 0L || copies <= 0) return
         hostAutoPrintScope.launch {
@@ -156,7 +162,8 @@ object PosLanRpcDispatcher {
                             dviTinh = item.dviTinh,
                             soLuong = item.soLuong.toInt().coerceAtLeast(1),
                             donGia = item.donGia,
-                            thanhTien = item.thanhTien
+                            thanhTien = item.thanhTien,
+                            soLuongDisplay = formatQuantity(item.soLuong)
                         )
                     },
                     tongTienMon = regularItems.sumOf { it.thanhTien },
@@ -172,7 +179,8 @@ object PosLanRpcDispatcher {
                     loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
                     logoPath = ShopPreferences.shopLogoPath,
                     isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-                    paperFormatCode = activeFmt.code
+                    paperFormatCode = activeFmt.code,
+                    maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(deviceCode)
                 )
                 val printMsg = com.kitsoft.quanlysan.printer.PosPrinterService.printSilentlyOnLocalHost(
                     receipt = receipt,
@@ -216,15 +224,23 @@ object PosLanRpcDispatcher {
     ) {
         if (!fromOutbox || requestedHdon <= 0L || requestedHdon == currentActiveHdon) return
         val status = LocalSqliteService.getInvoiceStatus(requestedHdon)
-        if (status == "DA_THANH_TOAN") {
+        if (status != "DANG_PHUC_VU") {
+            val lyDo = when (status) {
+                "DA_THANH_TOAN" -> "đã thanh toán xong"
+                "DA_HUY" -> "đã bị hủy"
+                else -> "không còn mở (đã đóng/xóa)"
+            }
             throw IllegalStateException(
-                "Hóa đơn cũ #$requestedHdon đã thanh toán xong trong lúc điện thoại mất Wi-Fi — đã chặn gộp nhầm món vào lượt khách sau!"
+                "Hóa đơn cũ #$requestedHdon $lyDo trong lúc điện thoại mất Wi-Fi — đã chặn gộp nhầm món vào lượt khách sau!"
             )
         }
     }
 
     private suspend fun requireAnyStaffPermission(actorUsername: String, vararg perms: StaffPermission) {
-        if (actorUsername.isBlank() || perms.isEmpty()) return
+        if (actorUsername.isBlank()) {
+            throw IllegalStateException("Chưa xác thực tài khoản nhân viên thực hiện thao tác!")
+        }
+        if (perms.isEmpty()) return
         var lastErr: Throwable? = null
         for (p in perms) {
             val res = runCatching { LocalSqliteService.requireStaffPermission(actorUsername, p) }
@@ -234,30 +250,57 @@ object PosLanRpcDispatcher {
         throw (lastErr ?: IllegalStateException("Nhân viên '$actorUsername' không đủ quyền thực hiện thao tác này!"))
     }
 
-    suspend fun dispatch(req: PosRpcRequest): PosRpcResponse {
+    suspend fun dispatch(
+        req: PosRpcRequest,
+        clientDeviceId: String = "",
+        clientDeviceName: String = "",
+        clientIp: String = ""
+    ): PosRpcResponse {
         val rid = req.rid.trim()
+        var ownDeferred: CompletableDeferred<PosRpcResponse>? = null
         if (rid.isNotEmpty()) {
-            val cached = dedupMutex.withLock {
-                recentResponses.remove(rid)?.also { recentResponses[rid] = it }
+            val existingOrPending = dedupMutex.withLock {
+                val cached = recentResponses.remove(rid)?.also { recentResponses[rid] = it }
+                if (cached != null) return@withLock cached to null
+                val pending = inFlightRequests[rid]
+                if (pending != null) return@withLock null to pending
+                val created = CompletableDeferred<PosRpcResponse>()
+                inFlightRequests[rid] = created
+                ownDeferred = created
+                null to null
             }
-            if (cached != null) return cached
+            existingOrPending.first?.let { return it }
+            existingOrPending.second?.let { return it.await() }
         }
 
-        val response = try {
+        var response: PosRpcResponse? = null
+        try {
+            response = try {
             val a = req.a
             var mutatedScope: String? = null
-            val verifiedActor = if (req.m != "login" && req.m != "getServerBusinessConfig" && req.st.isNotBlank()) {
+            val isPublicRoute = req.m == "login" || req.m == "getServerBusinessConfig"
+            val actor = if (!isPublicRoute) {
+                if (req.st.isBlank()) {
+                    throw IllegalStateException("Phiên đăng nhập không hợp lệ (thiếu token xác thực). Vui lòng đăng nhập lại!")
+                }
                 LocalSqliteService.verifyLanSessionTokenOrThrow(req.st)
             } else ""
-            val actor = verifiedActor.ifBlank { a.str("actorUsername") }
+            val verifiedActor = actor
 
             val resultElement: JsonElement = when (req.m) {
                 // ==================== XÁC THỰC & CẤU HÌNH MÁY CHỦ ====================
                 "login" -> {
+                    val tk = a.str("taiKhoan")
+                    val mk = a.str("matKhau")
+                    require(tk.isNotBlank() && mk.isNotBlank()) { "Vui lòng nhập đầy đủ tài khoản và mật khẩu!" }
                     val user = LocalSqliteService.login(
                         maQuan = a.str("maQuan", "QUAN01"),
-                        taiKhoan = a.str("taiKhoan", "admin"),
-                        matKhau = a.str("matKhau", "123456")
+                        taiKhoan = tk,
+                        matKhau = mk,
+                        maThietBi = a.str("maThietBi").ifBlank { clientDeviceId },
+                        tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        clientIp = clientIp,
+                        isHostDevice = false
                     )
                     val token = LocalSqliteService.issueLanSessionToken(user.tenDangNhap)
                     val baseObj = PosJson.encodeToJsonElement(D_NHANVIEN.serializer(), user.copy(matKhau = "")).jsonObject
@@ -281,6 +324,9 @@ object PosLanRpcDispatcher {
 
                 "setServerOperatingMode" -> {
                     LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
+                    if (com.kitsoft.quanlysan.config.OperatingMode.LOCK_PUBLIC_SINGLE_INVOICE_MODE) {
+                        throw IllegalStateException("Phiên bản hiện tại khóa cố định chế độ Bán hàng đơn!")
+                    }
                     val modeStr = a.str("cheDo")
                     val bmStr = a.str("businessModel")
                     if (bmStr.isNotBlank()) {
@@ -652,7 +698,11 @@ object PosLanRpcDispatcher {
                         ghiChu = a.str("ghiChu"),
                         actorId = a.lng("actorId"),
                         actorUsername = actor,
-                        actorName = a.str("actorName")
+                        actorName = a.str("actorName"),
+                        maThietBi = a.str("maThietBi").ifBlank { clientDeviceId },
+                        tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        clientIp = clientIp,
+                        isHostDevice = false
                     )
                     mutatedScope = PosChangeBus.SCOPE_ALL
                     PosJson.encodeToJsonElement(D_PHIEU_THU.serializer(), pt)
@@ -662,10 +712,15 @@ object PosLanRpcDispatcher {
                     val idBan = a.lng("idBan")
                     val actorName = a.str("actorName")
                     val skipHostPrint = a.bool("skipHostAutoPrint", false)
+                    val effDevCode = a.str("maThietBi").ifBlank { clientDeviceId }
                     val ok = LocalSqliteService.chotTinhTien(
                         idBan = idBan,
                         actorUsername = actor,
-                        actorName = actorName
+                        actorName = actorName,
+                        maThietBi = effDevCode,
+                        tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        clientIp = clientIp,
+                        isHostDevice = false
                     )
                     mutatedScope = PosChangeBus.SCOPE_SAN
                     // Máy chủ nhận lệnh Tính tiền từ Máy con: nếu số lượng phiếu in > 0 và Máy con không tự in Bluetooth thì Máy chủ tự in
@@ -684,7 +739,8 @@ object PosLanRpcDispatcher {
                                 triggerHostAutoPrintOnTinhTien(
                                     idBan = idBan,
                                     cashierName = actorName.ifBlank { actor },
-                                    copies = ShopPreferences.printCopiesTinhTien
+                                    copies = ShopPreferences.printCopiesTinhTien,
+                                    deviceCode = effDevCode
                                 )
                             }
                         }
@@ -697,6 +753,7 @@ object PosLanRpcDispatcher {
                     val hinhThuc = a.str("hinhThuc", "TIEN_MAT")
                     val actorName = a.str("actorName")
                     val skipHostPrint = a.bool("skipHostAutoPrint", false)
+                    val effDevCode = a.str("maThietBi").ifBlank { clientDeviceId }
                     val shouldAutoPrintPaid = !skipHostPrint && ShopPreferences.usePrinter && ShopPreferences.printCopiesThuTien > 0
                     val prePayDetail = if (shouldAutoPrintPaid) {
                         runCatching { LocalSqliteService.getChiTietSan(idBan) }.getOrNull()
@@ -710,7 +767,11 @@ object PosLanRpcDispatcher {
                         ghiChu = a.str("ghiChu"),
                         giamGia = a.lng("giamGia", 0L),
                         tenKhuyenMai = a.str("tenKhuyenMai"),
-                        idKm = a.lng("idKm", 0L)
+                        idKm = a.lng("idKm", 0L),
+                        maThietBi = effDevCode,
+                        tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        clientIp = clientIp,
+                        isHostDevice = false
                     )
                     mutatedScope = PosChangeBus.SCOPE_ALL // Vừa trả bàn, ghi sổ thu, vừa trừ kho
                     if (ok) {
@@ -730,7 +791,8 @@ object PosLanRpcDispatcher {
                                     prePayDetail = prePayDetail,
                                     fallbackCashier = actorName.ifBlank { actor },
                                     fallbackMethod = hinhThuc,
-                                    copies = ShopPreferences.printCopiesThuTien
+                                    copies = ShopPreferences.printCopiesThuTien,
+                                    deviceCode = effDevCode
                                 )
                             }
                         }
@@ -747,6 +809,7 @@ object PosLanRpcDispatcher {
                 }
 
                 "datSanTruoc" -> {
+                    requireAnyStaffPermission(actor, StaffPermission.MO_BAN_GOI_MON, StaffPermission.QUAN_LY_DANH_MUC)
                     val ok = LocalSqliteService.datSanTruoc(
                         idBan = a.lng("idBan"),
                         tenKhach = a.str("tenKhach"),
@@ -756,6 +819,13 @@ object PosLanRpcDispatcher {
                         gioKt = a.str("gioKt"),
                         ghiChu = a.str("ghiChu")
                     )
+                    mutatedScope = PosChangeBus.SCOPE_SAN
+                    JsonPrimitive(ok)
+                }
+
+                "huyLichDatSan" -> {
+                    requireAnyStaffPermission(actor, StaffPermission.MO_BAN_GOI_MON, StaffPermission.GIAM_XOA_MON, StaffPermission.QUAN_LY_DANH_MUC)
+                    val ok = LocalSqliteService.huyLichDatSan(a.lng("idHdon"))
                     mutatedScope = PosChangeBus.SCOPE_SAN
                     JsonPrimitive(ok)
                 }
@@ -915,6 +985,7 @@ object PosLanRpcDispatcher {
                 }
 
                 "apKhuyenMaiChoBan" -> {
+                    requireAnyStaffPermission(actor, StaffPermission.MO_BAN_GOI_MON, StaffPermission.TINH_TIEN, StaffPermission.THU_TIEN)
                     val detail = LocalSqliteService.apKhuyenMaiChoBan(
                         idBan = a.lng("idBan"),
                         idKm = a.lng("idKm"),
@@ -925,6 +996,7 @@ object PosLanRpcDispatcher {
                 }
 
                 "huyKhuyenMaiBan" -> {
+                    requireAnyStaffPermission(actor, StaffPermission.MO_BAN_GOI_MON, StaffPermission.TINH_TIEN, StaffPermission.THU_TIEN)
                     val detail = LocalSqliteService.huyKhuyenMaiBan(
                         idBan = a.lng("idBan"),
                         actorUsername = actor
@@ -958,9 +1030,13 @@ object PosLanRpcDispatcher {
                         hinhThucIn = a.str("hinhThucIn"),
                         soBanMayIn = a.str("soBanMayIn"),
                         actorUsername = actor,
-                        actorName = a.str("actorName")
+                        actorName = a.str("actorName"),
+                        maThietBi = a.str("maThietBi").ifBlank { clientDeviceId },
+                        tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        clientIp = clientIp,
+                        isHostDevice = false
                     )
-                    mutatedScope = PosChangeBus.SCOPE_ALL
+                    mutatedScope = PosChangeBus.SCOPE_SAN
                     PosJson.encodeToJsonElement(ListSerializer(HoaDonPrintLogRow.serializer()), logs)
                 }
 
@@ -1051,9 +1127,9 @@ object PosLanRpcDispatcher {
                 "luuPhieuNhapShop" -> {
                     LocalSqliteService.requireStaffPermission(actor, StaffPermission.NHAP_KHO)
                     val reqElem = a["req"] ?: throw IllegalArgumentException("Thiếu dữ liệu phiếu nhập")
-                    val result = LocalNccService.luuPhieuNhapShop(
-                        PosJson.decodeFromJsonElement(PhieuNhapShopRequest.serializer(), reqElem)
-                    )
+                    val parsedReq = PosJson.decodeFromJsonElement(PhieuNhapShopRequest.serializer(), reqElem)
+                        .copy(actorUsername = actor)
+                    val result = LocalNccService.luuPhieuNhapShop(parsedReq)
                     mutatedScope = PosChangeBus.SCOPE_ALL
                     PosJson.encodeToJsonElement(PhieuNhapShopResult.serializer(), result)
                 }
@@ -1249,6 +1325,10 @@ object PosLanRpcDispatcher {
                 }
 
                 "getSystemLogs" -> {
+                    if (AppConfig.IS_PRODUCTION_MODE) {
+                        throw IllegalStateException("Chế độ Production đã tắt truy cập nhật ký hệ thống!")
+                    }
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
                     val logs = LocalSqliteService.getSystemLogs(
                         limit = a.int("limit", 150),
                         onlyErrors = a.bool("onlyErrors", false)
@@ -1350,6 +1430,13 @@ object PosLanRpcDispatcher {
                 }
 
                 "printReceiptOnHost" -> {
+                    requireAnyStaffPermission(
+                        actor,
+                        StaffPermission.TINH_TIEN,
+                        StaffPermission.THU_TIEN,
+                        StaffPermission.XEM_BAO_CAO_CHUNG,
+                        StaffPermission.QUAN_LY_NHAN_SU
+                    )
                     val receiptJson = a.str("receiptJson")
                     require(receiptJson.isNotBlank()) { "Thiếu dữ liệu hóa đơn cần in!" }
                     val rawReceipt = PosJson.decodeFromString(
@@ -1360,7 +1447,7 @@ object PosLanRpcDispatcher {
                         tenQuan = rawReceipt.tenQuan.ifBlank { ShopPreferences.shopName },
                         diaChi = rawReceipt.diaChi.ifBlank { ShopPreferences.shopAddress },
                         sdtHotline = rawReceipt.sdtHotline.ifBlank { ShopPreferences.shopHotline },
-                        logoPath = rawReceipt.logoPath.ifBlank { ShopPreferences.shopLogoPath }
+                        logoPath = ShopPreferences.shopLogoPath
                     )
                     val copies = a.int("copies", 1).coerceIn(1, 5)
                     val clientFmtCode = a.str("paperFormatCode")
@@ -1372,6 +1459,85 @@ object PosLanRpcDispatcher {
                         )
                         .getOrThrow()
                     JsonPrimitive(msg)
+                }
+
+                "registerMyDevice" -> {
+                    val dev = LocalSqliteService.registerOrRequestDevice(
+                        rawDeviceCode = a.str("maThietBi").ifBlank { clientDeviceId },
+                        rawDeviceName = a.str("tenThietBi").ifBlank { clientDeviceName },
+                        actorUsername = actor,
+                        actorName = a.str("actorName"),
+                        clientIp = clientIp,
+                        isHostDevice = false
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_NHAN_SU
+                    PosJson.encodeToJsonElement(StaffDeviceRecord.serializer(), dev)
+                }
+
+                "getDeviceRegistry" -> {
+                    val includeAll = a.bool("includeAll", true)
+                    val snap = LocalSqliteService.getDeviceRegistrySnapshot(
+                        actorUsername = if (includeAll) actor else "",
+                        includeAll = includeAll
+                    )
+                    if (includeAll) {
+                        PosJson.encodeToJsonElement(DeviceRegistrySnapshot.serializer(), snap)
+                    } else {
+                        val norm = com.kitsoft.quanlysan.data.DeviceIdentity.normalizeCode(clientDeviceId)
+                        PosJson.encodeToJsonElement(
+                            DeviceRegistrySnapshot.serializer(),
+                            DeviceRegistrySnapshot(
+                                policy = snap.policy,
+                                devices = snap.devices.filter { it.maThietBi.equals(norm, ignoreCase = true) }
+                            )
+                        )
+                    }
+                }
+
+                "approveOrBindDevice" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
+                    val saved = LocalSqliteService.approveOrBindDevice(
+                        maThietBi = a.str("maThietBi"),
+                        tenThietBi = a.str("tenThietBi"),
+                        idNhanVienGan = a.lng("idNhanVienGan", 0L),
+                        trangThai = a.str("trangThai", StaffDeviceStatus.DA_DUYET),
+                        ghiChu = a.str("ghiChu"),
+                        actorUsername = actor
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_NHAN_SU
+                    PosJson.encodeToJsonElement(StaffDeviceRecord.serializer(), saved)
+                }
+
+                "deleteDevice" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
+                    val ok = LocalSqliteService.deleteDevice(a.str("maThietBi"), actor)
+                    mutatedScope = PosChangeBus.SCOPE_NHAN_SU
+                    JsonPrimitive(ok)
+                }
+
+                "setDeviceBindingPolicy" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
+                    val updated = LocalSqliteService.setDeviceBindingPolicy(
+                        policy = a.str("policy", DeviceBindingPolicy.CANH_BAO),
+                        actorUsername = actor
+                    )
+                    mutatedScope = PosChangeBus.SCOPE_NHAN_SU
+                    JsonPrimitive(updated)
+                }
+
+                "getFloorPlan2D" -> {
+                    val zoneKey = a.str("zoneKey", "TAT_CA")
+                    val plan = LocalSqliteService.getFloorPlan2D(zoneKey)
+                    if (plan != null) PosJson.encodeToJsonElement(ZoneFloorPlan2D.serializer(), plan) else JsonNull
+                }
+
+                "saveFloorPlan2D" -> {
+                    LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_DANH_MUC)
+                    val planElem = a["plan"] ?: throw IllegalArgumentException("Thiếu dữ liệu sơ đồ mặt bằng!")
+                    val plan = PosJson.decodeFromJsonElement(ZoneFloorPlan2D.serializer(), planElem)
+                    val saved = LocalSqliteService.saveFloorPlan2D(plan, actor)
+                    mutatedScope = PosChangeBus.SCOPE_SAN
+                    PosJson.encodeToJsonElement(ZoneFloorPlan2D.serializer(), saved)
                 }
 
                 else -> throw IllegalArgumentException("Phương thức không được hỗ trợ: ${req.m}")
@@ -1397,16 +1563,24 @@ object PosLanRpcDispatcher {
                 v = PosChangeBus.version.value
             )
         }
-
-        if (rid.isNotEmpty() && response.ok) {
-            dedupMutex.withLock {
-                recentResponses[rid] = response
-                while (recentResponses.size > MAX_DEDUP_ENTRIES) {
-                    val eldest = recentResponses.entries.iterator().next().key
-                    recentResponses.remove(eldest)
+        } finally {
+            if (ownDeferred != null) {
+                val finalResp = response ?: PosRpcResponse(ok = false, e = "Yêu cầu bị hủy", v = PosChangeBus.version.value)
+                withContext(NonCancellable) {
+                    dedupMutex.withLock {
+                        inFlightRequests.remove(rid)
+                        if (finalResp.ok) {
+                            recentResponses[rid] = finalResp
+                            while (recentResponses.size > MAX_DEDUP_ENTRIES) {
+                                val eldest = recentResponses.entries.iterator().next().key
+                                recentResponses.remove(eldest)
+                            }
+                        }
+                    }
+                    ownDeferred!!.complete(finalResp)
                 }
             }
         }
-        return response
+        return response!!
     }
 }

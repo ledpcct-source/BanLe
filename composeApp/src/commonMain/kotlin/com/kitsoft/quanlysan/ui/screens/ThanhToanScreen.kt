@@ -38,6 +38,7 @@ import com.kitsoft.quanlysan.model.D_PHIEU_THU
 import com.kitsoft.quanlysan.model.OrderItem
 import com.kitsoft.quanlysan.model.SanModel
 import com.kitsoft.quanlysan.model.StaffPermission
+import com.kitsoft.quanlysan.model.computeHourlyFeeByMinutes
 import com.kitsoft.quanlysan.model.formatQuantity
 import com.kitsoft.quanlysan.printer.ReceiptData
 import com.kitsoft.quanlysan.printer.ReceiptItem
@@ -46,7 +47,9 @@ import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.ui.components.DialogHuyMon
 import com.kitsoft.quanlysan.ui.components.DialogInPhieuPos58
 import com.kitsoft.quanlysan.ui.components.DialogSuaGiaMon
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
 import com.kitsoft.quanlysan.ui.components.formatMoney
+import com.kitsoft.quanlysan.ui.components.resolveCustomGuestText
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.KitLog
 import kotlinx.coroutines.launch
@@ -62,6 +65,7 @@ fun ThanhToanScreen(
     onDismiss: () -> Unit,
     onConfirmThanhToan: (idBan: Long) -> Unit,
     onInTamTinh: (() -> Unit)? = null,
+    onOpenQuickOrder: ((SanModel) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val windowInfo = LocalWindowSizeInfo.current
@@ -88,22 +92,26 @@ fun ThanhToanScreen(
 
     var debugResponseText by remember { mutableStateOf("") }
     var isDebugVisible by remember { mutableStateOf(false) }
-    var checkoutError by remember { mutableStateOf<String?>(null) }
-    var checkoutSuccessNote by remember { mutableStateOf<String?>(null) }
-    var showTamThuDialog by remember { mutableStateOf(false) }
-    var editingPriceItem by remember { mutableStateOf<OrderItem?>(null) }
-    var highlightZeroPriceRows by remember { mutableStateOf(false) }
-    var showCloseEmptyInvoiceDialog by remember { mutableStateOf(false) }
-    var cancellingItem by remember { mutableStateOf<OrderItem?>(null) }
-    var cancellingDefaultQty by remember { mutableStateOf(1.0) }
-    var isCancellingItem by remember { mutableStateOf(false) }
+    var checkoutError by remember(san.idBan) { mutableStateOf<String?>(null) }
+    var checkoutSuccessNote by remember(san.idBan) { mutableStateOf<String?>(null) }
+    var showTamThuDialog by remember(san.idBan) { mutableStateOf(false) }
+    var editingPriceItem by remember(san.idBan) { mutableStateOf<OrderItem?>(null) }
+    var highlightZeroPriceRows by remember(san.idBan) { mutableStateOf(false) }
+    var showCloseEmptyInvoiceDialog by remember(san.idBan) { mutableStateOf(false) }
+    var cancellingItem by remember(san.idBan) { mutableStateOf<OrderItem?>(null) }
+    var cancellingDefaultQty by remember(san.idBan) { mutableStateOf(1.0) }
+    var isCancellingItem by remember(san.idBan) { mutableStateOf(false) }
+    var isChotting by remember(san.idBan) { mutableStateOf(false) }
     var selectedKmId by remember(san.idBan) { mutableStateOf(0L) }
     var serverKmName by remember(san.idBan) { mutableStateOf("") }
-    var isApplyingPromo by remember { mutableStateOf(false) }
+    var isApplyingPromo by remember(san.idBan) { mutableStateOf(false) }
 
+    val currentBanIdRef = rememberUpdatedState(san.idBan)
     suspend fun reloadDetail() {
         val repo = repository ?: return
-        val res = repo.getChiTietSan(san.idBan)
+        val reqBanId = san.idBan
+        val res = repo.getChiTietSan(reqBanId)
+        if (currentBanIdRef.value != reqBanId) return
         debugResponseText = repo.lastSanDebugResponse
         res.onSuccess { data ->
             orderList = data.chiTietMon
@@ -280,10 +288,13 @@ fun ThanhToanScreen(
         tenMonTinhGioServer.ifBlank { defaultHourlyMon?.tenFood.orEmpty() }
     }
     val isHourlyTable = defaultHourlyMon != null || tenMonTinhGioServer.isNotBlank() || san.donGiaGio > 0L || (tienGioServer ?: 0L) > 0L
-    val tienGio = tienGioServer ?: when {
-        defaultHourlyMon != null -> defaultHourlyMon.donGiaGioHienTai()
-        san.donGiaGio <= 0L -> 0L
-        else -> san.donGiaGio
+    val tienGio = tienGioServer ?: run {
+        val fallbackMins = (soPhutChoiServer ?: 1L).coerceAtLeast(1L)
+        when {
+            defaultHourlyMon != null -> computeHourlyFeeByMinutes(defaultHourlyMon.donGiaGioHienTai(), fallbackMins)
+            san.donGiaGio <= 0L -> 0L
+            else -> computeHourlyFeeByMinutes(san.donGiaGio, fallbackMins)
+        }
     }
     val tienDichVuGoc = regularItems.sumOf { it.thanhTien }
     val giamGiaTuDong = kmSplitItems.sumOf { -it.thanhTien }.coerceAtLeast(0L)
@@ -301,13 +312,13 @@ fun ThanhToanScreen(
     val conPhaiThu = (tongThanhToan - daTamThu).coerceAtLeast(0L)
     val appliedKmLabel = serverKmName.ifBlank { selectedPromo?.tenKm.orEmpty() }
 
-    var hinhThucThanhToan by remember { mutableStateOf("TIEN_MAT") }
-    var isConfirmed by remember { mutableStateOf(quickMode) }
-    var showPrintDialog by remember { mutableStateOf(false) }
-    var printDialogCopies by remember { mutableStateOf(1) }
-    var paidReceiptToPreview by remember { mutableStateOf<ReceiptData?>(null) }
-    var paidPrintCopies by remember { mutableStateOf(1) }
-    var isPaying by remember { mutableStateOf(false) }
+    var hinhThucThanhToan by remember(san.idBan) { mutableStateOf("TIEN_MAT") }
+    var isConfirmed by remember(san.idBan, quickMode) { mutableStateOf(quickMode) }
+    var showPrintDialog by remember(san.idBan) { mutableStateOf(false) }
+    var printDialogCopies by remember(san.idBan) { mutableStateOf(1) }
+    var paidReceiptToPreview by remember(san.idBan) { mutableStateOf<ReceiptData?>(null) }
+    var paidPrintCopies by remember(san.idBan) { mutableStateOf(1) }
+    var isPaying by remember(san.idBan) { mutableStateOf(false) }
     val usePrinter = ShopPreferences.usePrinter
     val autoTinhTienCopies = if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
     val autoThuTienCopies = if (usePrinter) ShopPreferences.printCopiesThuTien else 0
@@ -343,7 +354,11 @@ fun ThanhToanScreen(
             diaChi = ShopPreferences.shopAddress,
             sdtHotline = ShopPreferences.shopHotline,
             tenSan = san.tenBan,
-            tenKhach = san.khachDangThue.ifBlank { "Khách lẻ" },
+            tenKhach = if (com.kitsoft.quanlysan.ui.components.isGenericTableGuestName(san.khachDangThue, san.tenBan)) {
+                "Khách lẻ"
+            } else {
+                san.khachDangThue
+            },
             sdtKhach = san.sdtKhach,
             idBan = san.idBan,
             idHdon = san.idHdonHienTai,
@@ -374,7 +389,8 @@ fun ThanhToanScreen(
             loiChao = ShopPreferences.greeting.ifBlank { "Cảm ơn Quý khách & Hẹn gặp lại!" },
             logoPath = ShopPreferences.shopLogoPath,
             isTabularInvoiceLayout = ShopPreferences.isTabularLayoutPreferred(),
-            paperFormatCode = activeFmt.code
+            paperFormatCode = activeFmt.code,
+            maThietBi = com.kitsoft.quanlysan.data.DeviceIdentity.code
         )
     }
 
@@ -384,6 +400,7 @@ fun ThanhToanScreen(
     val canProceedCheckout = canThuTien && daChotTinhTien && isConfirmed && isMayQuayOnline && !isPaying
 
     fun handleChotTinhTienVaIn(forceManualPrint: Boolean = false) {
+        if (isChotting) return
         if (!canTinhTien) {
             checkoutError = if (usePrinter) {
                 "Tài khoản của bạn không có quyền Tính tiền / In tạm tính!"
@@ -403,10 +420,16 @@ fun ThanhToanScreen(
             return
         }
         checkoutError = null
+        isChotting = true
         val shouldOpenLocalPrint = if (isMayQuay) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
         coroutineScope.launch {
-            if (repository != null) {
-                repository.chotTinhTien(san.idBan).onSuccess {
+            try {
+                if (repository != null) {
+                    val chotRes = repository.chotTinhTien(san.idBan)
+                    if (chotRes.isFailure) {
+                        checkoutError = chotRes.exceptionOrNull()?.message ?: "Không thể chốt Tính tiền!"
+                        return@launch
+                    }
                     daChotTinhTien = true
                     nguoiTinhTien = SessionManager.currentUser?.tenNhanVien.orEmpty()
                     checkoutSuccessNote = if (isMayQuay && !shouldOpenLocalPrint) {
@@ -421,26 +444,26 @@ fun ThanhToanScreen(
                     } else {
                         "Đã chốt Tính tiền (${formatMoney(conPhaiThu)})! Khách kiểm đơn xong bấm Thu tiền (nếu sai/dư món bấm Hủy để ghi lý do)."
                     }
-                }.onFailure { err ->
-                    checkoutError = err.message ?: "Không thể chốt Tính tiền!"
+                } else {
+                    daChotTinhTien = true
                 }
-            } else {
-                daChotTinhTien = true
-            }
-            onInTamTinh?.invoke()
-            val copiesToUse = if (forceManualPrint) {
-                ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
-            } else {
-                if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
-            }
-            val shouldOpenDialogNow = if (isMayQuay) {
-                shouldOpenLocalPrint || (forceManualPrint && (!usePrinter || ShopPreferences.printCopiesTinhTien <= 0))
-            } else {
-                forceManualPrint || true
-            }
-            if (shouldOpenDialogNow && usePrinter && copiesToUse > 0) {
-                printDialogCopies = copiesToUse
-                showPrintDialog = true
+                onInTamTinh?.invoke()
+                val copiesToUse = if (forceManualPrint) {
+                    ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
+                } else {
+                    if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
+                }
+                val shouldOpenDialogNow = if (isMayQuay) {
+                    shouldOpenLocalPrint || (forceManualPrint && (!usePrinter || ShopPreferences.printCopiesTinhTien <= 0))
+                } else {
+                    forceManualPrint || true
+                }
+                if (shouldOpenDialogNow && usePrinter && copiesToUse > 0) {
+                    printDialogCopies = copiesToUse
+                    showPrintDialog = true
+                }
+            } finally {
+                isChotting = false
             }
         }
     }
@@ -499,9 +522,13 @@ fun ThanhToanScreen(
     @Composable
     fun LeftInvoiceDetailsColumn() {
         // QUY TẮC 1: Banner Tên Bàn / Sân cực lớn, dễ phân biệt ngay lập tức tránh thu nhầm bàn
+        val customGuestNote = com.kitsoft.quanlysan.ui.components.resolveCustomGuestText(san)
         EntityNameBanner(
             entityName = san.tenBan,
-            subtitle = "Khách: ${san.khachDangThue.ifBlank { "Khách lẻ" }} • Vào lúc ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi",
+            subtitle = buildString {
+                if (customGuestNote != null) append("Khách: $customGuestNote • ")
+                append("Vào lúc ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi")
+            },
             emoji = san.loaiSan.icon,
             trailing = {
                 StatusPill(
@@ -1596,6 +1623,29 @@ fun ThanhToanScreen(
             else "Tổng cộng: ${formatMoney(tongThanhToan)} • ${orderList.size} món",
             onBack = onDismiss,
             actions = {
+                if (onOpenQuickOrder != null && canAddOrder) {
+                    Surface(
+                        onClick = { onOpenQuickOrder(san) },
+                        shape = RoundedCornerShape(20.dp),
+                        color = PosColors.Blue.copy(alpha = 0.13f),
+                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.36f)),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (AppConfig.isShopMode) "+ Chọn hàng" else "+ Gọi món",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PosColors.Blue,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
                 if (canTamThu) {
                     Surface(
                         onClick = {
@@ -1649,7 +1699,14 @@ fun ThanhToanScreen(
                 }
                 if (canTinhTien && usePrinter) {
                     Surface(
-                        onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
+                        onClick = {
+                            if (regularItems.isEmpty() && tienGio <= 0L) {
+                                showCloseEmptyInvoiceDialog = true
+                            } else {
+                                printDialogCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
+                                showPrintDialog = true
+                            }
+                        },
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1917,7 +1974,7 @@ fun ThanhToanScreen(
                 }
                 if (repository != null) {
                     coroutineScope.launch {
-                        if (catalogMon != null && newGia > 0L && SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)) {
+                        if (catalogMon != null && !catalogMon.isGiaDong && newGia > 0L && SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)) {
                             repository.suaMonDichVu(
                                 idFood = catalogMon.idFood,
                                 maFood = catalogMon.maFood,
@@ -1958,43 +2015,26 @@ fun ThanhToanScreen(
     }
 
     if (showCloseEmptyInvoiceDialog) {
-        AlertDialog(
-            onDismissRequest = { showCloseEmptyInvoiceDialog = false },
-            title = { Text("Đóng hóa đơn (Chưa có món)?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "Hóa đơn của '${san.tenBan}' hiện chưa có món nào. Bạn muốn đóng hóa đơn này (trả bàn trống, KHÔNG đưa vào doanh thu)?",
-                    fontSize = 13.5.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCloseEmptyInvoiceDialog = false
-                        val repo = repository
-                        if (repo == null) {
-                            onDismiss()
-                            return@Button
-                        }
-                        isPaying = true
-                        coroutineScope.launch {
-                            val res = repo.huyMoSan(san.idBan)
-                            isPaying = false
-                            res.onSuccess {
-                                onDismiss()
-                            }.onFailure { err ->
-                                checkoutError = err.message ?: "Không thể đóng hóa đơn trống!"
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose)
-                ) {
-                    Text("Đóng (không tính DT)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        EmptyInvoiceCloseDialog(
+            targetName = san.tenBan,
+            isBusy = isPaying,
+            onDismiss = { showCloseEmptyInvoiceDialog = false },
+            onConfirmClose = {
+                showCloseEmptyInvoiceDialog = false
+                val repo = repository
+                if (repo == null) {
+                    onDismiss()
+                    return@EmptyInvoiceCloseDialog
                 }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showCloseEmptyInvoiceDialog = false }) {
-                    Text("Quay lại", maxLines = 1, softWrap = false)
+                isPaying = true
+                coroutineScope.launch {
+                    val res = repo.huyMoSan(san.idBan)
+                    isPaying = false
+                    res.onSuccess {
+                        onDismiss()
+                    }.onFailure { err ->
+                        checkoutError = err.message ?: "Không thể đóng hóa đơn trống!"
+                    }
                 }
             }
         )

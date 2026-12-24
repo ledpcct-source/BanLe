@@ -17,7 +17,7 @@ import javax.imageio.ImageIO
  * Bộ vẽ hóa đơn đồ họa Bitmap chuẩn K58 (384 dots) & K80 (576 dots) trên Windows / Desktop,
  * và đóng gói thành các dải lệnh ESC/POS Raster Bit Image (`GS v 0`).
  *
- * Đảm bảo khi in qua Bluetooth từ máy tính ra Sunphor 58 / Xprinter 58:
+ * Đảm bảo khi in qua Bluetooth từ máy tính ra các dòng máy in nhiệt K58 / K80:
  * - 100% tiếng Việt có dấu sắc nét, không phụ thuộc bảng mã font Trung Quốc trong ROM máy in.
  * - Bố cục bảng 5 cột (`Tên hàng | Đ.giá | CK | SL | TT`) có đường kẻ ngang mảnh 1px liền mạch từng dòng,
  *   khớp 1:1 với bản xem trước trên màn hình và mẫu phiếu POS thương mại.
@@ -137,7 +137,7 @@ internal object DesktopThermalRasterRenderer {
     /**
      * Vẽ hóa đơn dạng vector trực tiếp lên `Graphics2D` của Windows `PrinterJob` ở độ phân giải gốc máy in (203 DPI),
      * KHÔNG qua trung gian ảnh Bitmap thu nhỏ và TẮT khử răng cưa xám (`TEXT_ANTIALIAS_OFF`),
-     * giúp chữ to rõ, đen đậm tuyệt đối trên Xprinter XP-80C và mọi máy in nhiệt 58mm/80mm.
+     * giúp chữ to rõ, đen đậm tuyệt đối trên mọi máy in nhiệt POS 58mm / 80mm.
      */
     fun drawVectorThermalReceipt(
         g: Graphics2D,
@@ -317,6 +317,7 @@ internal object DesktopThermalRasterRenderer {
         drawJustifiedMeta("Khách hàng:", ReceiptFormatHelper.resolvedCustomerDisplay(receipt))
         if (receipt.diaChiKhach.isNotBlank()) drawJustifiedMeta("ĐC khách:", receipt.diaChiKhach)
         if (receipt.thuNgan.isNotBlank()) drawJustifiedMeta("Thu ngân:", receipt.thuNgan)
+        if (receipt.maThietBi.isNotBlank()) drawJustifiedMeta("Mã TB:", receipt.maThietBi)
 
         y += 4.0
 
@@ -686,6 +687,7 @@ internal object DesktopThermalRasterRenderer {
         drawTabMeta("Khách hàng:", ReceiptFormatHelper.resolvedCustomerDisplay(receipt))
         if (receipt.diaChiKhach.isNotBlank()) drawTabMeta("Địa chỉ:", receipt.diaChiKhach)
         if (receipt.thuNgan.isNotBlank()) drawTabMeta("Thu ngân:", receipt.thuNgan)
+        if (receipt.maThietBi.isNotBlank()) drawTabMeta("Mã TB:", receipt.maThietBi)
         y += if (isPos80) 8 else 5
 
         val hasItemCk = ReceiptFormatHelper.hasItemDiscountColumn(receipt)
@@ -1044,6 +1046,9 @@ internal object DesktopThermalRasterRenderer {
         if (receipt.thuNgan.isNotBlank()) {
             drawJustifiedMeta("Thu ngân:", receipt.thuNgan)
         }
+        if (receipt.maThietBi.isNotBlank()) {
+            drawJustifiedMeta("Mã TB:", receipt.maThietBi)
+        }
 
         y += if (isPos80) 10 else 6
 
@@ -1218,7 +1223,7 @@ internal object DesktopThermalRasterRenderer {
 
     /**
      * Chuyển đổi `BufferedImage` sang danh sách gói lệnh ESC/POS Raster Bit Image (`GS v 0`),
-     * cắt thành từng dải cao 24 dots để bộ nhớ đệm mọi máy in nhiệt (XP-80C, Sunphor 58) hoạt động êm, không giới hạn độ dài bill.
+     * cắt thành từng dải cao 24 dots để bộ nhớ đệm mọi máy in nhiệt (POS 58mm / 80mm) hoạt động êm, không giới hạn độ dài bill.
      * @param cutPaper Gửi lệnh tự động cắt giấy (`GS V 66 0`) sau khi đẩy giấy 4 dòng (cho máy in POS 80mm).
      */
     fun convertImageToEscPosPackets(

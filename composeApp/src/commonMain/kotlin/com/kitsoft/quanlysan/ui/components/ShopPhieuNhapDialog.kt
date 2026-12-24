@@ -672,7 +672,7 @@ fun DialogTaoNhanhMatHangShop(
                     value = ten,
                     onValueChange = { ten = it },
                     label = { Text("Tên mặt hàng (*)") },
-                    placeholder = { Text("VD: Camera Imou Ranger 2C 4MP") },
+                    placeholder = { Text("VD: Camera Wi-Fi Trong Nhà 4MP") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()

@@ -4,8 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import com.kitsoft.quanlysan.data.SessionManager
 import com.kitsoft.quanlysan.utils.KitLog
 import com.kitsoft.quanlysan.utils.KitStorage
+import com.kitsoft.quanlysan.utils.kmpSynchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -19,7 +21,8 @@ data class PosOutboxItem(
     val a: JsonObject,
     val idBan: Long = 0,
     val createdAt: Long = 0,
-    val label: String = ""
+    val label: String = "",
+    val actorUsername: String = ""
 )
 
 /**
@@ -31,6 +34,7 @@ data class PosOutboxItem(
 object PosOutbox {
     private const val KEY = "POS_OUTBOX_V1"
     private val mutex = Mutex()
+    private val stateLock = Any()
 
     var items: List<PosOutboxItem> by mutableStateOf(load())
         private set
@@ -38,11 +42,16 @@ object PosOutbox {
     var lastFlushError: String by mutableStateOf("")
         private set
 
+    @Volatile
+    var lastBatchHadRejections: Boolean = false
+        private set
+
     /** Lưu lại tối đa 20 cảnh báo thao tác offline bị Máy quầy từ chối (VD: đơn khách cũ đã thu tiền xong) để không mất dấu */
     var rejectedHistory: List<String> by mutableStateOf(emptyList())
         private set
 
     fun dismissRejectedHistory() {
+        lastBatchHadRejections = false
         Snapshot.withMutableSnapshot {
             rejectedHistory = emptyList()
             lastFlushError = ""
@@ -64,26 +73,47 @@ object PosOutbox {
     }
 
     fun enqueue(item: PosOutboxItem) {
-        val next = items + item
-        Snapshot.withMutableSnapshot {
-            items = next
+        val currentActor = SessionManager.currentUser?.tenDangNhap.orEmpty().trim()
+        val taggedItem = if (item.actorUsername.isBlank() && currentActor.isNotBlank()) {
+            item.copy(actorUsername = currentActor)
+        } else item
+        val nextCount = kmpSynchronized(stateLock) {
+            val next = items + taggedItem
+            Snapshot.withMutableSnapshot {
+                items = next
+            }
+            persist(next)
+            next.size
         }
-        persist(next)
-        KitLog.w("PosOutbox", "Mất kết nối Máy quầy -> lưu tạm '${item.m}' (${item.label}), hàng đợi: ${next.size}")
+        KitLog.w("PosOutbox", "Mất kết nối Máy quầy -> lưu tạm '${taggedItem.m}' (${taggedItem.label}), hàng đợi: $nextCount")
     }
 
     fun clear() {
-        Snapshot.withMutableSnapshot {
-            items = emptyList()
+        lastBatchHadRejections = false
+        kmpSynchronized(stateLock) {
+            Snapshot.withMutableSnapshot {
+                items = emptyList()
+            }
+            persist(emptyList())
         }
-        persist(emptyList())
     }
 
     suspend fun flush(): Result<Int> = mutex.withLock {
         var sent = 0
         var hadRejectionInBatch = false
-        while (items.isNotEmpty()) {
-            val first = items.first()
+        while (true) {
+            val first = kmpSynchronized(stateLock) { items.firstOrNull() } ?: break
+            val activeActor = SessionManager.currentUser?.tenDangNhap.orEmpty().trim()
+            if (first.actorUsername.isNotBlank() &&
+                activeActor.isNotBlank() &&
+                !first.actorUsername.equals(activeActor, ignoreCase = true)
+            ) {
+                val warnMsg = "Hàng đợi có thao tác của '${first.actorUsername}' ('${first.label.ifBlank { first.m }}'). Vui lòng đăng nhập lại tài khoản '${first.actorUsername}' để đồng bộ!"
+                Snapshot.withMutableSnapshot {
+                    lastFlushError = warnMsg
+                }
+                return@withLock Result.failure(PosServerException(warnMsg, isRetryable = true))
+            }
             try {
                 PosLanClient.call(first.m, first.a, first.rid, fromOutbox = true)
                 sent++
@@ -93,6 +123,14 @@ object PosOutbox {
                 }
                 return@withLock Result.failure(e)
             } catch (e: PosServerException) {
+                if (e.isRetryable) {
+                    val warnMsg = "Tạm dừng đồng bộ hàng đợi '${first.label.ifBlank { first.m }}': ${e.message}"
+                    KitLog.w("PosOutbox", warnMsg)
+                    Snapshot.withMutableSnapshot {
+                        lastFlushError = warnMsg
+                    }
+                    return@withLock Result.failure(e)
+                }
                 hadRejectionInBatch = true
                 val warnMsg = "Từ chối thao tác lưu tạm '${first.label.ifBlank { first.m }}': ${e.message}"
                 KitLog.e("PosOutbox", warnMsg, e)
@@ -101,12 +139,15 @@ object PosOutbox {
                     rejectedHistory = (listOf(warnMsg) + rejectedHistory).take(20)
                 }
             }
-            val remaining = items.drop(1)
-            Snapshot.withMutableSnapshot {
-                items = remaining
+            kmpSynchronized(stateLock) {
+                val remaining = if (items.firstOrNull()?.rid == first.rid) items.drop(1) else items.filterNot { it.rid == first.rid }
+                Snapshot.withMutableSnapshot {
+                    items = remaining
+                }
+                persist(remaining)
             }
-            persist(remaining)
         }
+        lastBatchHadRejections = hadRejectionInBatch
         if (sent > 0 && !hadRejectionInBatch) {
             Snapshot.withMutableSnapshot {
                 lastFlushError = ""

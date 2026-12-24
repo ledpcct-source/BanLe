@@ -1270,6 +1270,24 @@ fun SettingScreen(
                         }
                     }
 
+                    if (ThemePreferences.enableVoiceOrderInput) {
+                        val settingMenuCatalog = if (repository != null) {
+                            val list by repository.menuList.collectAsState()
+                            list
+                        } else {
+                            emptyList()
+                        }
+                        LaunchedEffect(repository) {
+                            if (repository != null && repository.menuList.value.isEmpty()) {
+                                runCatching { repository.refreshMenu() }
+                            }
+                        }
+                        com.kitsoft.quanlysan.ui.components.VoiceAiSettingsSubPanel(
+                            catalog = settingMenuCatalog,
+                            onShowFlash = { t, s -> onShowFlash(t, s) }
+                        )
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),

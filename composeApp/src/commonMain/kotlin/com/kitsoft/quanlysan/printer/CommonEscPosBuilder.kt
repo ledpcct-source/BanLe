@@ -240,10 +240,11 @@ object CommonEscPosBuilder {
         }
 
         if (withAccents) {
-            out.write(0x1C, 0x26)
-            out.write(0x1B, 0x74, 0xFF)
+            // Tắt chế độ ký tự 2-byte GBK/Kanji (FS .) để tránh loạn mã UTF-8 trên máy in nhiệt hỗ trợ UTF-8
+            out.write(0x1C, 0x2E)
+            out.write(0x1B, 0x74, 0x00)
         } else {
-            // FS . (0x1C 0x2E): Tắt chế độ ký tự 2-byte GBK trên các máy in Sunphor 58 / Xprinter ROM Trung Quốc
+            // FS . (0x1C 0x2E): Tắt chế độ ký tự 2-byte GBK trên các máy in nhiệt K58 / K80 phổ thông
             // giúp không bao giờ bị nuốt ký tự hoặc in nhầm chữ Hoa, kết hợp ESC t 0 (CP437 ASCII chuẩn).
             out.write(0x1C, 0x2E)
             out.write(0x1B, 0x74, 0x00)
@@ -263,13 +264,13 @@ object CommonEscPosBuilder {
             out.write(bytes)
         }
 
-        // QUAN TRỌNG: Chỉ gửi 0x0A (LF), TUYỆT ĐỐI KHÔNG gửi 0x0D + 0x0A vì máy in Sunphor 58 tự xuống dòng ở cả CR lẫn LF gây giãn gấp đôi hàng!
+        // QUAN TRỌNG: Chỉ gửi 0x0A (LF), TUYỆT ĐỐI KHÔNG gửi 0x0D + 0x0A vì nhiều dòng máy in nhiệt 58mm tự xuống dòng ở cả CR lẫn LF gây giãn gấp đôi hàng!
         fun writeLine(text: String = "") {
             writeRawText(text)
             out.write(0x0A)
         }
 
-        // In dòng thông tin "Nhãn: Giá trị" liền mạch (không chèn ESC E giữa dòng vì firmware Sunphor 58 sẽ xóa khoảng trắng tại vị trí đổi lệnh)
+        // In dòng thông tin "Nhãn: Giá trị" liền mạch (không chèn ESC E giữa dòng vì một số firmware máy in 58mm sẽ xóa khoảng trắng tại vị trí đổi lệnh)
         fun writeMetaLine(label: String, value: String) {
             val cleanVal = formatText(value)
             if (cleanVal.isEmpty()) return
@@ -390,12 +391,16 @@ object CommonEscPosBuilder {
         if (receipt.thuNgan.isNotBlank()) {
             writeMetaLine(labelThuNgan, receipt.thuNgan)
         }
+        if (receipt.maThietBi.isNotBlank()) {
+            writeMetaLine(if (withAccents) "Mã TB:" else "Ma TB:", receipt.maThietBi)
+        }
 
         // 4. BẢNG MẶT HÀNG: Tự ẩn cột CK nếu toàn bộ món = 0% (nhường chiều rộng cho Tên hàng)
         val hasItemCk = ReceiptFormatHelper.hasItemDiscountColumn(receipt)
         val isWide = colCount >= 44
         val defPriceW = if (isWide) 9 else 7
-        val defCkW = if (hasItemCk) (if (isWide) 4 else 2) else 0
+        val maxCkPct = receipt.items.maxOfOrNull { it.chietKhauPercent } ?: 0
+        val defCkW = if (hasItemCk) (if (isWide) 4 else if (maxCkPct >= 10) 4 else 3) else 0
         val defSlW = if (isWide) 4 else 2
         val defTtW = if (isWide) 9 else 7
         val defRightTotal = defPriceW + (if (hasItemCk) 1 + defCkW else 0) + 1 + defSlW + 1 + defTtW
@@ -560,8 +565,9 @@ object CommonEscPosBuilder {
         }
         out.write(0x1B, 0x32)
         if (withAccents) {
-            out.write(0x1C, 0x26)
-            out.write(0x1B, 0x74, 0xFF)
+            // Tắt chế độ ký tự 2-byte GBK/Kanji (FS .) để tránh loạn mã UTF-8 trên máy in nhiệt hỗ trợ UTF-8
+            out.write(0x1C, 0x2E)
+            out.write(0x1B, 0x74, 0x00)
         } else {
             out.write(0x1C, 0x2E)
             out.write(0x1B, 0x74, 0x00)
@@ -665,17 +671,18 @@ object CommonEscPosBuilder {
                 append("</div>")
 
                 append("<div style='margin:6px 0 5px 0;'>")
-                if (receipt.gioVao.isNotBlank() || receipt.gioRa.isNotBlank()) {
+                if (receipt.gioVao.isNotBlank() || receipt.gioRa.isNotBlank() || receipt.thoiLuongChoi.isNotBlank()) {
                     append("<div>")
                     if (receipt.gioVao.isNotBlank()) append("<b>Giờ vào:</b> ${escapeHtml(receipt.gioVao)} ")
-                    if (receipt.gioRa.isNotBlank()) append("<b>Giờ ra:</b> ${escapeHtml(receipt.gioRa)}")
-                    else if (receipt.thoiLuongChoi.isNotBlank()) append("(${escapeHtml(receipt.thoiLuongChoi)})")
+                    if (receipt.gioRa.isNotBlank()) append("<b>Giờ ra:</b> ${escapeHtml(receipt.gioRa)} ")
+                    if (receipt.thoiLuongChoi.isNotBlank()) append("(${escapeHtml(receipt.thoiLuongChoi)})")
                     append("</div>")
                 }
                 if (tableName.isNotBlank()) append("<div><b>$unitLabel</b> ${escapeHtml(tableName)}</div>")
                 append("<div><b>Khách hàng:</b> ${escapeHtml(ReceiptFormatHelper.resolvedCustomerDisplay(receipt))}</div>")
                 if (receipt.diaChiKhach.isNotBlank()) append("<div><b>ĐC khách:</b> ${escapeHtml(receipt.diaChiKhach)}</div>")
                 if (receipt.thuNgan.isNotBlank()) append("<div><b>Thu ngân:</b> ${escapeHtml(receipt.thuNgan)}</div>")
+                if (receipt.maThietBi.isNotBlank()) append("<div><b>Mã TB:</b> ${escapeHtml(receipt.maThietBi)}</div>")
                 append("</div>")
 
                 append("<table style='width:100%;border-collapse:collapse;font-size:11px;border-top:1.2px solid #111827;border-bottom:1.2px solid #111827;'>")
@@ -704,6 +711,9 @@ object CommonEscPosBuilder {
                 if (receipt.daThuTien) {
                     append(sumRow("Tiền khách trả", ReceiptFormatHelper.formatComma(paid)))
                     append(sumRow("Tiền thừa", ReceiptFormatHelper.formatComma(change)))
+                    if (receipt.hinhThucThanhToan.isNotBlank()) {
+                        append("<div style='font-size:10.5px;color:#374151;margin-top:2px;'>Hình thức: <b>${escapeHtml(receipt.hinhThucThanhToan)}</b></div>")
+                    }
                 } else if (receipt.daTamThu > 0L) {
                     append(sumRow("Đã tạm thu", "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}"))
                     append(sumRow("Còn phải thu", ReceiptFormatHelper.formatComma(receipt.conPhaiThu), big = true))
@@ -813,25 +823,49 @@ object CommonEscPosBuilder {
             append("<tbody>$rowsHtml</tbody>")
             append("</table>")
 
+            val tabSubtotal = if (receipt.tongTienMon > 0L) receipt.tongTienMon else receipt.items.sumOf { it.thanhTien }
+            val tabPaid = if (receipt.tienKhachDua > 0L) receipt.tienKhachDua else receipt.tongCong
+            val tabChange = (tabPaid - receipt.tongCong).coerceAtLeast(0L)
+            if (receipt.tienGio > 0L) {
+                append("<div style='margin-top:6px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "12px"};'>")
+                append("<span>Tiền giờ:</span><span>${ReceiptFormatHelper.formatComma(receipt.tienGio)} đ</span>")
+                append("</div>")
+            }
+            if (receipt.tienGio > 0L || receipt.giamGia > 0L) {
+                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "12px"};'>")
+                append("<span>Tổng thành tiền:</span><span>${ReceiptFormatHelper.formatComma(tabSubtotal)} đ</span>")
+                append("</div>")
+            }
             if (receipt.giamGia > 0L) {
-                append("<div style='margin-top:6px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "12px"};color:#334155;'>")
-                append("<span>Chiết khấu:</span><span>-${formatMoneyDots(receipt.giamGia)} đ</span>")
+                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "12px"};color:#334155;'>")
+                append("<span>Chiết khấu:</span><span>-${ReceiptFormatHelper.formatComma(receipt.giamGia)} đ</span>")
                 append("</div>")
                 if (receipt.tenKhuyenMai.isNotBlank()) {
                     append("<div style='font-size:10px;color:#4B5563;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>(${escapeHtml(receipt.tenKhuyenMai.trim())})</div>")
                 }
             }
             append("<div style='margin-top:${if (isCompactRoll) "6px" else "10px"};text-align:right;font-size:${if (isCompactRoll) "12.5px" else "13.5px"};font-weight:800;'>")
-            append("TỔNG CỘNG: ${formatMoneyDots(receipt.tongCong)} đ")
+            append("TỔNG CỘNG: ${ReceiptFormatHelper.formatComma(receipt.tongCong)} đ")
             append("</div>")
+            if (receipt.daThuTien) {
+                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'>")
+                append("<span>Tiền khách trả (${escapeHtml(receipt.hinhThucThanhToan.ifBlank { "Tiền mặt" })}):</span><span>${ReceiptFormatHelper.formatComma(tabPaid)} đ</span></div>")
+                if (tabChange > 0L) {
+                    append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'><span>Tiền thừa:</span><span>${ReceiptFormatHelper.formatComma(tabChange)} đ</span></div>")
+                }
+            } else if (receipt.daTamThu > 0L) {
+                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'><span>Đã tạm thu:</span><span>-${ReceiptFormatHelper.formatComma(receipt.daTamThu)} đ</span></div>")
+                append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11.5px" else "12.5px"};font-weight:800;'><span>Còn phải thu:</span><span>${ReceiptFormatHelper.formatComma(receipt.conPhaiThu)} đ</span></div>")
+            }
             if (receipt.soTienBangChu.isNotBlank()) {
                 append("<div style='margin-top:4px;font-size:11px;font-style:italic;'>Số tiền bằng chữ: ${escapeHtml(receipt.soTienBangChu)}</div>")
             }
-            if (receipt.loiChao.isNotBlank() || receipt.ghiChu.isNotBlank()) {
+            val cleanTabNote = receipt.ghiChu.trim().takeUnless { it.startsWith("ĐC khách:", ignoreCase = true) }.orEmpty()
+            if (receipt.loiChao.isNotBlank() || cleanTabNote.isNotBlank()) {
                 append("<hr style='border:0;border-top:1px dashed #94A3B8;margin:10px 0;'/>")
                 append("<div style='text-align:center;font-size:11px;color:#475569;'>")
                 if (receipt.loiChao.isNotBlank()) append("<div>${escapeHtml(receipt.loiChao)}</div>")
-                if (receipt.ghiChu.isNotBlank()) append("<div>${escapeHtml(receipt.ghiChu)}</div>")
+                if (cleanTabNote.isNotBlank()) append("<div>${escapeHtml(cleanTabNote)}</div>")
                 append("</div>")
             }
             append("</div></body></html>")

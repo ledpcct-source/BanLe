@@ -285,6 +285,9 @@ internal object IosReceiptShareRenderer {
         if (receipt.thuNgan.isNotBlank()) {
             drawInlineMeta("Thu ngân:", receipt.thuNgan)
         }
+        if (receipt.maThietBi.isNotBlank()) {
+            drawInlineMeta("Mã TB:", receipt.maThietBi)
+        }
 
         y += 5.0
 

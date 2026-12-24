@@ -52,12 +52,13 @@ object AppUpdateService {
     private const val KEY_IOS_MANIFEST_URL = "UPD_IOS_MANIFEST_URL"
     private const val KEY_OTHER_MANIFEST_URL = "UPD_OTHER_MANIFEST_URL"
 
+    const val DEFAULT_WINDOWS_PRODUCT_ID = "9NTTD59NL4S6"
     const val DEFAULT_ANDROID_PACKAGE = "com.kitsoft.quanlysan"
     const val DEFAULT_IOS_BUNDLE = "com.pic2ai.shop.banle"
     const val MICROSOFT_APPS_HOME = "https://apps.microsoft.com/home?hl=vi-vn&gl=VN"
     const val MICROSOFT_PARTNER_URL = "https://partner.microsoft.com/dashboard"
 
-    var windowsMsProductId: String by mutableStateOf("")
+    var windowsMsProductId: String by mutableStateOf(DEFAULT_WINDOWS_PRODUCT_ID)
     var windowsMsMarket: String by mutableStateOf("VN")
     var windowsManifestUrl: String by mutableStateOf("")
 
@@ -88,7 +89,8 @@ object AppUpdateService {
     fun ensureLoaded() {
         if (loaded) return
         loaded = true
-        windowsMsProductId = KitStorage.getString(KEY_WIN_PRODUCT_ID, "").trim()
+        windowsMsProductId = KitStorage.getString(KEY_WIN_PRODUCT_ID, DEFAULT_WINDOWS_PRODUCT_ID)
+            .trim().ifBlank { DEFAULT_WINDOWS_PRODUCT_ID }
         windowsMsMarket = KitStorage.getString(KEY_WIN_MARKET, "VN").ifBlank { "VN" }.uppercase()
         windowsManifestUrl = KitStorage.getString(KEY_WIN_MANIFEST_URL, "").trim()
         androidPackageId = KitStorage.getString(KEY_ANDROID_PKG_ID, DEFAULT_ANDROID_PACKAGE)
@@ -114,7 +116,7 @@ object AppUpdateService {
         otherFeedUrl: String = otherDesktopManifestUrl
     ) {
         ensureLoaded()
-        windowsMsProductId = winProductId.trim()
+        windowsMsProductId = winProductId.trim().ifBlank { DEFAULT_WINDOWS_PRODUCT_ID }
         windowsMsMarket = winMarket.trim().ifBlank { "VN" }.uppercase()
         windowsManifestUrl = winManifestUrl.trim()
         androidPackageId = androidPkg.trim().ifBlank { DEFAULT_ANDROID_PACKAGE }

@@ -35,3 +35,6 @@ val iosDeviceOnly = providers.gradleProperty("iosDeviceOnly")
 if (!iosDeviceOnly && file("licenseAdminTool").exists()) {
     include(":licenseAdminTool")
 }
+if (!iosDeviceOnly && file("licenseAdminMobile").exists()) {
+    include(":licenseAdminMobile")
+}

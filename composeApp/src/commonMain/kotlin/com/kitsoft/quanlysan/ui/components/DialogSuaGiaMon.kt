@@ -12,6 +12,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,18 +32,23 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kitsoft.quanlysan.model.D_FOOD_MON
 import com.kitsoft.quanlysan.model.formatQuantity
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
+import com.kitsoft.quanlysan.utils.containsVietnamese
+import com.kitsoft.quanlysan.voice.PosVoiceOrderParser
+import com.kitsoft.quanlysan.voice.VoiceSuggestedDishCandidate
 import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 /**
- * Dialog nhập / thay đổi đơn giá cho món có bật "Giá động" sau khi đã chọn vào đơn (VD: mua dùm, món tạo từ giọng nói).
- * - Hiển thị số tiền phân tách dấu chấm (VD: 13.000) ngay khi gõ.
- * - Gõ số ngắn (VD: 13) tự đề xuất ngay chip 13.000 / 130.000 bên dưới để chạm chọn 1 phát.
- * - Ghi nhớ và ưu tiên hiển thị đầu tiên các mức giá người dùng vừa nhập gần đây.
+ * Dialog nhập / thay đổi đơn giá hoặc GÁN MÓN GIỌNG NÓI PHÁT ÂM GẦN ĐÚNG:
+ * - Khi sửa món 0đ tạo từ giọng nói (VD: "Thầy tự chiền", "Rất đẹp"), hiển thị ngay danh sách Chip món có sẵn
+ *   trong Thực đơn có phát âm / nhịp âm tiết gần đúng nhất (VD: "Khoai tây chiên", "Nước ép").
+ * - Khi chạm chọn 1 Chip món đề xuất: tự động thay món 0đ bằng món thật trong đơn và GHI NHỚ VÀO TỪ ĐIỂN `voice_dictionary.json`
+ *   (ở chế độ Dev Desktop ghi thẳng vào file nguồn project để lần build sau tự có sẵn).
  */
 @Composable
 fun DialogSuaGiaMon(
@@ -50,6 +58,10 @@ fun DialogSuaGiaMon(
     currentDonGia: Long,
     defaultDonGia: Long = currentDonGia,
     isFixedCatalogPrice: Boolean = false,
+    editingFoodId: Long = 0L,
+    catalogCandidates: List<D_FOOD_MON> = emptyList(),
+    onMapToCatalogMon: ((selectedMon: D_FOOD_MON) -> Unit)? = null,
+    onReportWrongRecognition: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (newDonGia: Long) -> Unit
 ) {
@@ -61,10 +73,37 @@ fun DialogSuaGiaMon(
         val init = if (currentDonGia > 0L) currentDonGia.toString() else ""
         mutableStateOf(TextFieldValue(text = init, selection = TextRange(init.length)))
     }
+    var dishFilterQuery by remember(tenFood) { mutableStateOf("") }
+
     val giaStr = giaField.text
     val parsedGia = giaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
     val thanhTienMoi = (parsedGia * soLuong).roundToLong()
     val unitLabel = dviTinh.ifBlank { "Phần" }
+
+    val showVoiceDishMappingSection = onMapToCatalogMon != null &&
+        catalogCandidates.any { it.idFood != editingFoodId && (it.donGia > 0L || it.isGiaDong) }
+
+    val phoneticSuggestions: List<VoiceSuggestedDishCandidate> = remember(tenFood, editingFoodId, catalogCandidates, dishFilterQuery) {
+        if (!showVoiceDishMappingSection) {
+            emptyList()
+        } else {
+            val q = dishFilterQuery.trim()
+            if (q.isNotEmpty()) {
+                catalogCandidates
+                    .filter { it.idFood != editingFoodId && (it.donGia > 0L || it.isGiaDong) && it.tenFood.containsVietnamese(q) }
+                    .sortedByDescending { it.favourite }
+                    .take(10)
+                    .map { VoiceSuggestedDishCandidate(mon = it, similarityPercent = 95) }
+            } else {
+                PosVoiceOrderParser.suggestPhoneticCandidates(
+                    spokenPhrase = tenFood,
+                    catalog = catalogCandidates,
+                    excludeFoodId = editingFoodId,
+                    limit = 8
+                )
+            }
+        }
+    }
 
     fun setGiaDigits(digits: String) {
         val clean = digits.filter { it.isDigit() }.take(10)
@@ -81,9 +120,12 @@ fun DialogSuaGiaMon(
     }
 
     LaunchedEffect(tenFood) {
-        delay(85L)
-        runCatching { priceFocusRequester.requestFocus() }
-        keyboardController?.show()
+        // Nếu không phải món 0đ cần chọn chip gán món trên điện thoại thì tự focus thẳng vào ô giá
+        if (!windowInfo.isPhone || !showVoiceDishMappingSection || currentDonGia > 0L) {
+            delay(85L)
+            runCatching { priceFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
     }
 
     val recentSet = RecentPriceHistory.recentPrices.toSet()
@@ -101,14 +143,23 @@ fun DialogSuaGiaMon(
         modifier = Modifier
             .systemBarsPadding()
             .imePadding()
-            .heightIn(max = (windowInfo.heightDp * 0.92f).coerceAtLeast(320.dp))
+            .widthIn(max = 560.dp)
+            .heightIn(max = (windowInfo.heightDp * 0.94f).coerceAtLeast(320.dp))
             .dismissKeyboardOnUnhandledTap(),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (isFixedCatalogPrice) "💰 Đặt giá cố định cho món" else "🏷️ Nhập / Đổi giá món",
+                    text = if (showVoiceDishMappingSection && currentDonGia == 0L) {
+                        "🎙️ Gán món Thực đơn hoặc Đặt giá"
+                    } else if (isFixedCatalogPrice) {
+                        "💰 Đặt giá cố định cho món"
+                    } else {
+                        "🏷️ Nhập / Đổi giá món"
+                    },
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 17.sp
+                    fontSize = 16.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = tenFood,
@@ -125,6 +176,152 @@ fun DialogSuaGiaMon(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // =============================================================
+                // NÚT 1 CHẠM: BÁO NHẬN DIỆN SAI -> ĐƯA VÀO NHÓM JSON SAI + XÓA ĐƠN + XÓA THỰC ĐƠN
+                // =============================================================
+                if (onReportWrongRecognition != null) {
+                    Surface(
+                        onClick = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            onReportWrongRecognition()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = PosColors.RoseBg,
+                        border = BorderStroke(1.2.dp, PosColors.Rose.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Báo nhận diện sai",
+                                tint = PosColors.Rose,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Báo nhận diện sai • Chặn từ này & Xóa khỏi Thực đơn",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PosColors.Rose,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // =============================================================
+                // KHỐI CHIP ĐỀ XUẤT MÓN PHÁT ÂM GẦN ĐÚNG (HỌC VÀO TỪ ĐIỂN JSON)
+                // =============================================================
+                if (showVoiceDishMappingSection) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PosColors.BlueBg.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, PosColors.Blue.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = PosColors.Blue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Món phát âm gần giống (chọn để tự nhớ lần sau):",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PosColors.Blue,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (phoneticSuggestions.isNotEmpty()) {
+                                // Chia thành 2 hàng cuộn ngang gọn gàng để nhìn thấy ngay 6-8 món đề xuất mà không chiếm chiều dọc
+                                val topRow = phoneticSuggestions.filterIndexed { idx, _ -> idx % 2 == 0 }
+                                val bottomRow = phoneticSuggestions.filterIndexed { idx, _ -> idx % 2 == 1 }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        topRow.forEachIndexed { rIdx, cand ->
+                                            val isTopHit = rIdx == 0 && dishFilterQuery.isBlank()
+                                            PhoneticDishChip(
+                                                candidate = cand,
+                                                highlighted = isTopHit,
+                                                onClick = {
+                                                    focusManager.clearFocus(force = true)
+                                                    keyboardController?.hide()
+                                                    onMapToCatalogMon?.invoke(cand.mon)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (bottomRow.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            bottomRow.forEach { cand ->
+                                                PhoneticDishChip(
+                                                    candidate = cand,
+                                                    highlighted = false,
+                                                    onClick = {
+                                                        focusManager.clearFocus(force = true)
+                                                        keyboardController?.hide()
+                                                        onMapToCatalogMon?.invoke(cand.mon)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Ô lọc nhanh nếu muốn gán sang món bất kỳ khác trong menu
+                            OutlinedTextField(
+                                value = dishFilterQuery,
+                                onValueChange = { dishFilterQuery = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Hoặc gõ tìm món khác trong menu để gán...",
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                trailingIcon = if (dishFilterQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { dishFilterQuery = "" }, modifier = Modifier.size(24.dp)) {
+                                            Icon(Icons.Default.Clear, contentDescription = "Xóa", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = giaField,
                     onValueChange = { nextVal ->
@@ -138,7 +335,7 @@ fun DialogSuaGiaMon(
                     },
                     visualTransformation = MoneyThousandVisualTransformation,
                     label = { Text("Đơn giá bán mới (đ / $unitLabel)", fontSize = 12.5.sp) },
-                    placeholder = { Text("VD: 13.000") },
+                    placeholder = { Text("VD: 25.000") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.AttachMoney,
@@ -177,7 +374,9 @@ fun DialogSuaGiaMon(
                             text = "Chọn nhanh:",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = PosColors.EmeraldDark
+                            color = PosColors.EmeraldDark,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         smartCompletions.forEach { suggested ->
                             Surface(
@@ -191,6 +390,8 @@ fun DialogSuaGiaMon(
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = PosColors.EmeraldDark,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
@@ -216,6 +417,8 @@ fun DialogSuaGiaMon(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PosColors.Blue,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -246,6 +449,8 @@ fun DialogSuaGiaMon(
                                     isRecent -> PosColors.Amber
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
@@ -299,4 +504,47 @@ fun DialogSuaGiaMon(
             }
         }
     )
+}
+
+@Composable
+private fun PhoneticDishChip(
+    candidate: VoiceSuggestedDishCandidate,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val mon = candidate.mon
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (highlighted) PosColors.EmeraldBg else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (highlighted) 1.4.dp else 1.dp,
+            color = if (highlighted) PosColors.Emerald else PosColors.Blue.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = mon.tenFood,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (highlighted) PosColors.EmeraldDark else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (mon.donGia > 0L) {
+                Text(
+                    text = "• ${formatPriceChipLabel(mon.donGia)}",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (highlighted) PosColors.Emerald else PosColors.Blue,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
 }

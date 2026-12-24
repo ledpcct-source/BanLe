@@ -37,6 +37,9 @@ object NhanSuRepository {
     private val _banGiaoList = MutableStateFlow<List<D_BAN_GIAO_THU>>(emptyList())
     val banGiaoList: StateFlow<List<D_BAN_GIAO_THU>> = _banGiaoList.asStateFlow()
 
+    private val _deviceRegistry = MutableStateFlow(DeviceRegistrySnapshot())
+    val deviceRegistry: StateFlow<DeviceRegistrySnapshot> = _deviceRegistry.asStateFlow()
+
     private val isMayQuayClient: Boolean
         get() = AppConfig.serverType == ServerType.MAY_QUAY
 
@@ -77,8 +80,141 @@ object NhanSuRepository {
                         SessionManager.currentUser = fresh.copy(matKhau = "")
                     }
                 }
+                refreshDevicesInternal()
             }
         }.onFailure { KitLog.e("NhanSuRepository", "Lỗi tải dữ liệu nhân sự & sổ thu", it) }
+    }
+
+    private suspend fun refreshDevicesInternal() {
+        val includeAll = SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)
+        val snap = runCatching {
+            if (isMayQuayClient) {
+                val elem = PosLanClient.call("getDeviceRegistry", buildJsonObject {
+                    put("includeAll", includeAll)
+                })
+                PosJson.decodeFromJsonElement(DeviceRegistrySnapshot.serializer(), elem)
+            } else {
+                LocalSqliteService.getDeviceRegistrySnapshot(
+                    actorUsername = if (includeAll) SessionManager.currentUser?.tenDangNhap.orEmpty() else "",
+                    includeAll = includeAll
+                )
+            }
+        }.getOrNull()
+        if (snap != null) {
+            _deviceRegistry.value = snap
+        }
+    }
+
+    suspend fun refreshDevices() {
+        runCatching { io { refreshDevicesInternal() } }
+            .onFailure { KitLog.e("NhanSuRepository", "Lỗi tải danh sách thiết bị", it) }
+    }
+
+    suspend fun registerMyDevice(customName: String = ""): Result<StaffDeviceRecord> = runCatching {
+        if (customName.isNotBlank()) DeviceIdentity.saveCustomDisplayName(customName)
+        val user = SessionManager.currentUser
+        val devName = customName.trim().ifBlank { DeviceIdentity.displayName }
+        val dev = io {
+            if (isMayQuayClient) {
+                val elem = PosLanClient.call("registerMyDevice", buildJsonObject {
+                    put("maThietBi", DeviceIdentity.code)
+                    put("tenThietBi", devName)
+                    put("actorName", user?.tenNhanVien.orEmpty())
+                })
+                PosJson.decodeFromJsonElement(StaffDeviceRecord.serializer(), elem)
+            } else {
+                val r = LocalSqliteService.registerOrRequestDevice(
+                    rawDeviceCode = DeviceIdentity.code,
+                    rawDeviceName = devName,
+                    actorUsername = user?.tenDangNhap.orEmpty(),
+                    actorName = user?.tenNhanVien.orEmpty(),
+                    clientIp = "local",
+                    isHostDevice = true
+                )
+                PosChangeBus.bump(PosChangeBus.SCOPE_NHAN_SU, remote = false)
+                r
+            }
+        }
+        refreshDevices()
+        dev
+    }
+
+    suspend fun approveOrBindDevice(
+        maThietBi: String,
+        tenThietBi: String,
+        idNhanVienGan: Long,
+        trangThai: String = StaffDeviceStatus.DA_DUYET,
+        ghiChu: String = ""
+    ): Result<StaffDeviceRecord> = runCatching {
+        if (!SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)) {
+            throw Exception("Bạn không có quyền quản lý & gắn thiết bị nhân viên!")
+        }
+        val actor = SessionManager.currentUser?.tenDangNhap.orEmpty()
+        val saved = io {
+            if (isMayQuayClient) {
+                val elem = PosLanClient.call("approveOrBindDevice", buildJsonObject {
+                    put("maThietBi", maThietBi)
+                    put("tenThietBi", tenThietBi)
+                    put("idNhanVienGan", idNhanVienGan)
+                    put("trangThai", trangThai)
+                    put("ghiChu", ghiChu)
+                })
+                PosJson.decodeFromJsonElement(StaffDeviceRecord.serializer(), elem)
+            } else {
+                val r = LocalSqliteService.approveOrBindDevice(
+                    maThietBi = maThietBi,
+                    tenThietBi = tenThietBi,
+                    idNhanVienGan = idNhanVienGan,
+                    trangThai = trangThai,
+                    ghiChu = ghiChu,
+                    actorUsername = actor
+                )
+                PosChangeBus.bump(PosChangeBus.SCOPE_NHAN_SU, remote = false)
+                r
+            }
+        }
+        refreshDevices()
+        saved
+    }
+
+    suspend fun deleteDevice(maThietBi: String): Result<Boolean> = runCatching {
+        if (!SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)) {
+            throw Exception("Bạn không có quyền xóa thiết bị!")
+        }
+        val actor = SessionManager.currentUser?.tenDangNhap.orEmpty()
+        val ok = io {
+            if (isMayQuayClient) {
+                PosLanClient.call("deleteDevice", buildJsonObject {
+                    put("maThietBi", maThietBi)
+                }).jsonPrimitive.booleanOrNull ?: true
+            } else {
+                val r = LocalSqliteService.deleteDevice(maThietBi, actor)
+                PosChangeBus.bump(PosChangeBus.SCOPE_NHAN_SU, remote = false)
+                r
+            }
+        }
+        refreshDevices()
+        ok
+    }
+
+    suspend fun setDeviceBindingPolicy(policy: String): Result<String> = runCatching {
+        if (!SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU)) {
+            throw Exception("Bạn không có quyền đổi chính sách kiểm soát thiết bị!")
+        }
+        val actor = SessionManager.currentUser?.tenDangNhap.orEmpty()
+        val updated = io {
+            if (isMayQuayClient) {
+                PosLanClient.call("setDeviceBindingPolicy", buildJsonObject {
+                    put("policy", policy)
+                }).jsonPrimitive.content
+            } else {
+                val r = LocalSqliteService.setDeviceBindingPolicy(policy, actor)
+                PosChangeBus.bump(PosChangeBus.SCOPE_NHAN_SU, remote = false)
+                r
+            }
+        }
+        refreshDevices()
+        updated
     }
 
     suspend fun saveNhanVien(nv: D_NHANVIEN, matKhauMoi: String = ""): Result<D_NHANVIEN> = runCatching {

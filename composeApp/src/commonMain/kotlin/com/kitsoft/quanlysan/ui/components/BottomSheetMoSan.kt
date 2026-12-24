@@ -38,7 +38,7 @@ fun BottomSheetMoSan(
     val effGiaGio = if (isHourlyDefault) defaultMon!!.donGiaGioHienTai() else san.donGiaGio
 
     var tenKhach by remember(san.idBan) {
-        mutableStateOf(san.khachDangThue.takeIf { it.isNotBlank() } ?: "")
+        mutableStateOf(san.khachDangThue.takeIf { it.isNotBlank() && !isGenericTableGuestName(it, san.tenBan) } ?: "")
     }
     var sdt by remember(san.idBan) {
         mutableStateOf(san.sdtKhach.takeIf { it.isNotBlank() } ?: "")
@@ -153,7 +153,7 @@ fun BottomSheetMoSan(
 
             Button(
                 onClick = {
-                    val finalGuest = tenKhach.trim().ifBlank { "Khách ${san.tenBan}" }
+                    val finalGuest = tenKhach.trim().ifBlank { "Khách lẻ" }
                     onConfirmMoSan(san.idBan, finalGuest, sdt.trim(), gioVao.trim())
                     onDismiss()
                 },

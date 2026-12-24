@@ -17,7 +17,7 @@ Dự án ứng dụng POS Quản Lý Bán Lẻ, Quán Cafe, Quán Ăn & Sân Th�
    - **Tùy biến Bố cục Lưới Sân (Grid Columns)**:
      - `1 Cột`: Tối ưu cho điện thoại màn hình nhỏ, cầm 1 tay.
      - `2 Cột`: Tiêu chuẩn cho smartphone hiện đại.
-     - `3 Cột`: Tối ưu cho Máy tính bảng iPad / Android Tablet / Thiết bị POS chuyên dụng (Sunmi, Pax, iMin).
+     - `3 Cột`: Tối ưu cho Máy tính bảng Tablet / Thiết bị máy quầy POS màn hình cảm ứng chuyên dụng.
    - **Tùy biến Danh xưng Đơn vị**:
      - Cho phép đổi tên gọi phù hợp từng mô hình kinh doanh: *Sân*, *Bàn* (Bida, Cafe), *Phòng* (VIP/Gym), *Kiot*.
 3. **Hiệu ứng Flash Screen Loading Mượt Mà (`FlashLoadingOverlay.kt`)**:

@@ -393,7 +393,7 @@ private fun RecipeCard(
                 }
             }
 
-            if (isWideTable && thanhPhan.isNotEmpty()) {
+            if (thanhPhan.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -402,11 +402,35 @@ private fun RecipeCard(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("TÊN NGUYÊN LIỆU", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.TextSecondary, modifier = Modifier.weight(1f))
-                    Text("ĐƠN GIÁ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.TextSecondary, modifier = Modifier.width(96.dp))
-                    Text("ĐỊNH LƯỢNG", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.TextSecondary, modifier = Modifier.width(92.dp))
-                    Text("THÀNH TIỀN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.TextSecondary, modifier = Modifier.width(86.dp))
-                    Spacer(Modifier.width(30.dp))
+                    Text(
+                        text = "ĐƠN GIÁ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PosColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "ĐỊNH LƯỢNG",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PosColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "THÀNH TIỀN",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PosColors.TextSecondary,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.width(88.dp)
+                    )
+                    Spacer(Modifier.width(32.dp))
                 }
             }
 
@@ -444,22 +468,24 @@ private fun RecipeCard(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (isWideTable) {
-                                // Bảng cột trên Máy tính
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                // Dòng trên: Tên nguyên liệu hiển thị rộng toàn khung (bỏ thông tin tồn kho trong item)
+                                EntityNameText(
+                                    text = tp.tenVtu,
+                                    compact = true,
+                                    maxLines = 2,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                // Dòng dưới: Đơn giá • Định lượng • Thành tiền • Xóa thẳng hàng cột
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        // QUY TẮC 1: Tên nguyên liệu to đậm
-                                        EntityNameText(text = tp.tenVtu, compact = true, maxLines = 1)
-                                        Text(
-                                            text = "Tồn kho: ${formatSo(tp.slTon)} ${tp.dviTinh}",
-                                            fontSize = 11.sp,
-                                            color = if (tp.slTon <= 0) PosColors.Rose else PosColors.TextMuted
-                                        )
-                                    }
-                                    Box(Modifier.width(96.dp)) {
+                                    Box(modifier = Modifier.weight(1f)) {
                                         KhoChip(
                                             text = "${formatDonGiaVt(tp.donGia)}/${tp.dviTinh}",
                                             color = if (tp.donGia <= 0) PosColors.Slate else PosColors.Emerald,
@@ -468,7 +494,7 @@ private fun RecipeCard(
                                             onClick = { onSuaGia(tp) }
                                         )
                                     }
-                                    Box(Modifier.width(92.dp)) {
+                                    Box(modifier = Modifier.weight(1f)) {
                                         StatusPill("${formatSo(tp.dinhLuong)} ${tp.dviTinh}", ColorLai, fontSize = 11.5f)
                                     }
                                     Text(
@@ -476,52 +502,14 @@ private fun RecipeCard(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = ColorGiaVon,
-                                        modifier = Modifier.width(86.dp)
+                                        textAlign = TextAlign.End,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.width(88.dp)
                                     )
+                                    Spacer(Modifier.width(2.dp))
                                     IconButton(onClick = { onDelete(tp) }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa", tint = PosColors.Rose, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            } else {
-                                // Thẻ 2 dòng trên Điện thoại để Tên Nguyên Liệu hiển thị trọn vẹn, to rõ
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        EntityNameText(
-                                            text = tp.tenVtu,
-                                            maxLines = 2,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = formatTien(tp.thanhTien),
-                                            style = PosText.moneyValue,
-                                            color = ColorGiaVon
-                                        )
-                                        IconButton(onClick = { onDelete(tp) }, modifier = Modifier.size(32.dp)) {
-                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa", tint = PosColors.Rose, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            StatusPill("ĐL: ${formatSo(tp.dinhLuong)} ${tp.dviTinh}", ColorLai, fontSize = 11.5f)
-                                            KhoChip(
-                                                text = "Giá: ${formatDonGiaVt(tp.donGia)}/${tp.dviTinh}",
-                                                color = PosColors.Emerald,
-                                                fontSize = 11f,
-                                                onClick = { onSuaGia(tp) }
-                                            )
-                                        }
-                                        Text(
-                                            text = "Tồn: ${formatSo(tp.slTon)}",
-                                            fontSize = 11.5.sp,
-                                            color = if (tp.slTon <= 0) PosColors.Rose else PosColors.TextMuted
-                                        )
                                     }
                                 }
                             }
@@ -679,7 +667,7 @@ private fun NvlPickerCard(
         Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "📦 Nguyên liệu trong kho (${filtered.size})",
+                    text = "📦 Nguyên liệu (${filtered.size})",
                     style = PosText.sectionTitle,
                     modifier = Modifier.weight(1f)
                 )

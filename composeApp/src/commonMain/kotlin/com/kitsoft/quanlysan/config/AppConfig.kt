@@ -107,6 +107,8 @@ object AppConfig {
     private const val KEY_MAY_QUAY_PORT = "APP_CONFIG_MAY_QUAY_PORT"
     private const val KEY_MAY_QUAY_PIN = "APP_CONFIG_MAY_QUAY_PIN"
     private const val KEY_MAY_QUAY_NAME = "APP_CONFIG_MAY_QUAY_NAME"
+    private const val KEY_QUICK_SELECT_COLS = "APP_CONFIG_QUICK_SELECT_COLS"
+    private const val KEY_PRO_ORDER_COLS = "APP_CONFIG_PRO_ORDER_COLS"
 
     /** Cổng mặc định của Máy quầy (có thể đổi trong Cài đặt máy chủ) */
     const val DEFAULT_MAY_QUAY_PORT = 8686
@@ -184,7 +186,20 @@ object AppConfig {
 
     // Cấu hình ghi nhớ giao diện chọn món nhanh (MenuQuickSelectScreen)
     var quickSelectColumnCount: Int by mutableStateOf(4)
+    /** Chế độ chuyên nghiệp mặc định hiển thị 1 cột Danh sách món (1 = DS, 2..4 = Lưới) */
+    var proQuickOrderColumnCount: Int by mutableStateOf(1)
     var quickSelectFontSize: String by mutableStateOf("VUA") // "NHO", "VUA", "LON"
+
+    fun saveQuickOrderColumns(cols: Int, isProMode: Boolean) {
+        val clamped = cols.coerceIn(1, 4)
+        if (isProMode) {
+            proQuickOrderColumnCount = clamped
+            KitStorage.putInt(KEY_PRO_ORDER_COLS, clamped)
+        } else {
+            quickSelectColumnCount = clamped
+            KitStorage.putInt(KEY_QUICK_SELECT_COLS, clamped)
+        }
+    }
 
     private var customBaseUrl: String? by mutableStateOf(null)
 
@@ -322,6 +337,8 @@ object AppConfig {
         mayQuayPort = KitStorage.getInt(KEY_MAY_QUAY_PORT, DEFAULT_MAY_QUAY_PORT).let { if (it in 1..65535) it else DEFAULT_MAY_QUAY_PORT }
         mayQuayPin = KitStorage.getString(KEY_MAY_QUAY_PIN, "")
         mayQuayName = KitStorage.getString(KEY_MAY_QUAY_NAME, "")
+        quickSelectColumnCount = KitStorage.getInt(KEY_QUICK_SELECT_COLS, 4).coerceIn(1, 4)
+        proQuickOrderColumnCount = KitStorage.getInt(KEY_PRO_ORDER_COLS, 1).coerceIn(1, 4)
     }
 
     init {

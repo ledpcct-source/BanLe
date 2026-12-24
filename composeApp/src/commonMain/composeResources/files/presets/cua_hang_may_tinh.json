@@ -68,14 +68,14 @@
     {
       "idFood": 3201,
       "maFood": "LT001",
-      "tenFood": "Laptop Văn phòng Core i5 / 16GB / SSD 512GB",
+      "tenFood": "Laptop Văn phòng 15.6 inch / RAM 16GB / SSD 512GB",
       "dviTinh": "Chiếc",
       "giaVon": 12200000,
       "donGia": 13990000,
       "slTon": 6,
       "slToiThieu": 2,
       "loai": "Laptop & Máy bộ",
-      "tenNcc": "Digiworld",
+      "tenNcc": "Tổng kho Laptop & Phụ kiện",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 24
@@ -83,7 +83,7 @@
     {
       "idFood": 3202,
       "maFood": "PC001",
-      "tenFood": "Bộ PC Văn phòng Core i3 / RAM 8GB / SSD 256GB",
+      "tenFood": "Bộ PC Văn phòng 4 Nhân / RAM 8GB / SSD 256GB",
       "dviTinh": "Bộ",
       "giaVon": 5400000,
       "donGia": 6490000,
@@ -105,7 +105,7 @@
       "slTon": 12,
       "slToiThieu": 3,
       "loai": "Màn hình máy tính",
-      "tenNcc": "FPT Synnex",
+      "tenNcc": "Nhà phân phối Màn hình",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -120,7 +120,7 @@
       "slTon": 6,
       "slToiThieu": 2,
       "loai": "Màn hình máy tính",
-      "tenNcc": "FPT Synnex",
+      "tenNcc": "Nhà phân phối Màn hình",
       "favourite": 0,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -135,7 +135,7 @@
       "slTon": 24,
       "slToiThieu": 6,
       "loai": "Linh kiện PC / Laptop",
-      "tenNcc": "Viết Sơn",
+      "tenNcc": "Tổng kho Linh kiện PC",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -150,7 +150,7 @@
       "slTon": 20,
       "slToiThieu": 5,
       "loai": "Linh kiện PC / Laptop",
-      "tenNcc": "Viết Sơn",
+      "tenNcc": "Tổng kho Linh kiện PC",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -165,7 +165,7 @@
       "slTon": 14,
       "slToiThieu": 3,
       "loai": "Linh kiện PC / Laptop",
-      "tenNcc": "Viết Sơn",
+      "tenNcc": "Tổng kho Linh kiện PC",
       "favourite": 0,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -180,7 +180,7 @@
       "slTon": 10,
       "slToiThieu": 3,
       "loai": "Linh kiện PC / Laptop",
-      "tenNcc": "Mai Hoàng",
+      "tenNcc": "Kho Thiết bị & Phụ kiện PC",
       "favourite": 0,
       "quanLyTon": 1,
       "baoHanhThang": 36
@@ -188,14 +188,14 @@
     {
       "idFood": 3209,
       "maFood": "PK001",
-      "tenFood": "Chuột Không Dây Logitech Silent Chống Ồn",
+      "tenFood": "Chuột Không Dây Văn Phòng Chống Ồn",
       "dviTinh": "Chiếc",
       "giaVon": 265000,
       "donGia": 360000,
       "slTon": 30,
       "slToiThieu": 8,
       "loai": "Phím Chuột & Phụ kiện",
-      "tenNcc": "Digiworld",
+      "tenNcc": "Tổng kho Laptop & Phụ kiện",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 12
@@ -210,7 +210,7 @@
       "slTon": 15,
       "slToiThieu": 4,
       "loai": "Phím Chuột & Phụ kiện",
-      "tenNcc": "Mai Hoàng",
+      "tenNcc": "Kho Thiết bị & Phụ kiện PC",
       "favourite": 1,
       "quanLyTon": 1,
       "baoHanhThang": 12
@@ -225,7 +225,7 @@
       "slTon": 12,
       "slToiThieu": 3,
       "loai": "Thiết bị mạng & Cáp",
-      "tenNcc": "Anh Ngọc",
+      "tenNcc": "Kho Thiết bị Mạng",
       "favourite": 0,
       "quanLyTon": 1,
       "baoHanhThang": 24
@@ -240,7 +240,7 @@
       "slTon": 40,
       "slToiThieu": 10,
       "loai": "Thiết bị mạng & Cáp",
-      "tenNcc": "Ugreen VN",
+      "tenNcc": "Kho Cáp & Phụ kiện Số",
       "favourite": 0,
       "quanLyTon": 1,
       "baoHanhThang": 12
@@ -261,7 +261,7 @@
     {
       "idFood": 3214,
       "maFood": "DV002",
-      "tenFood": "Vệ sinh Laptop / PC & Tra keo tản nhiệt MX-4",
+      "tenFood": "Vệ sinh Laptop / PC & Tra keo tản nhiệt cao cấp",
       "dviTinh": "Máy",
       "giaVon": 0,
       "donGia": 180000,

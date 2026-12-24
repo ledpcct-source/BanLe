@@ -14,10 +14,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kitsoft.quanlysan.config.AppConfig
+import com.kitsoft.quanlysan.config.CheDoVanHanh
+import com.kitsoft.quanlysan.config.OperatingMode
 import com.kitsoft.quanlysan.data.SanRepository
 import com.kitsoft.quanlysan.data.SessionManager
 import com.kitsoft.quanlysan.model.D_FOOD_HDON_CTIET
@@ -48,7 +52,10 @@ import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.ui.components.DialogHuyMon
 import com.kitsoft.quanlysan.ui.components.DialogSuaGiaMon
 import com.kitsoft.quanlysan.ui.components.DialogThemMonDichVu
+import com.kitsoft.quanlysan.ui.components.EmptyInvoiceCloseDialog
+import com.kitsoft.quanlysan.ui.components.PosEntityThumbnail
 import com.kitsoft.quanlysan.ui.components.formatMoney
+import com.kitsoft.quanlysan.ui.components.resolveCustomGuestText
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.KitLog
 import com.kitsoft.quanlysan.utils.containsVietnamese
@@ -56,6 +63,7 @@ import com.kitsoft.quanlysan.utils.removeVietnameseAccents
 import com.kitsoft.quanlysan.voice.PosVoiceOrderParser
 import com.kitsoft.quanlysan.voice.VoiceMatchedOrderItem
 import com.kitsoft.quanlysan.voice.VoiceOrderPlatform
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -69,6 +77,7 @@ fun MenuQuickSelectScreen(
     targetSan: SanModel? = null,
     onShowFlash: (title: String, sub: String) -> Unit = { _, _ -> },
     onDismiss: (() -> Unit)? = null,
+    onOpenThanhToan: ((SanModel) -> Unit)? = null,
     onOrderConfirmed: ((idBan: Long, items: Map<Long, Int>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -79,16 +88,19 @@ fun MenuQuickSelectScreen(
     val menuList by repository.menuList.collectAsState()
     val sanList by repository.sanList.collectAsState()
 
-    val isDesktopSplit = !windowInfo.isPhone && windowInfo.widthDp >= 740.dp
+    val isProMode = OperatingMode.cheDo == CheDoVanHanh.CHUYEN_NGHIEP
+    // Chế độ chuyên nghiệp: chạm chọn / chỉnh món là ghi trực tiếp vào hóa đơn luôn, không cần nút "Ghi món"
+    val isAutoSaveMode = isProMode
+    val isDesktopSplit = !windowInfo.isPhone && windowInfo.widthDp >= 680.dp
 
-    // Số cột lưới món thích ứng theo thiết bị (Gập ngoài tối đa 2 cột, Điện thoại 2-3 cột, Máy tính 3-4 cột)
-    var columnCount by remember(windowInfo.isPhone, windowInfo.isFoldableCover) {
-        val saved = AppConfig.quickSelectColumnCount
+    // Kiểu hiển thị danh sách món bên trái: 1 = DS (Danh sách bảng gọn), 2..4 = Lưới cột
+    var columnCount by remember(windowInfo.isPhone, windowInfo.isFoldableCover, isProMode) {
+        val saved = if (isProMode) AppConfig.proQuickOrderColumnCount else AppConfig.quickSelectColumnCount
         mutableStateOf(
             when {
                 windowInfo.isFoldableCover -> saved.coerceIn(1, 2)
-                windowInfo.isPhone -> saved.coerceIn(2, 3)
-                else -> saved.coerceIn(2, 4)
+                windowInfo.isPhone -> saved.coerceIn(1, 3)
+                else -> saved.coerceIn(1, 4)
             }
         )
     }
@@ -116,23 +128,39 @@ fun MenuQuickSelectScreen(
 
     var showSanDropdown by remember { mutableStateOf(false) }
     var showDialogThemMon by remember { mutableStateOf(false) }
+    var showMobileSelectedSheet by remember { mutableStateOf(false) }
 
-    // Dùng MutableStateFlow để cập nhật giỏ hàng nguyên tử (atomic) — không bao giờ bị ghi đè khi xen kẽ giọng nói & chọn thủ công
+    // Trạng thái món chọn nguyên tử (atomic) — an toàn tuyệt đối khi gõ nhanh xen kẽ giọng nói
     val selectedQuantitiesFlow = remember { MutableStateFlow<Map<Long, Int>>(emptyMap()) }
     val selectedQuantities by selectedQuantitiesFlow.collectAsState()
     var initialQuantities by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+    var persistedQuantities by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
+
     val customPricesFlow = remember { MutableStateFlow<Map<Long, Long>>(emptyMap()) }
     val customPrices by customPricesFlow.collectAsState()
     var initialPrices by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    var persistedPrices by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+
     var editingPriceMon by remember { mutableStateOf<D_FOOD_MON?>(null) }
     var cancellingSavedItem by remember { mutableStateOf<D_FOOD_HDON_CTIET?>(null) }
     var cancellingDefaultQty by remember { mutableStateOf(1.0) }
     var isCancellingSaved by remember { mutableStateOf(false) }
     var serverChiTietMon by remember { mutableStateOf<List<D_FOOD_HDON_CTIET>>(emptyList()) }
     var daChotTinhTien by remember(selectedSan?.idBan) { mutableStateOf(selectedSan?.daChotTinhTien == 1) }
+    var tienGioServer by remember(selectedSan?.idBan) { mutableStateOf(0L) }
+    var soPhutChoiServer by remember(selectedSan?.idBan) { mutableStateOf(0L) }
+    var daTamThuServer by remember(selectedSan?.idBan) { mutableStateOf(selectedSan?.daTamThu ?: 0L) }
+    var tenKhuyenMaiServer by remember(selectedSan?.idBan) { mutableStateOf("") }
+    var giamGiaKmServer by remember(selectedSan?.idBan) { mutableStateOf(0L) }
+    var tenMonTinhGioServer by remember(selectedSan?.idBan) { mutableStateOf("") }
+
     var isLoadingChiTiet by remember { mutableStateOf(false) }
+    var isAutoSaving by remember { mutableStateOf(false) }
     var highlightZeroPriceRows by remember { mutableStateOf(false) }
     var showCloseEmptyInvoiceDialog by remember { mutableStateOf(false) }
+
+    val autoSaveSignal = remember { Channel<Unit>(Channel.CONFLATED) }
+    val invoiceSyncMutex = remember { Mutex() }
 
     val useVoiceInput = ThemePreferences.enableVoiceOrderInput
     val canManageCatalog = SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
@@ -141,9 +169,31 @@ fun MenuQuickSelectScreen(
     var lastVoiceOrderedMonId by remember { mutableStateOf<Long?>(null) }
     val voiceMutex = remember { Mutex() }
 
-    DisposableEffect(Unit) {
+    val latestPersistedQtyState = rememberUpdatedState(persistedQuantities)
+    val latestPersistedPricesState = rememberUpdatedState(persistedPrices)
+    val latestServerCtState = rememberUpdatedState(serverChiTietMon)
+    val latestLoadingState = rememberUpdatedState(isLoadingChiTiet)
+
+    DisposableEffect(selectedSan?.idBan, isAutoSaveMode) {
+        val disposeSanId = selectedSan?.idBan ?: 0L
         onDispose {
             VoiceOrderPlatform.stopContinuousListening()
+            if (isAutoSaveMode && disposeSanId > 0L && !latestLoadingState.value) {
+                val finalQty = selectedQuantitiesFlow.value
+                val finalPrices = customPricesFlow.value
+                val baseQty = latestPersistedQtyState.value
+                val basePrices = latestPersistedPricesState.value
+                if (finalQty != baseQty || finalPrices != basePrices) {
+                    repository.flushChiTietMonAsync(
+                        idBan = disposeSanId,
+                        selectedQuantities = finalQty,
+                        initialQuantities = baseQty,
+                        serverChiTietMon = latestServerCtState.value,
+                        menuList = repository.menuList.value.ifEmpty { menuList },
+                        customPrices = finalPrices
+                    )
+                }
+            }
         }
     }
 
@@ -153,10 +203,17 @@ fun MenuQuickSelectScreen(
         }
     }
 
+    // Nạp dữ liệu hóa đơn hiện tại của bàn khi mở màn hình / đổi bàn
     LaunchedEffect(selectedSan?.idBan) {
         val san = selectedSan ?: return@LaunchedEffect
         val idBan = san.idBan
         daChotTinhTien = san.daChotTinhTien == 1
+        daTamThuServer = san.daTamThu
+        tienGioServer = 0L
+        soPhutChoiServer = 0L
+        tenKhuyenMaiServer = ""
+        giamGiaKmServer = 0L
+        tenMonTinhGioServer = ""
 
         val localOrders = repository.currentOrders.value[idBan] ?: emptyList()
         if (localOrders.isNotEmpty()) {
@@ -170,14 +227,18 @@ fun MenuQuickSelectScreen(
             }.toMap()
             selectedQuantitiesFlow.value = localMap
             initialQuantities = localMap
+            persistedQuantities = localMap
             customPricesFlow.value = localPriceMap
             initialPrices = localPriceMap
+            persistedPrices = localPriceMap
             serverChiTietMon = localOrders
         } else {
             selectedQuantitiesFlow.value = emptyMap()
             initialQuantities = emptyMap()
+            persistedQuantities = emptyMap()
             customPricesFlow.value = emptyMap()
             initialPrices = emptyMap()
+            persistedPrices = emptyMap()
             serverChiTietMon = emptyList()
         }
 
@@ -187,6 +248,12 @@ fun MenuQuickSelectScreen(
                 val res = repository.getChiTietSan(idBan)
                 res.onSuccess { data ->
                     daChotTinhTien = data.daChotTinhTien == 1
+                    tienGioServer = data.tienGio
+                    soPhutChoiServer = data.soPhutChoi
+                    daTamThuServer = data.daTamThu
+                    tenKhuyenMaiServer = data.tenKhuyenMai
+                    giamGiaKmServer = data.giamGiaKm
+                    tenMonTinhGioServer = data.tenMonTinhGio
                     if (data.chiTietMon.isNotEmpty() || localOrders.isEmpty()) {
                         serverChiTietMon = data.chiTietMon
                         val serverMap = data.chiTietMon.filter { !it.isKhuyenMaiLine }.mapNotNull { item ->
@@ -199,14 +266,103 @@ fun MenuQuickSelectScreen(
                         }.toMap()
                         selectedQuantitiesFlow.value = serverMap
                         initialQuantities = serverMap
+                        persistedQuantities = serverMap
                         customPricesFlow.value = serverPriceMap
                         initialPrices = serverPriceMap
+                        persistedPrices = serverPriceMap
                     }
                 }
             } catch (e: Exception) {
                 KitLog.e("MenuQuickSelectScreen", "Lỗi nạp chi tiết món bàn $idBan", e)
             } finally {
                 isLoadingChiTiet = false
+            }
+        }
+    }
+
+    val menuById = remember(menuList) { menuList.associateBy { it.idFood } }
+
+    /**
+     * Đồng bộ tuần tự nguyên tử (Atomic Coalescing Write):
+     * Ghi trực tiếp thay đổi món/giá vào hóa đơn của bàn ngay lập tức mà không bao giờ gây đơ UI hay đè dữ liệu khi chạm liên tiếp.
+     */
+    suspend fun syncPendingInvoiceChangesNow(): Boolean {
+        if (!isAutoSaveMode) return true
+        val sanSnapshot = selectedSan ?: return true
+        return invoiceSyncMutex.withLock {
+            var allOk = true
+            try {
+                while (true) {
+                    val liveSan = repository.sanList.value.firstOrNull { it.idBan == sanSnapshot.idBan } ?: sanSnapshot
+                    val targetQty = selectedQuantitiesFlow.value
+                    val targetPrices = customPricesFlow.value
+                    if (targetQty == persistedQuantities && targetPrices == persistedPrices) {
+                        break
+                    }
+                    // Nếu bàn đang trống hoàn toàn và cũng chưa chọn món nào thì không mở hóa đơn rỗng
+                    if (liveSan.idHdonHienTai <= 0L && targetQty.isEmpty() && persistedQuantities.isEmpty()) {
+                        break
+                    }
+                    isAutoSaving = true
+                    val res = repository.capNhatChiTietMon(
+                        idBan = liveSan.idBan,
+                        selectedQuantities = targetQty,
+                        initialQuantities = persistedQuantities,
+                        serverChiTietMon = serverChiTietMon,
+                        menuList = repository.menuList.value.ifEmpty { menuList },
+                        customPrices = targetPrices
+                    )
+                    if (res.isSuccess) {
+                        persistedQuantities = targetQty
+                        persistedPrices = targetPrices
+                        initialQuantities = targetQty
+                        initialPrices = targetPrices
+
+                        repository.getChiTietSan(liveSan.idBan).onSuccess { detail ->
+                            serverChiTietMon = detail.chiTietMon
+                            daChotTinhTien = detail.daChotTinhTien == 1
+                            tienGioServer = detail.tienGio
+                            soPhutChoiServer = detail.soPhutChoi
+                            daTamThuServer = detail.daTamThu
+                            tenKhuyenMaiServer = detail.tenKhuyenMai
+                            giamGiaKmServer = detail.giamGiaKm
+                            tenMonTinhGioServer = detail.tenMonTinhGio
+                        }
+                    } else {
+                        allOk = false
+                        val errMsg = res.exceptionOrNull()?.message ?: "Không thể lưu món vào hóa đơn!"
+                        // Hoàn tác UI về trạng thái đã ghi thành công gần nhất để không lệch với DB
+                        selectedQuantitiesFlow.value = persistedQuantities
+                        customPricesFlow.value = persistedPrices
+                        onShowFlash("LỖI GHI HÓA ĐƠN", errMsg)
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                allOk = false
+                KitLog.e("MenuQuickSelectScreen", "Lỗi tự động ghi hóa đơn", e)
+                onShowFlash("LỖI GHI HÓA ĐƠN", e.message ?: "Không thể lưu món vào hóa đơn!")
+            } finally {
+                isAutoSaving = false
+            }
+            allOk
+        }
+    }
+
+    // Tự động kích hoạt ghi hóa đơn mỗi khi danh sách món chọn hoặc giá tùy chỉnh thay đổi ở Chế độ chuyên nghiệp
+    LaunchedEffect(isAutoSaveMode, selectedQuantities, customPrices, isLoadingChiTiet) {
+        if (isAutoSaveMode && !isLoadingChiTiet) {
+            if (selectedQuantities != persistedQuantities || customPrices != persistedPrices) {
+                autoSaveSignal.trySend(Unit)
+            }
+        }
+    }
+
+    LaunchedEffect(selectedSan?.idBan, isAutoSaveMode) {
+        if (!isAutoSaveMode) return@LaunchedEffect
+        for (sig in autoSaveSignal) {
+            if (!isLoadingChiTiet) {
+                syncPendingInvoiceChangesNow()
             }
         }
     }
@@ -229,7 +385,7 @@ fun MenuQuickSelectScreen(
                     "FAVOURITE" -> item.favourite == 1
                     "DO_UONG" -> item.loai.containsVietnamese("uong") || item.loai.containsVietnamese("nuoc") || item.tagNhom.containsVietnamese("CAFE")
                     "DO_AN" -> item.loai.containsVietnamese("an") || item.loai.containsVietnamese("mi") || item.loai.containsVietnamese("banh")
-                    "DUNG_CU" -> item.loai.containsVietnamese("dung cu") || item.loai.containsVietnamese("thue") || item.loai.containsVietnamese("cau") || item.loai.containsVietnamese("bong")
+                    "DUNG_CU" -> item.loai.containsVietnamese("dung cu") || item.loai.containsVietnamese("thue") || item.loai.containsVietnamese("cau") || item.loai.containsVietnamese("bong") || item.loai.containsVietnamese("dich vu")
                     else -> item.loai.equals(selectedCategory, ignoreCase = true)
                 }
                 matchSearch && matchCategory
@@ -240,7 +396,6 @@ fun MenuQuickSelectScreen(
             )
     }
 
-    val menuById = remember(menuList) { menuList.associateBy { it.idFood } }
     LaunchedEffect(selectedQuantities, customPrices, menuById) {
         if (selectedQuantities.keys.none { fid -> (customPrices[fid] ?: menuById[fid]?.donGia ?: 0L) <= 0L }) {
             highlightZeroPriceRows = false
@@ -249,11 +404,17 @@ fun MenuQuickSelectScreen(
     val serverItemByFood = remember(serverChiTietMon) {
         serverChiTietMon.filter { !it.isKhuyenMaiLine }.associateBy { if (it.idFood > 0L) it.idFood else it.idHdct }
     }
+    val promoLines = remember(serverChiTietMon) {
+        serverChiTietMon.filter { it.isKhuyenMaiLine }
+    }
     val totalCount = remember(selectedQuantities) { selectedQuantities.values.sum() }
     val totalMoney = remember(selectedQuantities, menuById, customPrices) {
         selectedQuantities.entries.sumOf { (idFood, qty) ->
             (customPrices[idFood] ?: menuById[idFood]?.donGia ?: 0L) * qty
         }
+    }
+    val netEstimatedInvoice = remember(totalMoney, tienGioServer, giamGiaKmServer, daTamThuServer) {
+        (totalMoney + tienGioServer - giamGiaKmServer - daTamThuServer).coerceAtLeast(0L)
     }
     val isModified = selectedQuantities != initialQuantities || customPrices != initialPrices
     val hasExistingOrders = initialQuantities.isNotEmpty()
@@ -265,7 +426,7 @@ fun MenuQuickSelectScreen(
         }
         val liveMenuById = repository.menuList.value.associateBy { it.idFood }.ifEmpty { menuById }
         val current = selectedQuantitiesFlow.value[idFood] ?: 0
-        val initQty = initialQuantities[idFood] ?: 0
+        val baselineQty = if (isAutoSaveMode) (persistedQuantities[idFood] ?: 0) else (initialQuantities[idFood] ?: 0)
         val next = (current + delta).coerceAtLeast(0)
 
         if (delta > 0) {
@@ -273,11 +434,11 @@ fun MenuQuickSelectScreen(
                 onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được cấp quyền thêm món/hàng!")
                 return
             }
-            val checkDirectStock = com.kitsoft.quanlysan.config.OperatingMode.demTon &&
-                (AppConfig.isShopMode || !com.kitsoft.quanlysan.config.OperatingMode.dinhLuong)
+            val checkDirectStock = OperatingMode.demTon &&
+                (AppConfig.isShopMode || !OperatingMode.dinhLuong)
             if (checkDirectStock) {
                 val mon = liveMenuById[idFood]
-                val chanBan = com.kitsoft.quanlysan.config.OperatingMode.chanBanHetHang
+                val chanBan = OperatingMode.chanBanHetHang
                 if (mon != null && mon.coQuanLyTon) {
                     if (mon.slTon <= 0.0) {
                         if (chanBan) {
@@ -296,16 +457,16 @@ fun MenuQuickSelectScreen(
                     }
                 }
             }
-        } else if (delta < 0 && next < initQty) {
+        } else if (delta < 0 && next < baselineQty) {
             if (!SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
                 onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được phép giảm hoặc xóa món đã gọi!")
                 return
             }
-            // Nếu bàn/đơn ĐÃ TÍNH TIỀN: giảm số lượng món đã chốt tính là Hủy món (bắt buộc nhập lý do)
+            // Nếu bàn/đơn ĐÃ CHỐT TÍNH TIỀN: giảm số lượng món đã chốt tính là Hủy món (bắt buộc nhập lý do)
             if (daChotTinhTien) {
                 val savedCt = serverItemByFood[idFood]
                 if (savedCt != null && savedCt.idHdct > 0L) {
-                    cancellingDefaultQty = 1.0
+                    cancellingDefaultQty = (-delta).coerceAtLeast(1).toDouble().coerceAtMost(savedCt.soLuong)
                     cancellingSavedItem = savedCt
                     return
                 }
@@ -336,7 +497,7 @@ fun MenuQuickSelectScreen(
         }
     }
 
-    /** Quét mã vạch (Camera hoặc súng quét USB) -> tự cộng 1 mặt hàng vào đơn */
+    /** Quét mã vạch (Camera hoặc súng quét USB) -> tự cộng 1 mặt hàng vào hóa đơn */
     fun addByBarcode(code: String): Boolean {
         val c = code.trim()
         if (c.isBlank()) return false
@@ -347,9 +508,8 @@ fun MenuQuickSelectScreen(
         return true
     }
 
-    // Súng quét USB gõ nguyên mã vạch vào ô tìm kiếm -> tự thêm hàng & xóa ô tìm (chỉ hoạt động khi bật Mã vạch)
-    LaunchedEffect(searchKey, com.kitsoft.quanlysan.config.OperatingMode.maVach) {
-        if (!com.kitsoft.quanlysan.config.OperatingMode.maVach) return@LaunchedEffect
+    LaunchedEffect(searchKey, OperatingMode.maVach) {
+        if (!OperatingMode.maVach) return@LaunchedEffect
         val k = searchKey.trim()
         if (k.length >= 6 && k.all { it.isLetterOrDigit() } && menuList.any { it.maVach == k }) {
             if (addByBarcode(k)) searchKey = ""
@@ -377,10 +537,14 @@ fun MenuQuickSelectScreen(
                 val parsed = PosVoiceOrderParser.parse(clean, latestMenu)
 
                 if (parsed.isClearCartCommand && !daChotTinhTien) {
-                    selectedQuantitiesFlow.value = emptyMap()
-                    customPricesFlow.value = emptyMap()
-                    lastVoiceOrderedMonId = null
-                    voiceStatusBanner = "🗑️ Đã làm trống danh sách món chọn"
+                    if (SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
+                        selectedQuantitiesFlow.value = emptyMap()
+                        customPricesFlow.value = emptyMap()
+                        lastVoiceOrderedMonId = null
+                        voiceStatusBanner = "🗑️ Đã làm trống danh sách món chọn"
+                    } else {
+                        onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không có quyền xóa món đã gọi!")
+                    }
                     return@withLock
                 }
 
@@ -440,7 +604,6 @@ fun MenuQuickSelectScreen(
                         } else null
 
                         if (targetMon == null) {
-                            // Món tạo mới từ giọng nói mặc định giá cố định 0đ (giaDong = false) -> đặt giá 1 lần dùng lâu dài
                             val res = repository.themMonDichVu(
                                 tenFood = cleanName,
                                 dviTinh = u.suggestedUnit.ifBlank { defaultUnit },
@@ -489,6 +652,7 @@ fun MenuQuickSelectScreen(
                 VoiceOrderPlatform.stopContinuousListening()
             } else if (VoiceOrderPlatform.isSupported) {
                 voiceStatusBanner = ""
+                com.kitsoft.quanlysan.voice.VoicePlatformBridge.updateCatalogHotwordsHint(menuList)
                 VoiceOrderPlatform.startContinuousListening { utterance ->
                     latestVoiceHandler(utterance)
                 }
@@ -500,6 +664,9 @@ fun MenuQuickSelectScreen(
 
     fun refreshAllData() {
         scope.launch {
+            if (isAutoSaveMode) {
+                syncPendingInvoiceChangesNow()
+            }
             isLoadingChiTiet = true
             try {
                 repository.refreshData()
@@ -508,6 +675,12 @@ fun MenuQuickSelectScreen(
                     val res = repository.getChiTietSan(san.idBan)
                     res.onSuccess { data ->
                         daChotTinhTien = data.daChotTinhTien == 1
+                        tienGioServer = data.tienGio
+                        soPhutChoiServer = data.soPhutChoi
+                        daTamThuServer = data.daTamThu
+                        tenKhuyenMaiServer = data.tenKhuyenMai
+                        giamGiaKmServer = data.giamGiaKm
+                        tenMonTinhGioServer = data.tenMonTinhGio
                         serverChiTietMon = data.chiTietMon
                         val serverMap = data.chiTietMon.filter { !it.isKhuyenMaiLine }.mapNotNull { item ->
                             val fid = if (item.idFood > 0) item.idFood else item.idHdct
@@ -519,9 +692,11 @@ fun MenuQuickSelectScreen(
                         }.toMap()
                         selectedQuantitiesFlow.value = serverMap
                         initialQuantities = serverMap
+                        persistedQuantities = serverMap
                         customPricesFlow.value = serverPriceMap
                         initialPrices = serverPriceMap
-                        onShowFlash("ĐÃ LÀM MỚI", "Cập nhật ${data.chiTietMon.size} món của ${san.tenBan}!")
+                        persistedPrices = serverPriceMap
+                        onShowFlash("ĐÃ LÀM MỚI", "Đã đồng bộ hóa đơn ${san.tenBan}!")
                     }
                 } else {
                     onShowFlash("ĐÃ LÀM MỚI", "Đã cập nhật danh mục thực đơn!")
@@ -532,7 +707,45 @@ fun MenuQuickSelectScreen(
         }
     }
 
-    fun submitOrder() {
+    fun handleBackNavigation() {
+        if (onDismiss == null) return
+        if (isAutoSaveMode && (selectedQuantitiesFlow.value != persistedQuantities || customPricesFlow.value != persistedPrices)) {
+            scope.launch {
+                syncPendingInvoiceChangesNow()
+                onDismiss()
+            }
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun handleOpenCheckoutScreen() {
+        val san = selectedSan ?: return
+        val navigateAction = onOpenThanhToan ?: return
+        scope.launch {
+            if (isAutoSaveMode) {
+                val ok = syncPendingInvoiceChangesNow()
+                if (!ok) return@launch
+            }
+            val latestSan = repository.sanList.value.firstOrNull { it.idBan == san.idBan } ?: san
+            navigateAction(latestSan)
+        }
+    }
+
+    fun handleClearDraftSelection() {
+        if (daChotTinhTien) return
+        if (isAutoSaveMode && persistedQuantities.isNotEmpty() && !SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
+            onShowFlash("KHÔNG ĐỦ QUYỀN", "Tài khoản của bạn không được phép xóa món đã ghi trong hóa đơn!")
+            return
+        }
+        selectedQuantitiesFlow.value = emptyMap()
+        customPricesFlow.value = emptyMap()
+    }
+
+    var isSubmittingOrder by remember { mutableStateOf(false) }
+
+    fun submitOrderManual() {
+        if (isSubmittingOrder) return
         val san = selectedSan
         if (san == null) {
             onShowFlash("CHƯA CHỌN BÀN", "Vui lòng chọn ${ThemePreferences.tenDonViThuong} để ghi nhận món!")
@@ -542,6 +755,7 @@ fun MenuQuickSelectScreen(
             onShowFlash("CHƯA CHỌN MÓN", "Vui lòng chạm vào món để thêm số lượng!")
             return
         }
+        isSubmittingOrder = true
         scope.launch {
             try {
                 val snapshotQty = selectedQuantitiesFlow.value
@@ -569,23 +783,25 @@ fun MenuQuickSelectScreen(
                 }
             } catch (e: Exception) {
                 onShowFlash("LỖI GHI MÓN", e.message ?: "Không thể cập nhật món")
+            } finally {
+                isSubmittingOrder = false
             }
         }
     }
 
-    // ==================== GHI MÓN & TÍNH TIỀN (giữ bước Tính tiền cho khách kiểm đơn ở mọi chế độ) ====================
+    // ==================== CHỐT TÍNH TIỀN ====================
     val canChotTinhTienNhanh = (SessionManager.hasPermission(StaffPermission.TINH_TIEN) ||
         SessionManager.hasPermission(StaffPermission.THU_TIEN)) &&
         (!daChotTinhTien || isModified)
     var isSubmittingTinhTien by remember { mutableStateOf(false) }
 
-    fun submitAndChotTinhTien() {
+    fun submitAndChotTinhTien(stayOnOrGoCheckout: Boolean = isAutoSaveMode) {
         val san = selectedSan
         if (san == null) {
             onShowFlash("CHƯA CHỌN BÀN", "Vui lòng chọn ${ThemePreferences.tenDonViThuong} để tính tiền!")
             return
         }
-        if (totalCount == 0) {
+        if (totalCount == 0 && tienGioServer <= 0L) {
             showCloseEmptyInvoiceDialog = true
             return
         }
@@ -601,31 +817,44 @@ fun MenuQuickSelectScreen(
         isSubmittingTinhTien = true
         scope.launch {
             try {
-                val snapshotQty = selectedQuantitiesFlow.value
-                val snapshotPrices = customPricesFlow.value
-                val saveRes = repository.capNhatChiTietMon(
-                    idBan = san.idBan,
-                    selectedQuantities = snapshotQty,
-                    initialQuantities = initialQuantities,
-                    serverChiTietMon = serverChiTietMon,
-                    menuList = repository.menuList.value.ifEmpty { menuList },
-                    customPrices = snapshotPrices
-                )
-                if (saveRes.isFailure) {
-                    onShowFlash("LỖI GHI MÓN", saveRes.exceptionOrNull()?.message ?: "Không thể ghi món!")
-                    return@launch
+                if (isAutoSaveMode) {
+                    val ok = syncPendingInvoiceChangesNow()
+                    if (!ok) return@launch
+                } else {
+                    val snapshotQty = selectedQuantitiesFlow.value
+                    val snapshotPrices = customPricesFlow.value
+                    val saveRes = repository.capNhatChiTietMon(
+                        idBan = san.idBan,
+                        selectedQuantities = snapshotQty,
+                        initialQuantities = initialQuantities,
+                        serverChiTietMon = serverChiTietMon,
+                        menuList = repository.menuList.value.ifEmpty { menuList },
+                        customPrices = snapshotPrices
+                    )
+                    if (saveRes.isFailure) {
+                        onShowFlash("LỖI GHI MÓN", saveRes.exceptionOrNull()?.message ?: "Không thể ghi món!")
+                        return@launch
+                    }
                 }
                 val chotRes = repository.chotTinhTien(san.idBan)
                 chotRes.onSuccess {
                     daChotTinhTien = true
                     onShowFlash(
                         "🧾 ĐÃ CHỐT TÍNH TIỀN",
-                        "${san.tenBan}: ${formatMoney(totalMoney)} • Khách kiểm đơn xong bấm Thu tiền (nếu sai/dư món bấm Hủy)"
+                        "${san.tenBan}: ${formatMoney(netEstimatedInvoice)} • Chờ khách kiểm đơn & Thu tiền"
                     )
-                    onOrderConfirmed?.invoke(san.idBan, snapshotQty)
-                    selectedQuantitiesFlow.value = emptyMap()
-                    customPricesFlow.value = emptyMap()
-                    onDismiss?.invoke()
+                    if (stayOnOrGoCheckout) {
+                        if (onOpenThanhToan != null) {
+                            val latestSan = repository.sanList.value.firstOrNull { it.idBan == san.idBan } ?: san
+                            onOpenThanhToan(latestSan)
+                        }
+                    } else {
+                        val snapshotQty = selectedQuantitiesFlow.value
+                        onOrderConfirmed?.invoke(san.idBan, snapshotQty)
+                        selectedQuantitiesFlow.value = emptyMap()
+                        customPricesFlow.value = emptyMap()
+                        onDismiss?.invoke()
+                    }
                 }.onFailure { err ->
                     onShowFlash("LỖI TÍNH TIỀN", err.message ?: "Không thể chốt Tính tiền!")
                 }
@@ -666,79 +895,26 @@ fun MenuQuickSelectScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 1. HEADER GRADIENT NAVY CHUẨN BANLE POS
-        AppHeader(
-            title = if (selectedSan != null) "Gọi món • ${selectedSan!!.tenBan}" else "Chọn món nhanh",
-            subtitle = selectedSan?.let {
-                val guest = it.khachDangThue.ifBlank { "Khách tại bàn" }
-                if (isDesktopSplit) guest else "$guest • $totalCount phần • ${formatMoney(totalMoney)}"
-            } ?: "${filteredMenu.size} món sẵn sàng",
-            onBack = onDismiss,
-            leadingEmoji = if (onDismiss == null) "🥤" else null,
-            actions = {
-                if (targetSan == null) {
-                    Surface(
-                        onClick = { showSanDropdown = !showSanDropdown },
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = selectedSan?.tenBan ?: "Chọn ${ThemePreferences.tenDonVi}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                // Chọn nhanh 2C / 3C / 4C (ẩn trên màn hình gập ngoài siêu hẹp để tiêu đề không bị ép)
-                if (!windowInfo.isFoldableCover) {
-                    val colOptions = if (windowInfo.isPhone) listOf(2, 3) else listOf(2, 3, 4)
-                    colOptions.forEach { cols ->
-                        val sel = columnCount == cols
-                        Surface(
-                            onClick = {
-                                columnCount = cols
-                                AppConfig.quickSelectColumnCount = cols
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.38f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Text(
-                                text = "${cols}C",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (sel) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                HeaderIconButton(
-                    icon = Icons.Default.AddCircleOutline,
-                    contentDescription = "Thêm món mới",
-                    onClick = { showDialogThemMon = true }
-                )
-                HeaderIconButton(
-                    icon = Icons.Default.Refresh,
-                    contentDescription = "Làm mới",
-                    onClick = { refreshAllData() }
-                )
-            }
+        // 1. HEADER TỔNG QUAN BÀN CHỌN (DUY NHẤT 1 VỊ TRÍ HIỂN THỊ THÔNG TIN BÀN — TUÂN THỦ AGENTS.MD RULE 1)
+        TableOrderOverviewHeader(
+            selectedSan = selectedSan,
+            menuList = menuList,
+            daChotTinhTien = daChotTinhTien,
+            soPhutChoiServer = soPhutChoiServer,
+            tenMonTinhGioServer = tenMonTinhGioServer,
+            tenKhuyenMaiServer = tenKhuyenMaiServer,
+            isAutoSaveMode = isAutoSaveMode,
+            isAutoSaving = isAutoSaving,
+            columnCount = columnCount,
+            allowPickTable = targetSan == null,
+            onBack = if (onDismiss != null) ({ handleBackNavigation() }) else null,
+            onToggleTableDropdown = { showSanDropdown = !showSanDropdown },
+            onSelectColumnCount = { cols ->
+                columnCount = cols
+                AppConfig.saveQuickOrderColumns(cols, isProMode)
+            },
+            onCreateDish = { showDialogThemMon = true },
+            onRefresh = { refreshAllData() }
         )
 
         if (showSanDropdown && targetSan == null) {
@@ -754,7 +930,7 @@ fun MenuQuickSelectScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(sanList) { san ->
+                    items(sanList, key = { it.idBan }) { san ->
                         val isSel = san.idBan == selectedSan?.idBan
                         val active = san.tinhTrang == TinhTrangSan.DANG_THUE
                         Surface(
@@ -778,12 +954,14 @@ fun MenuQuickSelectScreen(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (active) "Đang mở" else "Trống",
                                     fontSize = 10.sp,
-                                    color = if (isSel) Color.White.copy(alpha = 0.85f) else PosColors.TextMuted
+                                    color = if (isSel) Color.White.copy(alpha = 0.85f) else PosColors.TextMuted,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -800,10 +978,10 @@ fun MenuQuickSelectScreen(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -838,6 +1016,8 @@ fun MenuQuickSelectScreen(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -853,269 +1033,112 @@ fun MenuQuickSelectScreen(
             }
         }
 
-        // 2. NỘI DUNG THÍCH ỨNG: MÁY TÍNH CHIA 2 CỘT (MÓN TRÁI | GIỎ MÓN PHẢI), ĐIỆN THOẠI 1 CỘT + THANH ĐÁY
+        // 2. BỐ CỤC DANH SÁCH 2 BÊN: TRÁI (DANH SÁCH MÓN) | PHẢI (DANH SÁCH MÓN CHỌN)
         if (isDesktopSplit) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Cột Trái: Tìm kiếm + Lọc nhóm + Lưới món
-                Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                // BÊN TRÁI: DANH SÁCH MÓN
+                PosCard(
+                    modifier = Modifier
+                        .weight(1.22f)
+                        .fillMaxHeight()
                 ) {
-                    SearchAndCategoryBar(
-                        searchKey = searchKey,
-                        onSearchChange = { searchKey = it },
-                        selectedCategory = selectedCategory,
-                        onSelectCategory = { selectedCategory = it },
-                        onScanBarcode = onScanBarcode,
-                        isVoiceListening = voiceState.isListening,
-                        onToggleVoice = if (useVoiceInput) onToggleVoice else null
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchAndCategoryBar(
+                            searchKey = searchKey,
+                            onSearchChange = { searchKey = it },
+                            selectedCategory = selectedCategory,
+                            onSelectCategory = { selectedCategory = it },
+                            totalFilteredCount = filteredMenu.size,
+                            onScanBarcode = onScanBarcode,
+                            isVoiceListening = voiceState.isListening,
+                            onToggleVoice = if (useVoiceInput) onToggleVoice else null
+                        )
 
-                    DishGridArea(
-                        filteredMenu = filteredMenu,
-                        selectedQuantities = selectedQuantities,
-                        customPrices = customPrices,
-                        savedFoodIds = if (daChotTinhTien) serverItemByFood.keys else emptySet(),
-                        columnCount = columnCount,
-                        searchKey = searchKey,
-                        onUpdateQuantity = { id, d -> updateQuantity(id, d, autoPromptZeroPrice = d > 0) },
-                        onEditPrice = { mon -> editingPriceMon = mon },
-                        onCancelSaved = { idFood ->
-                            serverItemByFood[idFood]?.let {
-                                cancellingDefaultQty = it.soLuong
-                                cancellingSavedItem = it
-                            }
-                        },
-                        onCreateDish = { showDialogThemMon = true },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    )
+                        DishCatalogArea(
+                            filteredMenu = filteredMenu,
+                            selectedQuantities = selectedQuantities,
+                            customPrices = customPrices,
+                            savedFoodIds = if (daChotTinhTien) serverItemByFood.keys else emptySet(),
+                            columnCount = columnCount,
+                            searchKey = searchKey,
+                            onUpdateQuantity = { id, d -> updateQuantity(id, d, autoPromptZeroPrice = d > 0) },
+                            onEditPrice = { mon -> editingPriceMon = mon },
+                            onCancelSaved = { idFood ->
+                                serverItemByFood[idFood]?.let {
+                                    cancellingDefaultQty = it.soLuong
+                                    cancellingSavedItem = it
+                                }
+                            },
+                            onCreateDish = { showDialogThemMon = true },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    }
                 }
 
-                // Cột Phải: Phiếu gọi món trực tiếp của Bàn (không lặp lại tên bàn/khách đã hiện trên Header)
-                PosCard(modifier = Modifier.width(if (windowInfo.widthDp < 920.dp) 276.dp else 356.dp).fillMaxHeight()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("🧾 Món đã chọn ($totalCount)", style = PosText.sectionTitle)
-                            if (!daChotTinhTien && (totalCount > 0 || isModified)) {
-                                TextButton(
-                                    onClick = {
-                                        selectedQuantitiesFlow.value = emptyMap()
-                                        customPricesFlow.value = emptyMap()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Xóa hết", fontSize = 12.sp, color = PosColors.Rose, fontWeight = FontWeight.Bold)
+                // BÊN PHẢI: DANH SÁCH MÓN CHỌN (TRỰC TIẾP TRONG HÓA ĐƠN BÀN — KHÔNG LẶP LẠI THÔNG TIN HEADER)
+                PosCard(
+                    modifier = Modifier
+                        .weight(if (windowInfo.widthDp >= 1160.dp) 0.80f else 0.88f)
+                        .widthIn(min = 320.dp, max = 500.dp)
+                        .fillMaxHeight()
+                ) {
+                    SelectedOrderListPanel(
+                        selectedQuantities = selectedQuantities,
+                        customPrices = customPrices,
+                        menuById = menuById,
+                        serverItemByFood = serverItemByFood,
+                        promoLines = promoLines,
+                        totalCount = totalCount,
+                        totalMoney = totalMoney,
+                        tienGioServer = tienGioServer,
+                        giamGiaKmServer = giamGiaKmServer,
+                        daTamThuServer = daTamThuServer,
+                        netEstimatedInvoice = netEstimatedInvoice,
+                        daChotTinhTien = daChotTinhTien,
+                        highlightZeroPriceRows = highlightZeroPriceRows,
+                        isAutoSaveMode = isAutoSaveMode,
+                        isModified = isModified,
+                        hasExistingOrders = hasExistingOrders,
+                        canChotTinhTienNhanh = canChotTinhTienNhanh,
+                        isSubmittingTinhTien = isSubmittingTinhTien,
+                        canOpenCheckout = onOpenThanhToan != null,
+                        canCloseEmptyTable = selectedSan != null &&
+                            selectedSan.tinhTrang == TinhTrangSan.DANG_THUE &&
+                            totalCount == 0 &&
+                            tienGioServer <= 0L,
+                        onClearAll = { handleClearDraftSelection() },
+                        onUpdateQuantity = { id, d -> updateQuantity(id, d) },
+                        onRemoveLine = { idFood, qty ->
+                            if (daChotTinhTien) {
+                                serverItemByFood[idFood]?.let {
+                                    cancellingDefaultQty = it.soLuong
+                                    cancellingSavedItem = it
                                 }
-                            } else if (daChotTinhTien) {
-                                StatusPill(text = "ĐÃ TÍNH TIỀN", color = PosColors.Orange, filled = true)
+                            } else {
+                                updateQuantity(idFood, -qty)
                             }
-                        }
-
-                        HorizontalDivider()
-
-                        if (selectedQuantities.isEmpty()) {
-                            Box(
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Chạm vào thẻ món bên trái\nđể thêm vào ${selectedSan?.tenBan ?: "bàn"}",
-                                    fontSize = 13.sp,
-                                    color = PosColors.TextMuted,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        } else {
-                            val quickCartListState = rememberLazyListState()
-                            LazyColumn(
-                                state = quickCartListState,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .smartphoneVerticalDrag(quickCartListState),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val cartEntries = selectedQuantities.entries.toList()
-                                items(cartEntries, key = { it.key }) { (idFood, qty) ->
-                                    val mon = menuById[idFood]
-                                    val tenMon = mon?.tenFood ?: "Món #$idFood"
-                                    val gia = customPrices[idFood] ?: mon?.donGia ?: 0L
-                                    val isDynamicPrice = mon?.isGiaDong == true
-                                    val isFixedZeroPrice = mon != null && !mon.isGiaDong && gia == 0L
-                                    val canEditRowPrice = (isDynamicPrice || isFixedZeroPrice) && mon != null
-                                    val isMissingPriceRow = highlightZeroPriceRows && gia <= 0L
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (isMissingPriceRow) PosColors.Rose.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                        border = if (isMissingPriceRow) BorderStroke(1.5.dp, PosColors.Rose) else null,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .then(if (canEditRowPrice && mon != null) Modifier.clickable { editingPriceMon = mon } else Modifier)
-                                            ) {
-                                                // QUY TẮC 1: Tên món trong giỏ rõ ràng
-                                                EntityNameText(text = tenMon, compact = true, maxLines = 2)
-                                                if (isFixedZeroPrice && mon != null) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        modifier = Modifier.padding(top = 3.dp)
-                                                    ) {
-                                                        Text("0 đ", fontSize = 11.5.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
-                                                        Surface(
-                                                            onClick = { editingPriceMon = mon },
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-                                                        ) {
-                                                            Row(
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                            ) {
-                                                                Icon(Icons.Default.Edit, contentDescription = "Sửa giá", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(11.dp))
-                                                                Text("Sửa giá", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
-                                                            }
-                                                        }
-                                                    }
-                                                } else if (isDynamicPrice && mon != null) {
-                                                    Surface(
-                                                        onClick = { editingPriceMon = mon },
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = PosColors.Amber.copy(alpha = 0.14f),
-                                                        border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f)),
-                                                        modifier = Modifier.padding(top = 3.dp)
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.Edit,
-                                                                contentDescription = "Đổi giá",
-                                                                tint = PosColors.Amber,
-                                                                modifier = Modifier.size(11.dp)
-                                                            )
-                                                            Text(
-                                                                text = if (gia > 0L) "${formatMoney(gia)} × $qty = ${formatMoney(gia * qty)}" else "Nhập giá bán",
-                                                                fontSize = 11.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = PosColors.Amber
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    Text(
-                                                        text = "${formatMoney(gia)} × $qty = ${formatMoney(gia * qty)}",
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = PosColors.EmeraldDark
-                                                    )
-                                                }
-                                            }
-                                            QuantityStepper(
-                                                qty = qty,
-                                                compact = true,
-                                                onMinus = { updateQuantity(idFood, -1) },
-                                                onPlus = { updateQuantity(idFood, +1) }
-                                            )
-                                            val savedCt = serverItemByFood[idFood]
-                                            if (daChotTinhTien && savedCt != null && savedCt.idHdct > 0L && SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
-                                                IconButton(
-                                                    onClick = {
-                                                        cancellingDefaultQty = savedCt.soLuong
-                                                        cancellingSavedItem = savedCt
-                                                    },
-                                                    modifier = Modifier.size(28.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = "Hủy món đã gọi",
-                                                        tint = PosColors.Rose,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider()
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Tạm tính món:", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary)
-                            Text(
-                                text = formatMoney(totalMoney),
-                                style = PosText.moneyLarge,
-                                color = PosColors.Rose
-                            )
-                        }
-
-                        Button(
-                            onClick = { submitOrder() },
-                            enabled = totalCount > 0 || isModified,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(19.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (hasExistingOrders) {
-                                    "CẬP NHẬT ${selectedSan?.tenBan?.uppercase() ?: ""}"
-                                } else {
-                                    "GHI MÓN VÀO ${selectedSan?.tenBan?.uppercase() ?: "BÀN"}"
-                                },
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
-                            )
-                        }
-                        if (canChotTinhTienNhanh) {
-                            Button(
-                                onClick = { submitAndChotTinhTien() },
-                                enabled = !isSubmittingTinhTien,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                            ) {
-                                Text(
-                                    text = if (isSubmittingTinhTien) "ĐANG CHỐT BILL..." else "🧾 GHI & TÍNH TIỀN • ${formatMoney(totalMoney)}",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                        }
-                    }
+                        },
+                        onEditPrice = { mon -> editingPriceMon = mon },
+                        onSubmitManualOrder = { submitOrderManual() },
+                        onChotTinhTien = { submitAndChotTinhTien(stayOnOrGoCheckout = false) },
+                        onOpenCheckout = { handleOpenCheckoutScreen() },
+                        onCloseEmptyTable = { showCloseEmptyInvoiceDialog = true }
+                    )
                 }
             }
         } else {
-            // ĐIỆN THOẠI / MÀN HÌNH DỌC: LƯỚI MÓN RỘNG + THANH XÁC NHẬN DƯỚI CÙNG CHUẨN SÁT ĐÁY
+            // ĐIỆN THOẠI / MÀN HÌNH HẸP: DANH SÁCH MÓN + THANH ĐÁY MỞ NHANH MÓN ĐÃ CHỌN & THANH TOÁN
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1128,19 +1151,20 @@ fun MenuQuickSelectScreen(
                     onSearchChange = { searchKey = it },
                     selectedCategory = selectedCategory,
                     onSelectCategory = { selectedCategory = it },
+                    totalFilteredCount = filteredMenu.size,
                     onScanBarcode = onScanBarcode,
                     isVoiceListening = voiceState.isListening,
                     onToggleVoice = if (useVoiceInput) onToggleVoice else null
                 )
 
-                DishGridArea(
+                DishCatalogArea(
                     filteredMenu = filteredMenu,
                     selectedQuantities = selectedQuantities,
                     customPrices = customPrices,
                     savedFoodIds = if (daChotTinhTien) serverItemByFood.keys else emptySet(),
                     columnCount = columnCount,
                     searchKey = searchKey,
-                    onUpdateQuantity = { id, d -> updateQuantity(id, d) },
+                    onUpdateQuantity = { id, d -> updateQuantity(id, d, autoPromptZeroPrice = d > 0) },
                     onEditPrice = { mon -> editingPriceMon = mon },
                     onCancelSaved = { idFood ->
                         serverItemByFood[idFood]?.let {
@@ -1157,10 +1181,9 @@ fun MenuQuickSelectScreen(
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 0.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                val stackBottomButtons = windowInfo.isNarrowPhone && canChotTinhTienNhanh
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1177,7 +1200,11 @@ fun MenuQuickSelectScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showMobileSelectedSheet = true }
+                                .padding(vertical = 2.dp)
                         ) {
                             Surface(
                                 shape = CircleShape,
@@ -1189,21 +1216,24 @@ fun MenuQuickSelectScreen(
                                         text = "$totalCount",
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (totalCount > 0) Color.White else PosColors.TextMuted
+                                        color = if (totalCount > 0) Color.White else PosColors.TextMuted,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (totalCount > 0) formatMoney(totalMoney) else "Chưa chọn món",
+                                    text = if (totalCount > 0 || tienGioServer > 0L) formatMoney(netEstimatedInvoice) else "Chưa chọn món",
                                     fontSize = if (windowInfo.isFoldableCover) 14.5.sp else 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (totalCount > 0) PosColors.Rose else PosColors.TextMuted,
+                                    color = if (totalCount > 0 || tienGioServer > 0L) PosColors.Rose else PosColors.TextMuted,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = selectedSan?.tenBan ?: "Chọn bàn",
+                                    text = if (totalCount > 0) "Chạm xem danh sách món chọn" else "Chạm món để thêm vào đơn",
                                     fontSize = 11.sp,
                                     color = PosColors.TextSecondary,
                                     maxLines = 1,
@@ -1213,95 +1243,90 @@ fun MenuQuickSelectScreen(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (!daChotTinhTien && (totalCount > 0 || isModified)) {
-                                IconButton(
-                                    onClick = {
-                                        selectedQuantitiesFlow.value = emptyMap()
-                                        customPricesFlow.value = emptyMap()
-                                    },
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa chọn", tint = PosColors.Rose)
+                            if (isAutoSaveMode) {
+                                if (totalCount == 0 && tienGioServer <= 0L && selectedSan?.tinhTrang == TinhTrangSan.DANG_THUE) {
+                                    OutlinedButton(
+                                        onClick = { showCloseEmptyInvoiceDialog = true },
+                                        shape = RoundedCornerShape(11.dp),
+                                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.55f)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        modifier = Modifier.height(42.dp)
+                                    ) {
+                                        Text(
+                                            text = "Đóng trống",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PosColors.Rose,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                } else if (onOpenThanhToan != null) {
+                                    Button(
+                                        onClick = { handleOpenCheckoutScreen() },
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (daChotTinhTien) PosColors.Emerald else PosColors.Orange
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(42.dp)
+                                    ) {
+                                        Text(
+                                            text = if (daChotTinhTien) "💵 Thu tiền" else "🧾 Thanh toán",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
-                            }
-
-                            if (!stackBottomButtons) {
+                            } else {
+                                if (!daChotTinhTien && (totalCount > 0 || isModified)) {
+                                    IconButton(
+                                        onClick = { handleClearDraftSelection() },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa chọn", tint = PosColors.Rose)
+                                    }
+                                }
                                 Button(
-                                    onClick = { submitOrder() },
+                                    onClick = { submitOrderManual() },
                                     enabled = totalCount > 0 || isModified,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(11.dp),
                                     colors = if (canChotTinhTienNhanh) ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                                        else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                     border = if (canChotTinhTienNhanh) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                                    contentPadding = PaddingValues(horizontal = if (windowInfo.isFoldableCover) 10.dp else 14.dp),
-                                    modifier = Modifier.height(46.dp)
+                                    contentPadding = PaddingValues(horizontal = if (windowInfo.isFoldableCover) 10.dp else 13.dp),
+                                    modifier = Modifier.height(42.dp)
                                 ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = if (canChotTinhTienNhanh) "GHI MÓN" else if (hasExistingOrders) "CẬP NHẬT" else "GHI MÓN",
+                                        text = if (hasExistingOrders) "CẬP NHẬT" else "GHI MÓN",
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
+                                        fontSize = 12.5.sp,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                                 if (canChotTinhTienNhanh) {
                                     Button(
-                                        onClick = { submitAndChotTinhTien() },
+                                        onClick = { submitAndChotTinhTien(stayOnOrGoCheckout = false) },
                                         enabled = !isSubmittingTinhTien,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(11.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
-                                        contentPadding = PaddingValues(horizontal = 12.dp),
-                                        modifier = Modifier.height(46.dp)
+                                        contentPadding = PaddingValues(horizontal = 11.dp),
+                                        modifier = Modifier.height(42.dp)
                                     ) {
-                                        Text("🧾 TÍNH TIỀN", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                        Text(
+                                            text = "🧾 TÍNH TIỀN",
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
-                            }
-                        }
-                    }
-
-                    if (stackBottomButtons) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { submitOrder() },
-                                enabled = totalCount > 0 || isModified,
-                                shape = RoundedCornerShape(11.dp),
-                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(44.dp)
-                            ) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (hasExistingOrders) "CẬP NHẬT" else "GHI MÓN",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Button(
-                                onClick = { submitAndChotTinhTien() },
-                                enabled = !isSubmittingTinhTien,
-                                shape = RoundedCornerShape(11.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f).height(44.dp)
-                            ) {
-                                Text(
-                                    text = "🧾 TÍNH TIỀN",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -1310,46 +1335,118 @@ fun MenuQuickSelectScreen(
         }
     }
 
-    if (showCloseEmptyInvoiceDialog && selectedSan != null) {
-        val targetSan = selectedSan
-        AlertDialog(
-            onDismissRequest = { showCloseEmptyInvoiceDialog = false },
-            title = { Text("Đóng hóa đơn (Chưa có món)?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "Hóa đơn của '${targetSan.tenBan}' hiện chưa có món nào. Bạn muốn đóng hóa đơn này (trả bàn trống, KHÔNG đưa vào doanh thu)?",
-                    fontSize = 13.5.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCloseEmptyInvoiceDialog = false
-                        isSubmittingTinhTien = true
-                        scope.launch {
-                            try {
-                                val res = repository.huyMoSan(targetSan.idBan)
-                                if (res.isSuccess) {
-                                    selectedQuantitiesFlow.value = emptyMap()
-                                    customPricesFlow.value = emptyMap()
-                                    onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Đã đóng '${targetSan.tenBan}' (không đưa vào doanh thu).")
-                                    onDismiss?.invoke()
-                                } else {
-                                    onShowFlash("KHÔNG THỂ ĐÓNG", res.exceptionOrNull()?.message ?: "Có lỗi xảy ra!")
-                                }
-                            } finally {
-                                isSubmittingTinhTien = false
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose)
+    // Hộp thoại xem & chỉnh Danh sách món chọn trên Điện thoại hẹp (tuân thủ giới hạn <= 95% chiều cao màn hình)
+    if (showMobileSelectedSheet && !isDesktopSplit) {
+        Dialog(
+            onDismissRequest = { showMobileSelectedSheet = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.38f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showMobileSelectedSheet = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = windowInfo.heightDp * 0.88f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
                 ) {
-                    Text("Đóng (không tính DT)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    SelectedOrderListPanel(
+                        selectedQuantities = selectedQuantities,
+                        customPrices = customPrices,
+                        menuById = menuById,
+                        serverItemByFood = serverItemByFood,
+                        promoLines = promoLines,
+                        totalCount = totalCount,
+                        totalMoney = totalMoney,
+                        tienGioServer = tienGioServer,
+                        giamGiaKmServer = giamGiaKmServer,
+                        daTamThuServer = daTamThuServer,
+                        netEstimatedInvoice = netEstimatedInvoice,
+                        daChotTinhTien = daChotTinhTien,
+                        highlightZeroPriceRows = highlightZeroPriceRows,
+                        isAutoSaveMode = isAutoSaveMode,
+                        isModified = isModified,
+                        hasExistingOrders = hasExistingOrders,
+                        canChotTinhTienNhanh = canChotTinhTienNhanh,
+                        isSubmittingTinhTien = isSubmittingTinhTien,
+                        canOpenCheckout = onOpenThanhToan != null,
+                        canCloseEmptyTable = selectedSan != null &&
+                            selectedSan.tinhTrang == TinhTrangSan.DANG_THUE &&
+                            totalCount == 0 &&
+                            tienGioServer <= 0L,
+                        onClearAll = { handleClearDraftSelection() },
+                        onUpdateQuantity = { id, d -> updateQuantity(id, d) },
+                        onRemoveLine = { idFood, qty ->
+                            if (daChotTinhTien) {
+                                serverItemByFood[idFood]?.let {
+                                    cancellingDefaultQty = it.soLuong
+                                    cancellingSavedItem = it
+                                }
+                            } else {
+                                updateQuantity(idFood, -qty)
+                            }
+                        },
+                        onEditPrice = { mon -> editingPriceMon = mon },
+                        onSubmitManualOrder = {
+                            showMobileSelectedSheet = false
+                            submitOrderManual()
+                        },
+                        onChotTinhTien = {
+                            showMobileSelectedSheet = false
+                            submitAndChotTinhTien(stayOnOrGoCheckout = false)
+                        },
+                        onOpenCheckout = {
+                            showMobileSelectedSheet = false
+                            handleOpenCheckoutScreen()
+                        },
+                        onCloseEmptyTable = {
+                            showMobileSelectedSheet = false
+                            showCloseEmptyInvoiceDialog = true
+                        },
+                        onClosePanel = { showMobileSelectedSheet = false }
+                    )
                 }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showCloseEmptyInvoiceDialog = false }) {
-                    Text("Quay lại", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+
+    if (showCloseEmptyInvoiceDialog && selectedSan != null) {
+        val targetCloseSan = selectedSan
+        EmptyInvoiceCloseDialog(
+            targetName = targetCloseSan.tenBan,
+            isBusy = isSubmittingTinhTien,
+            onDismiss = { showCloseEmptyInvoiceDialog = false },
+            onConfirmClose = {
+                showCloseEmptyInvoiceDialog = false
+                isSubmittingTinhTien = true
+                scope.launch {
+                    try {
+                        val res = repository.huyMoSan(targetCloseSan.idBan)
+                        if (res.isSuccess) {
+                            selectedQuantitiesFlow.value = emptyMap()
+                            customPricesFlow.value = emptyMap()
+                            persistedQuantities = emptyMap()
+                            persistedPrices = emptyMap()
+                            onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Đã đóng '${targetCloseSan.tenBan}' (không đưa vào doanh thu).")
+                            onDismiss?.invoke()
+                        } else {
+                            onShowFlash("KHÔNG THỂ ĐÓNG", res.exceptionOrNull()?.message ?: "Có lỗi xảy ra!")
+                        }
+                    } finally {
+                        isSubmittingTinhTien = false
+                    }
                 }
             }
         )
@@ -1361,7 +1458,6 @@ fun MenuQuickSelectScreen(
             onDismissRequest = { showDialogThemMon = false },
             onMonCreated = { tenMon ->
                 onShowFlash("ĐÃ THÊM MÓN MỚI", "Món '$tenMon' đã được tạo thành công!")
-                // Chỉ làm mới danh mục thực đơn — KHÔNG ghi đè lại các món đã chọn (bằng giọng nói/thủ công) trên đơn hiện tại
                 scope.launch { repository.refreshMenu() }
             }
         )
@@ -1379,10 +1475,83 @@ fun MenuQuickSelectScreen(
             currentDonGia = currentGia,
             defaultDonGia = target.donGia,
             isFixedCatalogPrice = isSettingFixedPrice,
+            editingFoodId = target.idFood,
+            catalogCandidates = menuList,
+            onMapToCatalogMon = { selectedMon ->
+                editingPriceMon = null
+                val learnRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.upsertPhraseCorrection(
+                    wrongPhrase = target.tenFood,
+                    correctPhrase = selectedMon.tenFood
+                )
+                selectedQuantitiesFlow.update { curr ->
+                    val next = curr.toMutableMap()
+                    val movedQty = (next.remove(target.idFood) ?: qty).coerceAtLeast(1)
+                    next[selectedMon.idFood] = (next[selectedMon.idFood] ?: 0) + movedQty
+                    next
+                }
+                customPricesFlow.update { curr ->
+                    val next = curr.toMutableMap()
+                    next.remove(target.idFood)
+                    if (selectedMon.isGiaDong && !next.containsKey(selectedMon.idFood)) {
+                        next[selectedMon.idFood] = selectedMon.donGia
+                    }
+                    next
+                }
+                scope.launch {
+                    if (isAutoSaveMode) {
+                        syncPendingInvoiceChangesNow()
+                    }
+                    if (target.donGia == 0L && !target.isGiaDong && target.idFood != selectedMon.idFood && canManageCatalog) {
+                        repository.xoaMonDichVu(target.idFood)
+                    }
+                }
+                onShowFlash(
+                    if (learnRes?.syncedToDevRepoJson == true) "🧠 ĐÃ HỌC & GHI FILE JSON DỰ ÁN" else "🧠 ĐÃ GÁN MÓN & HỌC TỪ ĐIỂN",
+                    "\"${target.tenFood}\" ➔ ${selectedMon.tenFood} (${formatMoney(selectedMon.donGia)})"
+                )
+            },
+            onReportWrongRecognition = if ((target.donGia == 0L || currentGia == 0L) && !target.isGiaDong) {
+                {
+                    editingPriceMon = null
+                    val wrongName = target.tenFood
+                    val wrongId = target.idFood
+                    val rejectRes = com.kitsoft.quanlysan.voice.VoiceDictionaryManager.addRejectedPhrase(wrongName)
+
+                    selectedQuantitiesFlow.update { it - wrongId }
+                    customPricesFlow.update { it - wrongId }
+
+                    scope.launch {
+                        if (isAutoSaveMode) {
+                            syncPendingInvoiceChangesNow()
+                        } else {
+                            val san = selectedSan
+                            val savedCt = serverChiTietMon.firstOrNull { !it.isKhuyenMaiLine && it.idFood == wrongId }
+                            if (san != null && savedCt != null) {
+                                repository.xoaMon(
+                                    idHdCt = savedCt.idHdct,
+                                    idHdon = savedCt.idHdon,
+                                    idBan = san.idBan,
+                                    idFood = wrongId
+                                )
+                                serverChiTietMon = serverChiTietMon.filterNot { it.idFood == wrongId }
+                                initialQuantities = initialQuantities - wrongId
+                                initialPrices = initialPrices - wrongId
+                            }
+                        }
+                        if (wrongId > 0L && canManageCatalog) {
+                            repository.xoaMonDichVu(wrongId)
+                        }
+                        onShowFlash(
+                            if (rejectRes?.syncedToDevRepoJson == true) "🚫 ĐÃ CHẶN VÀO JSON & XÓA MÓN" else "🚫 ĐÃ BÁO SAI & XÓA MÓN",
+                            "Đã xóa \"$wrongName\" khỏi đơn + Thực đơn và đưa vào nhóm từ sai"
+                        )
+                    }
+                }
+            } else null,
             onDismiss = { editingPriceMon = null },
             onConfirm = { newGia ->
                 editingPriceMon = null
-                if (newGia > 0L && canManageCatalog) {
+                if (newGia > 0L && canManageCatalog && isSettingFixedPrice) {
                     customPricesFlow.update { it + (target.idFood to newGia) }
                     scope.launch {
                         repository.suaMonDichVu(
@@ -1401,7 +1570,11 @@ fun MenuQuickSelectScreen(
                             giaDong = target.isGiaDong,
                             hinhAnh = target.hinhAnh
                         ).onSuccess {
-                            customPricesFlow.update { it - target.idFood }
+                            if (isAutoSaveMode) {
+                                syncPendingInvoiceChangesNow()
+                            } else {
+                                customPricesFlow.update { it - target.idFood }
+                            }
                             onShowFlash(
                                 if (isSettingFixedPrice) "ĐÃ CẬP NHẬT GIÁ MÓN" else "ĐÃ CẬP NHẬT GIÁ",
                                 "${target.tenFood}: ${formatMoney(newGia)}"
@@ -1457,12 +1630,782 @@ fun MenuQuickSelectScreen(
     }
 }
 
+// =============================================================================
+// HEADER TỔNG QUAN BÀN CHỌN (HIỂN THỊ TRỌN VẸN & DUY NHẤT THÔNG TIN BÀN)
+// =============================================================================
+
+@Composable
+private fun TableOrderOverviewHeader(
+    selectedSan: SanModel?,
+    menuList: List<D_FOOD_MON>,
+    daChotTinhTien: Boolean,
+    soPhutChoiServer: Long,
+    tenMonTinhGioServer: String,
+    tenKhuyenMaiServer: String,
+    isAutoSaveMode: Boolean,
+    isAutoSaving: Boolean,
+    columnCount: Int,
+    allowPickTable: Boolean,
+    onBack: (() -> Unit)?,
+    onToggleTableDropdown: () -> Unit,
+    onSelectColumnCount: (Int) -> Unit,
+    onCreateDish: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val windowInfo = LocalWindowSizeInfo.current
+    val isUltraCompact = windowInfo.isFoldableCover
+
+    val isDangMo = selectedSan?.tinhTrang == TinhTrangSan.DANG_THUE
+    val defaultMon = remember(selectedSan, menuList) { selectedSan?.resolveMonMacDinh(menuList) }
+    val isHourlyTable = defaultMon?.isTinhGio == true || (selectedSan?.donGiaGio ?: 0L) > 0L
+    val effGiaGio = if (defaultMon?.isTinhGio == true) defaultMon.donGiaGioHienTai() else (selectedSan?.donGiaGio ?: 0L)
+
+    val statusText = when {
+        selectedSan == null -> "CHƯA CHỌN"
+        daChotTinhTien -> "CHỜ THU TIỀN"
+        selectedSan.isMangVe == 1 && isDangMo -> "MANG VỀ"
+        isDangMo && isHourlyTable -> "ĐANG CHƠI"
+        isDangMo -> "ĐANG PHỤC VỤ"
+        selectedSan.tinhTrang == TinhTrangSan.DAT_TRUOC -> "ĐẶT TRƯỚC"
+        else -> "ĐANG TRỐNG"
+    }
+    val statusColor = when {
+        daChotTinhTien -> PosColors.Orange
+        isDangMo -> PosColors.Emerald
+        selectedSan?.tinhTrang == TinhTrangSan.DAT_TRUOC -> PosColors.Amber
+        else -> PosColors.Slate
+    }
+
+    val overviewSubtitle = remember(selectedSan, soPhutChoiServer, tenMonTinhGioServer, tenKhuyenMaiServer, isHourlyTable, effGiaGio) {
+        if (selectedSan == null) {
+            "Chọn ${ThemePreferences.tenDonViThuong} để bắt đầu gọi món"
+        } else {
+            val parts = mutableListOf<String>()
+            val zone = selectedSan.tenKvuc.trim().ifBlank { selectedSan.loaiSan.tenHienThi }
+            if (zone.isNotBlank()) parts += zone
+
+            if (isHourlyTable && effGiaGio > 0L) {
+                val hourlyLabel = tenMonTinhGioServer.takeIf { it.isNotBlank() } ?: "${formatMoney(effGiaGio)}/h"
+                parts += "⏱ $hourlyLabel"
+            } else if (selectedSan.soCho > 1 && selectedSan.isMangVe != 1) {
+                parts += "${selectedSan.soCho} chỗ"
+            }
+
+            if (selectedSan.tinhTrang == TinhTrangSan.DANG_THUE) {
+                val durationLabel = when {
+                    soPhutChoiServer >= 60L -> "${soPhutChoiServer / 60}h${(soPhutChoiServer % 60).let { if (it > 0) "${it}p" else "" }}"
+                    soPhutChoiServer > 0L -> "${soPhutChoiServer}p"
+                    selectedSan.thoiGianDaChoi.isNotBlank() -> selectedSan.thoiGianDaChoi.trim()
+                    else -> ""
+                }
+                val timeMeta = listOf(
+                    selectedSan.tgBatDau.trim().takeIf { it.isNotBlank() }?.let { "Vào $it" },
+                    durationLabel.takeIf { it.isNotBlank() }
+                ).filterNotNull().joinToString(" • ")
+                if (timeMeta.isNotBlank()) parts += timeMeta
+
+                val guestLabel = resolveCustomGuestText(selectedSan) ?: selectedSan.khachDangThue.trim().ifBlank { "Khách lẻ" }
+                parts += "👤 $guestLabel"
+            }
+
+            if (tenKhuyenMaiServer.isNotBlank()) {
+                parts += "🎁 $tenKhuyenMaiServer"
+            }
+            parts.joinToString("  •  ")
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(
+                        horizontal = if (isUltraCompact) 8.dp else 12.dp,
+                        vertical = if (isUltraCompact) 7.dp else 9.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(if (isUltraCompact) 32.dp else 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Quay lại sơ đồ",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(if (isUltraCompact) 17.dp else 19.dp)
+                        )
+                    }
+                }
+
+                if (selectedSan != null && !isUltraCompact) {
+                    EntityAvatar(
+                        name = selectedSan.tenBan,
+                        seed = selectedSan.idBan,
+                        size = 38.dp,
+                        emoji = if (selectedSan.isMangVe == 1) "🥡" else null,
+                        gradient = listOf(statusColor, statusColor),
+                        shapeRadius = 10.dp
+                    )
+                }
+
+                // Khối Thông tin tổng quan bàn chọn
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = selectedSan?.tenBan ?: "Gọi món nhanh",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = if (isUltraCompact) 15.sp else 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        StatusPill(
+                            text = statusText,
+                            color = statusColor,
+                            filled = true,
+                            fontSize = if (isUltraCompact) 9.5f else 10.5f
+                        )
+                        if (!windowInfo.isPhone && (selectedSan?.idHdonHienTai ?: 0L) > 0L) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            ) {
+                                Text(
+                                    text = "#${selectedSan!!.idHdonHienTai}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PosColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = overviewSubtitle,
+                        color = PosColors.TextSecondary,
+                        fontSize = if (isUltraCompact) 10.5.sp else 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Các nút điều khiển bên phải Header
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (allowPickTable) {
+                        Surface(
+                            onClick = onToggleTableDropdown,
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Đổi ${ThemePreferences.tenDonViThuong}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (isAutoSaveMode && !windowInfo.isPhone) {
+                        val badgeColor = if (isAutoSaving) PosColors.Blue else PosColors.Emerald
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = if (isAutoSaving) "⏳ Đang ghi HĐ..." else "✓ Tự ghi HĐ",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Bộ chọn kiểu hiển thị Danh sách món bên trái: DS (1 cột bảng) | 2C | 3C | 4C
+                    if (!isUltraCompact) {
+                        val colOptions = if (windowInfo.isPhone) listOf(1, 2, 3) else listOf(1, 2, 3, 4)
+                        colOptions.forEach { cols ->
+                            val sel = columnCount == cols
+                            val label = if (cols == 1) "DS" else "${cols}C"
+                            Surface(
+                                onClick = { onSelectColumnCount(cols) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else PosColors.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HeaderIconButton(
+                        icon = Icons.Default.AddCircleOutline,
+                        contentDescription = "Thêm món mới",
+                        onClick = onCreateDish
+                    )
+                    HeaderIconButton(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Làm mới",
+                        onClick = onRefresh
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        }
+    }
+}
+
+// =============================================================================
+// BÊN PHẢI: KHUNG DANH SÁCH MÓN CHỌN (TRỰC TIẾP TRONG HÓA ĐƠN)
+// =============================================================================
+
+@Composable
+private fun SelectedOrderListPanel(
+    selectedQuantities: Map<Long, Int>,
+    customPrices: Map<Long, Long>,
+    menuById: Map<Long, D_FOOD_MON>,
+    serverItemByFood: Map<Long, D_FOOD_HDON_CTIET>,
+    promoLines: List<D_FOOD_HDON_CTIET>,
+    totalCount: Int,
+    totalMoney: Long,
+    tienGioServer: Long,
+    giamGiaKmServer: Long,
+    daTamThuServer: Long,
+    netEstimatedInvoice: Long,
+    daChotTinhTien: Boolean,
+    highlightZeroPriceRows: Boolean,
+    isAutoSaveMode: Boolean,
+    isModified: Boolean,
+    hasExistingOrders: Boolean,
+    canChotTinhTienNhanh: Boolean,
+    isSubmittingTinhTien: Boolean,
+    canOpenCheckout: Boolean,
+    canCloseEmptyTable: Boolean,
+    onClearAll: () -> Unit,
+    onUpdateQuantity: (Long, Int) -> Unit,
+    onRemoveLine: (Long, Int) -> Unit,
+    onEditPrice: (D_FOOD_MON) -> Unit,
+    onSubmitManualOrder: () -> Unit,
+    onChotTinhTien: () -> Unit,
+    onOpenCheckout: () -> Unit,
+    onCloseEmptyTable: () -> Unit,
+    onClosePanel: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Thanh tiêu đề khung bên phải (không lặp lại tên bàn / khách / trạng thái đã có trên Header)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "🧾 Danh sách món chọn ($totalCount)",
+                style = PosText.sectionTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!daChotTinhTien && (totalCount > 0 || (!isAutoSaveMode && isModified))) {
+                    Surface(
+                        onClick = onClearAll,
+                        shape = RoundedCornerShape(8.dp),
+                        color = PosColors.RoseBg.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Xóa hết",
+                            fontSize = 11.5.sp,
+                            color = PosColors.Rose,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (onClosePanel != null) {
+                    IconButton(onClick = onClosePanel, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Đóng", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // Thanh tiêu đề cột cố định chuẩn bảng dữ liệu POS (AGENTS.md Rule 4)
+        if (selectedQuantities.isNotEmpty() || promoLines.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TÊN MÓN",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "SỐ LƯỢNG",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(92.dp)
+                )
+                Text(
+                    text = "THÀNH TIỀN",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(86.dp)
+                )
+                Spacer(Modifier.width(26.dp))
+            }
+        }
+
+        if (selectedQuantities.isEmpty() && promoLines.isEmpty()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("🍽️", fontSize = 32.sp)
+                    Text(
+                        text = if (isAutoSaveMode) {
+                            "Chạm vào món ở danh sách bên trái\nđể ghi trực tiếp vào hóa đơn"
+                        } else {
+                            "Chạm vào món ở danh sách bên trái\nđể thêm vào đơn"
+                        },
+                        fontSize = 13.sp,
+                        color = PosColors.TextMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            val quickCartListState = rememberLazyListState()
+            val cartEntries = remember(selectedQuantities) { selectedQuantities.entries.toList() }
+            LazyColumn(
+                state = quickCartListState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .smartphoneVerticalDrag(quickCartListState),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                itemsIndexed(cartEntries, key = { _, e -> e.key }) { index, (idFood, qty) ->
+                    val mon = menuById[idFood]
+                    val savedCt = serverItemByFood[idFood]
+                    val tenMon = mon?.tenFood ?: savedCt?.tenFood ?: "Món #$idFood"
+                    val dvt = mon?.dviTinh?.ifBlank { savedCt?.dviTinh.orEmpty() } ?: savedCt?.dviTinh.orEmpty()
+                    val gia = customPrices[idFood] ?: savedCt?.donGia ?: mon?.donGia ?: 0L
+                    val isDynamicPrice = mon?.isGiaDong == true
+                    val isFixedZeroPrice = mon != null && !mon.isGiaDong && gia == 0L
+                    val canEditRowPrice = (isDynamicPrice || isFixedZeroPrice) && mon != null
+                    val isMissingPriceRow = highlightZeroPriceRows && gia <= 0L
+                    val rowBg = when {
+                        isMissingPriceRow -> PosColors.Rose.copy(alpha = 0.12f)
+                        index % 2 == 1 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f)
+                        else -> Color.Transparent
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(rowBg)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (canEditRowPrice && mon != null) Modifier.clickable { onEditPrice(mon) } else Modifier),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                EntityNameText(text = tenMon, compact = true, maxLines = 2)
+                                if (isFixedZeroPrice && mon != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text("0 đ", fontSize = 11.sp, color = PosColors.TextMuted, maxLines = 1, softWrap = false)
+                                        Surface(
+                                            onClick = { onEditPrice(mon) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Sửa giá", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(11.dp))
+                                                Text("Sửa giá", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                } else if (isDynamicPrice && mon != null) {
+                                    Surface(
+                                        onClick = { onEditPrice(mon) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = PosColors.Amber.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Đổi giá", tint = PosColors.Amber, modifier = Modifier.size(11.dp))
+                                            Text(
+                                                text = if (gia > 0L) formatMoney(gia) else "Nhập giá",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PosColors.Amber,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (dvt.isNotBlank()) "${formatMoney(gia)} / $dvt" else formatMoney(gia),
+                                        fontSize = 11.5.sp,
+                                        color = PosColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            QuantityStepper(
+                                qty = qty,
+                                compact = true,
+                                onMinus = { onUpdateQuantity(idFood, -1) },
+                                onPlus = { onUpdateQuantity(idFood, +1) },
+                                modifier = Modifier.width(92.dp)
+                            )
+
+                            Text(
+                                text = formatMoney(gia * qty),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isMissingPriceRow) PosColors.Rose else PosColors.EmeraldDark,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.width(86.dp)
+                            )
+
+                            val canDeleteLine = !daChotTinhTien || SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)
+                            IconButton(
+                                onClick = { if (canDeleteLine) onRemoveLine(idFood, qty) },
+                                enabled = canDeleteLine,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (daChotTinhTien) Icons.Default.Close else Icons.Default.DeleteOutline,
+                                    contentDescription = if (daChotTinhTien) "Hủy món" else "Xóa món",
+                                    tint = if (canDeleteLine) PosColors.Rose else PosColors.TextMuted.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    }
+                }
+
+                // Hiển thị dòng quà tặng / khuyến mãi tự động trên hóa đơn (nếu có)
+                items(promoLines, key = { "km_${it.idHdct}_${it.idFood}" }) { kmItem ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PosColors.EmeraldBg.copy(alpha = 0.35f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "🎁 ${kmItem.tenFood}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PosColors.EmeraldDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "×${kmItem.soLuongInt} • ${formatMoney(kmItem.thanhTien)}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PosColors.EmeraldDark,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        // Khối tổng kết tiền gọn gàng (chỉ hiển thị các dòng phụ khi thực sự phát sinh > 0)
+        val hasExtraFeeOrDiscount = tienGioServer > 0L || giamGiaKmServer > 0L || daTamThuServer > 0L
+        if (hasExtraFeeOrDiscount) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Tiền món:", fontSize = 12.sp, color = PosColors.TextSecondary)
+                    Text(formatMoney(totalMoney), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
+                if (tienGioServer > 0L) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Tiền giờ tạm tính:", fontSize = 12.sp, color = PosColors.TextSecondary)
+                        Text(formatMoney(tienGioServer), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.EmeraldDark, maxLines = 1, softWrap = false)
+                    }
+                }
+                if (giamGiaKmServer > 0L) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Giảm khuyến mãi:", fontSize = 12.sp, color = PosColors.EmeraldDark)
+                        Text("-${formatMoney(giamGiaKmServer)}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.EmeraldDark, maxLines = 1, softWrap = false)
+                    }
+                }
+                if (daTamThuServer > 0L) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Đã tạm thu:", fontSize = 12.sp, color = PosColors.Orange)
+                        Text("-${formatMoney(daTamThuServer)}", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.Orange, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (daTamThuServer > 0L) "Còn tạm tính:" else "Tổng hóa đơn:",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = PosColors.TextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = formatMoney(netEstimatedInvoice),
+                style = PosText.moneyLarge,
+                color = PosColors.Rose,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        // Khu vực nút hành động dưới chân khung phải:
+        // Chế độ chuyên nghiệp: KHÔNG có nút "Ghi món" (vì đã tự động ghi vào hóa đơn ngay khi chạm chọn)
+        if (isAutoSaveMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canCloseEmptyTable) {
+                    OutlinedButton(
+                        onClick = onCloseEmptyTable,
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.55f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = PosColors.Rose, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Đóng ${ThemePreferences.tenDonViThuong} trống",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = PosColors.Rose,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else if (!daChotTinhTien && canChotTinhTienNhanh && (totalCount > 0 || tienGioServer > 0L)) {
+                    OutlinedButton(
+                        onClick = onChotTinhTien,
+                        enabled = !isSubmittingTinhTien,
+                        shape = RoundedCornerShape(11.dp),
+                        border = BorderStroke(1.2.dp, PosColors.Orange),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.weight(0.85f).height(44.dp)
+                    ) {
+                        Text(
+                            text = if (isSubmittingTinhTien) "Đang chốt..." else "✓ Chốt bill",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = PosColors.Orange,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                if (canOpenCheckout && (!canCloseEmptyTable || tienGioServer > 0L)) {
+                    Button(
+                        onClick = onOpenCheckout,
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (daChotTinhTien) PosColors.Emerald else MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.weight(1.15f).height(44.dp)
+                    ) {
+                        Text(
+                            text = if (daChotTinhTien) "💵 Sang Thu tiền" else "🧾 Sang Thanh toán",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else {
+            Button(
+                onClick = onSubmitManualOrder,
+                enabled = totalCount > 0 || isModified,
+                shape = RoundedCornerShape(11.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
+            ) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (hasExistingOrders) "CẬP NHẬT ĐƠN" else "GHI MÓN VÀO ĐƠN",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.5.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (canChotTinhTienNhanh) {
+                Button(
+                    onClick = onChotTinhTien,
+                    enabled = !isSubmittingTinhTien,
+                    shape = RoundedCornerShape(11.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Orange),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Text(
+                        text = if (isSubmittingTinhTien) "ĐANG CHỐT BILL..." else "🧾 GHI & TÍNH TIỀN",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// BÊN TRÁI: THANH TÌM KIẾM GỌN 38DP CÙNG HÀNG NÚT CHỨC NĂNG + DANH SÁCH MÓN
+// =============================================================================
+
 @Composable
 private fun SearchAndCategoryBar(
     searchKey: String,
     onSearchChange: (String) -> Unit,
     selectedCategory: String,
     onSelectCategory: (String) -> Unit,
+    totalFilteredCount: Int,
     onScanBarcode: (() -> Unit)? = null,
     isVoiceListening: Boolean = false,
     onToggleVoice: (() -> Unit)? = null
@@ -1478,19 +2421,24 @@ private fun SearchAndCategoryBar(
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val useMaVach = com.kitsoft.quanlysan.config.OperatingMode.maVach
-            val useGiongNoi = com.kitsoft.quanlysan.config.OperatingMode.giongNoi
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        // AGENTS.md Rule 4: Ô tìm kiếm 38.dp nằm cùng một hàng ngang với các nút chức năng chính
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val useMaVach = OperatingMode.maVach
+            val useGiongNoi = OperatingMode.giongNoi
             PosSearchField(
                 value = searchKey,
                 onValueChange = onSearchChange,
-                placeholder = if (useMaVach) "Tìm tên hàng / quét mã vạch..." else "Tìm nhanh tên món (không dấu)...",
+                placeholder = if (useMaVach) "Tìm món ($totalFilteredCount) hoặc quét mã vạch..." else "Tìm nhanh tên món ($totalFilteredCount món)...",
                 modifier = Modifier.weight(1f)
             )
             if (onScanBarcode != null && useMaVach) {
-                FilledTonalIconButton(onClick = onScanBarcode, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Quét mã vạch")
+                FilledTonalIconButton(onClick = onScanBarcode, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Quét mã vạch", modifier = Modifier.size(18.dp))
                 }
             }
             if (onToggleVoice != null && useGiongNoi) {
@@ -1502,10 +2450,10 @@ private fun SearchAndCategoryBar(
                         1.dp,
                         if (isVoiceListening) PosColors.Rose else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                     ),
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.height(38.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = if (windowInfo.isFoldableCover) 9.dp else 11.dp),
+                        modifier = Modifier.height(38.dp).padding(horizontal = if (windowInfo.isFoldableCover) 8.dp else 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -1513,11 +2461,11 @@ private fun SearchAndCategoryBar(
                             imageVector = if (isVoiceListening) Icons.Default.GraphicEq else Icons.Default.Mic,
                             contentDescription = "Micro gọi món",
                             tint = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         if (!windowInfo.isFoldableCover) {
                             Text(
-                                text = if (isVoiceListening) "Nghe" else "Micro",
+                                text = if (isVoiceListening) "Đang nghe" else "Micro",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isVoiceListening) Color.White else MaterialTheme.colorScheme.primary,
@@ -1529,13 +2477,14 @@ private fun SearchAndCategoryBar(
                 }
             }
         }
+
         val catRowState = rememberLazyListState()
         LazyRow(
             state = catRowState,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.smartphoneHorizontalDrag(catRowState)
         ) {
-            items(categories) { (code, label) ->
+            items(categories, key = { it.first }) { (code, label) ->
                 FilterPill(
                     label = label,
                     selected = selectedCategory == code,
@@ -1547,7 +2496,7 @@ private fun SearchAndCategoryBar(
 }
 
 @Composable
-private fun DishGridArea(
+private fun DishCatalogArea(
     filteredMenu: List<D_FOOD_MON>,
     selectedQuantities: Map<Long, Int>,
     customPrices: Map<Long, Long>,
@@ -1570,203 +2519,461 @@ private fun DishGridArea(
                 onActionClick = onCreateDish
             )
         }
-    } else {
-        val dishGridState = rememberLazyGridState()
-        LazyVerticalGrid(
-            state = dishGridState,
-            columns = GridCells.Fixed(columnCount),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 8.dp),
-            modifier = modifier.smartphoneVerticalDrag(dishGridState)
-        ) {
-            items(filteredMenu, key = { it.idFood }) { item ->
-                val qty = selectedQuantities[item.idFood] ?: 0
-                val isSelected = qty > 0
-                val effectiveGia = customPrices[item.idFood] ?: item.donGia
-                val isCompact = columnCount >= 3
-                val isShop = com.kitsoft.quanlysan.config.OperatingMode.demTon &&
-                    (AppConfig.isShopMode || !com.kitsoft.quanlysan.config.OperatingMode.dinhLuong)
-                val chanBan = com.kitsoft.quanlysan.config.OperatingMode.chanBanHetHang
-                val isOutOfStock = isShop && item.hetHangShop
-                val isMaxStock = isShop && chanBan && item.coQuanLyTon && qty.toDouble() >= item.slTon
-                val cardInteraction = remember { MutableInteractionSource() }
-                val isCardHovered by cardInteraction.collectIsHoveredAsState()
+        return
+    }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = when {
-                        isOutOfStock -> PosColors.RoseBg.copy(alpha = 0.35f)
-                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-                        isCardHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-                        else -> MaterialTheme.colorScheme.surface
-                    },
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = when {
-                            isOutOfStock -> PosColors.Rose.copy(alpha = 0.50f)
-                            isSelected -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.outlineVariant
-                        }
-                    ),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .hoverable(cardInteraction)
-                ) {
+    val isShop = OperatingMode.demTon && (AppConfig.isShopMode || !OperatingMode.dinhLuong)
+    val chanBan = OperatingMode.chanBanHetHang
+
+    // CHẾ ĐỘ DANH SÁCH BẢNG GỌN (DS - 1 CỘT CHUẨN AGENTS.MD RULE 4)
+    if (columnCount <= 1) {
+        Column(modifier = modifier) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "DANH SÁCH MÓN",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "ĐVT",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(62.dp)
+                )
+                Text(
+                    text = "ĐƠN GIÁ",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(96.dp)
+                )
+                Text(
+                    text = "CHỌN",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PosColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(104.dp)
+                )
+            }
+
+            val listState = rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .smartphoneVerticalDrag(listState)
+            ) {
+                itemsIndexed(filteredMenu, key = { _, it -> it.idFood }) { index, item ->
+                    val qty = selectedQuantities[item.idFood] ?: 0
+                    val isSelected = qty > 0
+                    val effectiveGia = customPrices[item.idFood] ?: item.donGia
+                    val isOutOfStock = isShop && item.hetHangShop
+                    val isMaxStock = isShop && chanBan && item.coQuanLyTon && qty.toDouble() >= item.slTon
+                    val plusDisabled = (isOutOfStock && chanBan) || isMaxStock
+                    val rowInteraction = remember { MutableInteractionSource() }
+                    val isHovered by rowInteraction.collectIsHoveredAsState()
+
+                    val rowBg = when {
+                        isOutOfStock -> PosColors.RoseBg.copy(alpha = 0.30f)
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                        isHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                        index % 2 == 1 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+                        else -> Color.Transparent
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .background(rowBg)
+                            .hoverable(rowInteraction)
+                            .clickable(enabled = !plusDisabled) {
+                                onUpdateQuantity(item.idFood, +1)
+                            }
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (item.hinhAnh.isNotBlank()) {
-                                com.kitsoft.quanlysan.ui.components.PosEntityThumbnail(
-                                    imagePath = item.hinhAnh,
-                                    fallbackEmoji = item.icon,
-                                    size = if (isCompact) 32.dp else 36.dp,
-                                    cornerRadius = 9.dp,
-                                    fallbackFontSize = if (isCompact) 16.sp else 18.sp
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(if (isCompact) 32.dp else 36.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(item.icon, fontSize = if (isCompact) 16.sp else 18.sp)
-                                }
-                            }
-
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = formatMoney(effectiveGia),
-                                    fontSize = if (isCompact) 12.5.sp else 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isOutOfStock) PosColors.TextMuted else PosColors.EmeraldDark
-                                )
-                                if (item.dviTinh.isNotBlank()) {
-                                    Text(
-                                        text = "/ ${item.dviTinh}",
-                                        fontSize = 10.5.sp,
-                                        color = PosColors.TextMuted
-                                    )
-                                }
-                            }
-                        }
-
-                        // QUY TẮC 1: TÊN MÓN TO, ĐẬM, NỔI BẬT TRÊN THẺ GỌI MÓN
-                        EntityNameText(
-                            text = if (item.favourite == 1) "⭐ ${item.tenFood}" else item.tenFood,
-                            compact = isCompact,
-                            maxLines = 2,
-                            color = if (isOutOfStock) PosColors.TextMuted else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = if (isCompact) 38.dp else 44.dp)
-                        )
-
-                        if (isShop) {
-                            StatusPill(
-                                text = when {
-                                    !item.coQuanLyTon -> "Dịch vụ"
-                                    isOutOfStock -> if (chanBan) "⛔ HẾT HÀNG (Khóa bán)" else "⚠️ Hết tồn (vẫn bán)"
-                                    item.sapHetShop -> "⚠️ Còn ${formatSo(item.slTon)} ${item.dviTinh}"
-                                    else -> "Còn ${formatSo(item.slTon)} ${item.dviTinh}"
-                                },
-                                color = when {
-                                    !item.coQuanLyTon -> PosColors.Blue
-                                    isOutOfStock -> PosColors.Rose
-                                    item.sapHetShop -> PosColors.Amber
-                                    else -> PosColors.Emerald
-                                },
-                                filled = isOutOfStock
-                            )
-                        }
-
-                        // Hiện nút Đổi giá khi món giá động đã chọn, hoặc nút Sửa giá cố định khi món mới tạo (0đ) chưa có giá
-                        val showFixedZeroEdit = !item.isGiaDong && effectiveGia == 0L && isSelected && SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
-                        if ((item.isGiaDong && isSelected) || showFixedZeroEdit) {
-                            val accent = if (showFixedZeroEdit) MaterialTheme.colorScheme.primary else PosColors.Amber
-                            Surface(
-                                onClick = { onEditPrice(item) },
-                                shape = RoundedCornerShape(7.dp),
-                                color = accent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, accent.copy(alpha = 0.50f)),
-                                modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Icon / Thumbnail + Tên món
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Sửa giá",
-                                        tint = accent,
-                                        modifier = Modifier.size(12.dp)
+                                if (item.hinhAnh.isNotBlank()) {
+                                    PosEntityThumbnail(
+                                        imagePath = item.hinhAnh,
+                                        fallbackEmoji = item.icon,
+                                        size = 32.dp,
+                                        cornerRadius = 8.dp,
+                                        fallbackFontSize = 15.sp
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = when {
-                                            showFixedZeroEdit -> "Sửa giá"
-                                            effectiveGia > 0L -> "Đổi giá (${formatMoney(effectiveGia)})"
-                                            else -> "Bấm nhập giá"
-                                        },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accent,
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(item.icon, fontSize = 15.sp)
+                                    }
+                                }
+
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    EntityNameText(
+                                        text = if (item.favourite == 1) "⭐ ${item.tenFood}" else item.tenFood,
+                                        compact = true,
                                         maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = if (isOutOfStock) PosColors.TextMuted else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isShop && item.coQuanLyTon && (isOutOfStock || item.sapHetShop)) {
+                                        Text(
+                                            text = if (isOutOfStock) {
+                                                if (chanBan) "⛔ Hết hàng" else "⚠️ Hết tồn"
+                                            } else {
+                                                "⚠️ Còn ${formatSo(item.slTon)}"
+                                            },
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isOutOfStock) PosColors.Rose else PosColors.Amber,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Đơn vị tính
+                            Text(
+                                text = item.dviTinh.ifBlank { "—" },
+                                fontSize = 12.sp,
+                                color = PosColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(62.dp)
+                            )
+
+                            // Đơn giá (hoặc nút đổi giá chỉ hiện khi món đã được chọn — AGENTS.md Rule 2)
+                            val showFixedZeroEdit = !item.isGiaDong && effectiveGia == 0L && isSelected && SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
+                            Box(
+                                modifier = Modifier.width(96.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if ((item.isGiaDong && isSelected) || showFixedZeroEdit) {
+                                    val accent = if (showFixedZeroEdit) MaterialTheme.colorScheme.primary else PosColors.Amber
+                                    Surface(
+                                        onClick = { onEditPrice(item) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = accent.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = if (effectiveGia > 0L) formatMoney(effectiveGia) else "Sửa giá",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = formatMoney(effectiveGia),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isOutOfStock) PosColors.TextMuted else PosColors.EmeraldDark,
+                                        textAlign = TextAlign.End,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
+
+                            // Bộ chọn số lượng / Nút + Chọn nhanh
+                            Box(
+                                modifier = Modifier.width(104.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    QuantityStepper(
+                                        qty = qty,
+                                        compact = true,
+                                        plusDisabled = plusDisabled,
+                                        onMinus = { onUpdateQuantity(item.idFood, -1) },
+                                        onPlus = { onUpdateQuantity(item.idFood, +1) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    Surface(
+                                        onClick = { if (!plusDisabled) onUpdateQuantity(item.idFood, +1) },
+                                        enabled = !plusDisabled,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (plusDisabled) PosColors.Slate.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (plusDisabled) PosColors.Slate.copy(alpha = 0.3f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (plusDisabled) Icons.Default.Block else Icons.Default.Add,
+                                                contentDescription = "Chọn món",
+                                                tint = if (plusDisabled) PosColors.TextMuted else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Chọn",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (plusDisabled) PosColors.TextMuted else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // CHẾ ĐỘ LƯỚI THẺ MÓN (2C / 3C / 4C — CHẠM VÀO THẺ LÀ CHỌN NGAY +1)
+    val dishGridState = rememberLazyGridState()
+    LazyVerticalGrid(
+        state = dishGridState,
+        columns = GridCells.Fixed(columnCount),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 8.dp),
+        modifier = modifier.smartphoneVerticalDrag(dishGridState)
+    ) {
+        items(filteredMenu, key = { it.idFood }) { item ->
+            val qty = selectedQuantities[item.idFood] ?: 0
+            val isSelected = qty > 0
+            val effectiveGia = customPrices[item.idFood] ?: item.donGia
+            val isCompact = columnCount >= 3
+            val isOutOfStock = isShop && item.hetHangShop
+            val isMaxStock = isShop && chanBan && item.coQuanLyTon && qty.toDouble() >= item.slTon
+            val plusDisabled = (isOutOfStock && chanBan) || isMaxStock
+            val cardInteraction = remember { MutableInteractionSource() }
+            val isCardHovered by cardInteraction.collectIsHoveredAsState()
+
+            Surface(
+                onClick = { if (!plusDisabled) onUpdateQuantity(item.idFood, +1) },
+                enabled = !plusDisabled || isSelected,
+                shape = RoundedCornerShape(13.dp),
+                color = when {
+                    isOutOfStock -> PosColors.RoseBg.copy(alpha = 0.35f)
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                    isCardHovered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                    else -> MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = when {
+                        isOutOfStock -> PosColors.Rose.copy(alpha = 0.50f)
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hoverable(cardInteraction)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (item.hinhAnh.isNotBlank()) {
+                            PosEntityThumbnail(
+                                imagePath = item.hinhAnh,
+                                fallbackEmoji = item.icon,
+                                size = if (isCompact) 32.dp else 36.dp,
+                                cornerRadius = 9.dp,
+                                fallbackFontSize = if (isCompact) 16.sp else 18.sp
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isCompact) 32.dp else 36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(item.icon, fontSize = if (isCompact) 16.sp else 18.sp)
+                            }
                         }
 
-                        QuantityStepper(
-                            qty = qty,
-                            compact = columnCount >= 4,
-                            plusDisabled = (isOutOfStock && chanBan) || isMaxStock,
-                            onMinus = { onUpdateQuantity(item.idFood, -1) },
-                            onPlus = { onUpdateQuantity(item.idFood, +1) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = formatMoney(effectiveGia),
+                                fontSize = if (isCompact) 12.5.sp else 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isOutOfStock) PosColors.TextMuted else PosColors.EmeraldDark,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (item.dviTinh.isNotBlank()) {
+                                Text(
+                                    text = "/ ${item.dviTinh}",
+                                    fontSize = 10.5.sp,
+                                    color = PosColors.TextMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
 
-                        if (isSelected && item.idFood in savedFoodIds && SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
-                            Surface(
-                                onClick = { onCancelSaved(item.idFood) },
-                                shape = RoundedCornerShape(7.dp),
-                                color = PosColors.RoseBg,
-                                border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
+                    EntityNameText(
+                        text = if (item.favourite == 1) "⭐ ${item.tenFood}" else item.tenFood,
+                        compact = isCompact,
+                        maxLines = 2,
+                        color = if (isOutOfStock) PosColors.TextMuted else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = if (isCompact) 36.dp else 42.dp)
+                    )
+
+                    if (isShop) {
+                        StatusPill(
+                            text = when {
+                                !item.coQuanLyTon -> "Dịch vụ"
+                                isOutOfStock -> if (chanBan) "⛔ HẾT HÀNG" else "⚠️ Hết tồn"
+                                item.sapHetShop -> "⚠️ Còn ${formatSo(item.slTon)} ${item.dviTinh}"
+                                else -> "Còn ${formatSo(item.slTon)} ${item.dviTinh}"
+                            },
+                            color = when {
+                                !item.coQuanLyTon -> PosColors.Blue
+                                isOutOfStock -> PosColors.Rose
+                                item.sapHetShop -> PosColors.Amber
+                                else -> PosColors.Emerald
+                            },
+                            filled = isOutOfStock
+                        )
+                    }
+
+                    // AGENTS.md Rule 2: Chỉ hiện nút đổi/sửa giá sau khi món đã được chọn vào đơn
+                    val showFixedZeroEdit = !item.isGiaDong && effectiveGia == 0L && isSelected && SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
+                    if ((item.isGiaDong && isSelected) || showFixedZeroEdit) {
+                        val accent = if (showFixedZeroEdit) MaterialTheme.colorScheme.primary else PosColors.Amber
+                        Surface(
+                            onClick = { onEditPrice(item) },
+                            shape = RoundedCornerShape(7.dp),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.50f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hủy món đã gọi",
-                                        tint = PosColors.Rose,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Text(
-                                        text = "Hủy món",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PosColors.Rose
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Sửa giá",
+                                    tint = accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = when {
+                                        showFixedZeroEdit -> "Sửa giá"
+                                        effectiveGia > 0L -> "Đổi giá (${formatMoney(effectiveGia)})"
+                                        else -> "Bấm nhập giá"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    QuantityStepper(
+                        qty = qty,
+                        compact = columnCount >= 4,
+                        plusDisabled = plusDisabled,
+                        onMinus = { onUpdateQuantity(item.idFood, -1) },
+                        onPlus = { onUpdateQuantity(item.idFood, +1) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (isSelected && item.idFood in savedFoodIds && SessionManager.hasPermission(StaffPermission.GIAM_XOA_MON)) {
+                        Surface(
+                            onClick = { onCancelSaved(item.idFood) },
+                            shape = RoundedCornerShape(7.dp),
+                            color = PosColors.RoseBg,
+                            border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hủy món đã gọi",
+                                    tint = PosColors.Rose,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "Hủy món",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PosColors.Rose,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -1785,10 +2992,10 @@ private fun QuantityStepper(
     onPlus: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val btnSize = if (compact) 28.dp else 34.dp
+    val btnSize = if (compact) 26.dp else 32.dp
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(
                 if (qty > 0) MaterialTheme.colorScheme.surface
                 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
@@ -1798,7 +3005,7 @@ private fun QuantityStepper(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Surface(
-            shape = RoundedCornerShape(7.dp),
+            shape = RoundedCornerShape(6.dp),
             color = if (qty > 0) PosColors.RoseBg else Color.Transparent,
             modifier = Modifier
                 .size(btnSize)
@@ -1809,54 +3016,37 @@ private fun QuantityStepper(
                     imageVector = Icons.Default.Remove,
                     contentDescription = "Giảm",
                     tint = if (qty > 0) PosColors.Rose else PosColors.TextMuted.copy(alpha = 0.4f),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
 
         Text(
             text = "$qty",
-            fontSize = if (compact) 14.sp else 16.sp,
+            fontSize = if (compact) 13.sp else 15.sp,
             fontWeight = FontWeight.ExtraBold,
             color = if (qty > 0) MaterialTheme.colorScheme.primary else PosColors.TextMuted,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
 
         Surface(
-            shape = RoundedCornerShape(7.dp),
+            shape = RoundedCornerShape(6.dp),
             color = if (plusDisabled) PosColors.Slate.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .size(btnSize)
-                .clickable { onPlus() }
+                .clickable(enabled = !plusDisabled) { onPlus() }
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (plusDisabled) Icons.Default.Block else Icons.Default.Add,
                     contentDescription = "Tăng",
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
     }
-}
-
-@Composable
-fun MenuQuickSelectSreen(
-    repository: SanRepository,
-    targetSan: SanModel? = null,
-    onShowFlash: (title: String, sub: String) -> Unit = { _, _ -> },
-    onDismiss: (() -> Unit)? = null,
-    onOrderConfirmed: ((idBan: Long, items: Map<Long, Int>) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    MenuQuickSelectScreen(
-        repository = repository,
-        targetSan = targetSan,
-        onShowFlash = onShowFlash,
-        onDismiss = onDismiss,
-        onOrderConfirmed = onOrderConfirmed,
-        modifier = modifier
-    )
 }

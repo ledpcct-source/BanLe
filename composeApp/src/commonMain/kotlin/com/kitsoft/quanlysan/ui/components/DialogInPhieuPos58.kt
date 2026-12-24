@@ -46,10 +46,14 @@ import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
 import com.kitsoft.quanlysan.utils.KitStorage
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val osPrintExportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 private val EmeraldPrimary = Color(0xFF059669)
 private val EmeraldLight = Color(0xFFECFDF5)
@@ -183,7 +187,7 @@ fun DialogInPhieuPos58(
         // Đóng hộp thoại Compose trước khi mở hộp thoại In/PDF gốc của hệ điều hành để tránh xung đột modal
         val targetReceipt = activeReceipt
         onDismissRequest()
-        coroutineScope.launch {
+        osPrintExportScope.launch {
             PosPrinterService.printOrExportPdf(targetReceipt, copies = copiesToExport)
         }
     }
@@ -210,8 +214,26 @@ fun DialogInPhieuPos58(
                     }
                 }
             } else {
-                onPrintSuccess()
-                onDismissRequest()
+                isPrinting = true
+                statusMessage = null
+                coroutineScope.launch {
+                    val tagged = receiptToPrint.copy(
+                        paperFormatCode = selectedPaperFormat.code,
+                        isTabularInvoiceLayout = !selectedPaperFormat.isThermalRoll || ShopPreferences.isTabularLayoutPreferred()
+                    )
+                    val res = PosLanClient.reprintReceiptOnHost(
+                        receipt = tagged,
+                        copies = copiesToPrint,
+                        paperFormatCode = selectedPaperFormat.code
+                    )
+                    isPrinting = false
+                    res.onSuccess {
+                        onPrintSuccess()
+                        onDismissRequest()
+                    }.onFailure { err ->
+                        statusMessage = false to (err.message ?: "Không gửi được lệnh in lại hóa đơn về Máy chủ!")
+                    }
+                }
             }
             return
         }
@@ -1337,6 +1359,9 @@ private fun ReceiptPaperPreviewCard(
             }
             if (receipt.thuNgan.isNotBlank()) {
                 ReceiptInlineMetaLine("Thu ngân:", receipt.thuNgan, fontScale)
+            }
+            if (receipt.maThietBi.isNotBlank()) {
+                ReceiptInlineMetaLine("Mã TB:", receipt.maThietBi, fontScale)
             }
 
             Spacer(Modifier.height(3.dp))

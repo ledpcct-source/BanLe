@@ -37,7 +37,20 @@ enum class TableLayoutMode(
     ROW_1("1 Hàng", "1 Hàng", true, 1, "Xếp bàn thành 1 hàng ngang liên tiếp"),
     ROW_2("2 Hàng", "2 Hàng", true, 2, "Chia bàn thành 2 hàng ngang giống sơ đồ quán"),
     ROW_3("3 Hàng", "3 Hàng", true, 3, "Chia bàn thành 3 hàng ngang tối ưu màn hình rộng"),
-    GRID_COLUMN("Lưới cột", "Lưới cột", false, 0, "Xếp lưới cuộn dọc theo số cột đã chọn")
+    GRID_COLUMN("Lưới cột", "Lưới cột", false, 0, "Xếp lưới / danh sách cuộn dọc theo số cột đã chọn"),
+    FREEFORM_MAP("Sơ đồ tự do", "Sơ đồ tự do", false, 0, "Mặt bằng 2D kéo thả tự do kèm cây xanh, hàng rào, lối đi")
+}
+
+/**
+ * Quy ước bảng màu trạng thái bàn / sân (áp dụng đồng bộ cho cả Sơ đồ tự do và Danh sách / Lưới)
+ */
+enum class TableStatusColorScheme(
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    CLASSIC("Mặc định POS", "Mặc định", "Trống xám • Có khách xanh lá • Chờ thu cam • Đặt trước vàng"),
+    VIVID("Trực quan (Quán)", "Trực quan", "Trống xanh lá • Có khách đỏ • Đặt trước cam • Chờ thu tím")
 }
 
 /**
@@ -88,6 +101,10 @@ object ThemePreferences {
     private const val KEY_SIMPLE_TABLE_CARD_MODE = "KEY_SIMPLE_TABLE_CARD_MODE_V1"
     private const val KEY_ENABLE_VOICE_ORDER_INPUT = "KEY_ENABLE_VOICE_ORDER_INPUT_V1"
     private const val KEY_ENABLE_BARCODE_ORDER_INPUT = "KEY_ENABLE_BARCODE_ORDER_INPUT_V1"
+    private const val KEY_TABLE_COLOR_SCHEME = "KEY_TABLE_COLOR_SCHEME_V1"
+    private const val KEY_USER_LAYOUT_PREFIX = "KEY_USER_LAYOUT_MODE_V1_"
+    private const val KEY_USER_GRID_PREFIX = "KEY_USER_GRID_COLS_V1_"
+    private const val KEY_USER_COLOR_PREFIX = "KEY_USER_COLOR_SCHEME_V1_"
 
     var isDarkMode by mutableStateOf(false)
     var currentPreset by mutableStateOf(ThemePreset.NAVY)
@@ -95,6 +112,11 @@ object ThemePreferences {
     var entityNameSize by mutableStateOf(EntityNameSize.VUA)
     var gridColumns by mutableStateOf(GridColumnCount.TWO)
     var tableLayoutMode by mutableStateOf(TableLayoutMode.GRID_COLUMN)
+    var tableColorScheme by mutableStateOf(TableStatusColorScheme.CLASSIC)
+    private var activeUserPrefKey by mutableStateOf("default")
+    private var userLayoutModeOverride by mutableStateOf<TableLayoutMode?>(null)
+    private var userGridColumnsOverride by mutableStateOf<GridColumnCount?>(null)
+    private var userColorSchemeOverride by mutableStateOf<TableStatusColorScheme?>(null)
     var simpleTableCardMode by mutableStateOf(false)
     var enableVoiceOrderInput by mutableStateOf(true)
     var enableBarcodeOrderInput by mutableStateOf(false)
@@ -146,18 +168,104 @@ object ThemePreferences {
         KitStorage.putString(KEY_APP_FONT_SIZE, fontSize.name)
     }
 
+    private fun sanitizeUserKey(rawUsername: String): String {
+        val clean = rawUsername.trim().lowercase()
+        if (clean.isEmpty()) return "default"
+        return buildString {
+            for (ch in clean) {
+                if (ch.isLetterOrDigit() || ch == '_' || ch == '-') append(ch) else append('_')
+            }
+        }.take(48).ifEmpty { "default" }
+    }
+
+    /** Nạp tùy chọn bố cục & bảng màu bàn riêng của từng tài khoản nhân viên. */
+    fun loadUserLayoutPreferences(username: String) {
+        val key = sanitizeUserKey(username)
+        activeUserPrefKey = key
+        val savedMode = KitStorage.getString(KEY_USER_LAYOUT_PREFIX + key, "")
+        userLayoutModeOverride = runCatching {
+            if (savedMode.isNotBlank()) TableLayoutMode.valueOf(savedMode) else null
+        }.getOrNull()
+        val savedCols = KitStorage.getString(KEY_USER_GRID_PREFIX + key, "")
+        userGridColumnsOverride = runCatching {
+            if (savedCols.isNotBlank()) GridColumnCount.valueOf(savedCols) else null
+        }.getOrNull()
+        val savedColor = KitStorage.getString(KEY_USER_COLOR_PREFIX + key, "")
+        userColorSchemeOverride = runCatching {
+            if (savedColor.isNotBlank()) TableStatusColorScheme.valueOf(savedColor) else null
+        }.getOrNull()
+    }
+
+    /**
+     * Bố cục bàn hiệu lực của user đang đăng nhập:
+     * - Ưu tiên lựa chọn cá nhân user đã lưu
+     * - Nếu chưa chọn: trên điện thoại mặc định kiểu danh sách/lưới (`GRID_COLUMN`), trên máy tính dùng mặc định chung.
+     */
+    fun effectiveTableLayoutMode(isPhone: Boolean): TableLayoutMode {
+        return userLayoutModeOverride ?: if (isPhone) TableLayoutMode.GRID_COLUMN else tableLayoutMode
+    }
+
+    fun effectiveGridColumns(isPhone: Boolean): GridColumnCount {
+        return userGridColumnsOverride ?: if (isPhone) GridColumnCount.ONE else gridColumns
+    }
+
+    val effectiveTableColorScheme: TableStatusColorScheme
+        get() = userColorSchemeOverride ?: tableColorScheme
+
     fun saveLayoutAndUnit(columns: GridColumnCount, unitTitle: String, unitLower: String) {
         gridColumns = columns
+        userGridColumnsOverride = columns
         tenDonVi = unitTitle
         tenDonViThuong = unitLower
         KitStorage.putString(KEY_GRID_COLUMNS, columns.name)
+        KitStorage.putString(KEY_USER_GRID_PREFIX + activeUserPrefKey, columns.name)
         KitStorage.putString(KEY_TEN_DON_VI, unitTitle)
         KitStorage.putString(KEY_TEN_DON_VI_THUONG, unitLower)
     }
 
+    fun saveUserGridColumns(columns: GridColumnCount) {
+        userGridColumnsOverride = columns
+        KitStorage.putString(KEY_USER_GRID_PREFIX + activeUserPrefKey, columns.name)
+        if (activeUserPrefKey == "default" || activeUserPrefKey == "admin") {
+            gridColumns = columns
+            KitStorage.putString(KEY_GRID_COLUMNS, columns.name)
+        }
+    }
+
     fun saveTableLayoutMode(mode: TableLayoutMode) {
-        tableLayoutMode = mode
-        KitStorage.putString(KEY_TABLE_LAYOUT_MODE, mode.name)
+        userLayoutModeOverride = mode
+        KitStorage.putString(KEY_USER_LAYOUT_PREFIX + activeUserPrefKey, mode.name)
+        if (activeUserPrefKey == "default" || activeUserPrefKey == "admin") {
+            tableLayoutMode = mode
+            KitStorage.putString(KEY_TABLE_LAYOUT_MODE, mode.name)
+        }
+    }
+
+    fun saveTableColorScheme(scheme: TableStatusColorScheme) {
+        userColorSchemeOverride = scheme
+        KitStorage.putString(KEY_USER_COLOR_PREFIX + activeUserPrefKey, scheme.name)
+        if (activeUserPrefKey == "default" || activeUserPrefKey == "admin") {
+            tableColorScheme = scheme
+            KitStorage.putString(KEY_TABLE_COLOR_SCHEME, scheme.name)
+        }
+    }
+
+    /** Màu chủ đạo của trạng thái bàn theo bảng màu cá nhân đang chọn. */
+    fun tableStatusColor(isDangThue: Boolean, daChotTinhTien: Int, isDatTruoc: Boolean): androidx.compose.ui.graphics.Color {
+        return when (effectiveTableColorScheme) {
+            TableStatusColorScheme.VIVID -> when {
+                isDangThue && daChotTinhTien == 1 -> androidx.compose.ui.graphics.Color(0xFF7C3AED) // Tím: chờ thu
+                isDangThue -> androidx.compose.ui.graphics.Color(0xFFDC2626)                        // Đỏ: có khách
+                isDatTruoc -> androidx.compose.ui.graphics.Color(0xFFEA580C)                        // Cam: đặt trước
+                else -> androidx.compose.ui.graphics.Color(0xFF16A34A)                              // Xanh lá: bàn trống
+            }
+            TableStatusColorScheme.CLASSIC -> when {
+                isDangThue && daChotTinhTien == 1 -> PosColors.Orange
+                isDangThue -> PosColors.Emerald
+                isDatTruoc -> PosColors.Amber
+                else -> PosColors.Slate
+            }
+        }
     }
 
     fun saveSimpleTableCardMode(enabled: Boolean) {
@@ -405,6 +513,13 @@ object ThemePreferences {
         if (savedTableMode.isNotBlank()) {
             try {
                 tableLayoutMode = TableLayoutMode.valueOf(savedTableMode)
+            } catch (_: Exception) {}
+        }
+
+        val savedColorScheme = KitStorage.getString(KEY_TABLE_COLOR_SCHEME, "")
+        if (savedColorScheme.isNotBlank()) {
+            try {
+                tableColorScheme = TableStatusColorScheme.valueOf(savedColorScheme)
             } catch (_: Exception) {}
         }
 
