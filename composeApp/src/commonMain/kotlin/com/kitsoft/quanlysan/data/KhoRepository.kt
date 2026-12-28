@@ -60,14 +60,15 @@ object KhoRepository {
 
     suspend fun refreshAll() {
         runCatching {
-            val isDirectStock = AppConfig.isShopMode || !com.kitsoft.quanlysan.config.OperatingMode.dinhLuong
+            val isDirectOnlyMode = AppConfig.isShopMode || !com.kitsoft.quanlysan.config.OperatingMode.dinhLuong
+            val loadDirectStockData = isDirectOnlyMode || com.kitsoft.quanlysan.config.OperatingMode.demTon
             io {
                 if (isMayQuayClient) {
                     val vtElem = PosLanClient.call("getVatTuList", buildJsonObject {})
                     val sumElem = PosLanClient.call("getDinhLuongSummary", buildJsonObject {})
                     val pkElem = PosLanClient.call("getPhieuKho", buildJsonObject {
                         put("limit", 400)
-                        put("shopOnly", isDirectStock)
+                        put("shopOnly", isDirectOnlyMode)
                     })
                     _vatTuList.value = PosJson.decodeFromJsonElement(ListSerializer(D_VATTU.serializer()), vtElem)
                     _summary.value = PosJson.decodeFromJsonElement(
@@ -75,7 +76,7 @@ object KhoRepository {
                         sumElem
                     )
                     _phieuKho.value = PosJson.decodeFromJsonElement(ListSerializer(D_PHIEU_KHO.serializer()), pkElem)
-                    if (isDirectStock) {
+                    if (loadDirectStockData) {
                         val xntElem = PosLanClient.call("getShopXntReport", buildJsonObject {})
                         _shopXntRows.value = PosJson.decodeFromJsonElement(ListSerializer(ShopXntRow.serializer()), xntElem)
                         val nccElem = PosLanClient.call("getNccList", buildJsonObject {})
@@ -84,8 +85,8 @@ object KhoRepository {
                 } else {
                     _vatTuList.value = LocalKhoService.getVatTuList()
                     _summary.value = LocalKhoService.getDinhLuongSummary()
-                    _phieuKho.value = LocalKhoService.getPhieuKho(shopOnly = isDirectStock)
-                    if (isDirectStock) {
+                    _phieuKho.value = LocalKhoService.getPhieuKho(shopOnly = isDirectOnlyMode)
+                    if (loadDirectStockData) {
                         _shopXntRows.value = LocalKhoService.getShopXntReport()
                         _nccList.value = LocalNccService.getNccList()
                     }

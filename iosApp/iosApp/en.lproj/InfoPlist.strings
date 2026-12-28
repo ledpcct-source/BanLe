@@ -1,0 +1,8 @@
+"CFBundleDisplayName" = "Bán Lẹ";
+"NSLocalNetworkUsageDescription" = "Bán Lẹ uses your store's local Wi-Fi network to synchronize point-of-sale table orders with your cashier computer and send receipts to local network thermal printers.";
+"NSBluetoothAlwaysUsageDescription" = "Bán Lẹ uses Bluetooth solely to discover, connect to, and print customer receipts on wireless POS thermal printers in your store.";
+"NSBluetoothPeripheralUsageDescription" = "Bán Lẹ uses Bluetooth to communicate with wireless POS thermal receipt printers.";
+"NSMicrophoneUsageDescription" = "Bán Lẹ accesses the microphone only when you tap the voice input button to dictate item names and quantities into a sales invoice.";
+"NSSpeechRecognitionUsageDescription" = "Bán Lẹ uses speech recognition to convert spoken item names and quantities into itemized invoice lines.";
+"NSPhotoLibraryUsageDescription" = "Bán Lẹ accesses your photo library only when you choose an image for a product item or your store logo.";
+"NSPhotoLibraryAddUsageDescription" = "Bán Lẹ saves exported invoice images or payment QR codes to your photo library when requested.";

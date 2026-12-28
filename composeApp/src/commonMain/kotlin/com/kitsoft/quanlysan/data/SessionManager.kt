@@ -38,11 +38,11 @@ object SessionManager {
      * Token đăng nhập do máy chủ LAN (Spring Boot) cấp tại /api/san/auth/login.
      * Được gửi kèm mọi request qua header "Authorization: Bearer <token>" (xem [applyAuthHeader]).
      */
-    @Volatile
+    @kotlin.concurrent.Volatile
     var apiToken: String? = null
 
     /** Chữ ký xác thực phiên đăng nhập nội bộ do Máy quầy cấp để chống giả mạo quyền hạn trên mạng LAN */
-    @Volatile
+    @kotlin.concurrent.Volatile
     var lanSessionToken: String = ""
         private set
 

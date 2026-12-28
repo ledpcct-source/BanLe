@@ -35,7 +35,12 @@ import com.kitsoft.quanlysan.model.filterDecimalInput
 import com.kitsoft.quanlysan.model.formatSo
 import com.kitsoft.quanlysan.model.parseHHmmToMinuteOfDay
 import com.kitsoft.quanlysan.model.toSoDouble
+import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
+import com.kitsoft.quanlysan.ui.design.FilterPill
+import com.kitsoft.quanlysan.ui.design.smartphoneHorizontalScroll
+import com.kitsoft.quanlysan.ui.design.smartphoneVerticalScroll
+import com.kitsoft.quanlysan.utils.KitStorage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -115,6 +120,27 @@ fun DialogThemMonDichVu(
         mutableStateOf(formatSo(monToEdit?.slToiThieu ?: if (isShopMode) 3.0 else 0.0).replace(",", ""))
     }
     var tenNcc by remember(monToEdit) { mutableStateOf(monToEdit?.tenNcc ?: "") }
+    val hasDinhLuongFeature = !isShopMode &&
+        com.kitsoft.quanlysan.config.OperatingMode.dinhLuong &&
+        com.kitsoft.quanlysan.config.OperatingMode.demTon
+    val initialRecipeCount = remember(monToEdit?.idFood) {
+        if (monToEdit != null) {
+            com.kitsoft.quanlysan.data.KhoRepository.dinhLuongSummary.value[monToEdit.idFood]?.soThanhPhan ?: 0
+        } else 0
+    }
+    // 0: Pha chế (Định lượng NVL), 1: Mua về bán luôn (Trừ tồn 1-1), 2: Dịch vụ / Không trừ kho
+    var fnbStockMode by remember(monToEdit) {
+        mutableStateOf(
+            when {
+                monToEdit == null -> 0
+                monToEdit.isMuaBanTrucTiep -> 1
+                initialRecipeCount > 0 -> 0
+                monToEdit.coQuanLyTon && monToEdit.slTon != 0.0 -> 1
+                monToEdit.isTinhGio -> 2
+                else -> 0
+            }
+        )
+    }
     var quanLyTon by remember(monToEdit) { mutableStateOf((monToEdit?.quanLyTon ?: 1) != 0) }
     var khungGio by remember(monToEdit) { mutableStateOf(monToEdit?.khungGio == 1) }
     var danhSachCa by remember(monToEdit) { mutableStateOf(monToEdit?.danhSachCa ?: emptyList()) }
@@ -195,7 +221,13 @@ fun DialogThemMonDichVu(
         val giaNhap = giaNhapStr.replace(".", "").replace(",", "").toLongOrNull() ?: 0L
         val slTonDauKy = slTonDauKyStr.toSoDouble() ?: 0.0
         val slToiThieu = slToiThieuStr.toSoDouble() ?: 0.0
-        val qltInt = if (quanLyTon) 1 else 0
+        val isHybridDirectSelected = hasDinhLuongFeature && !khungGio && fnbStockMode == 1
+        val qltInt = when {
+            isHybridDirectSelected -> com.kitsoft.quanlysan.model.D_FOOD_MON.QUAN_LY_TON_MUA_BAN_TRUC_TIEP
+            hasDinhLuongFeature -> com.kitsoft.quanlysan.model.D_FOOD_MON.QUAN_LY_TON_KHONG
+            quanLyTon -> 1
+            else -> 0
+        }
         if (donGia < 0) {
             errorMessage = "Đơn giá không được âm!"
             return
@@ -260,10 +292,10 @@ fun DialogThemMonDichVu(
                         loai = loai.trim().ifBlank { if (isShopMode) "Hàng hóa bán lẻ" else "Nước uống / Giải khát" },
                         ghiChu = ghiChu.trim(),
                         khungGio = khungGio,
-                        giaVon = if (isDirectStockConfig || hasKhoOrCost) giaNhap else -1L,
-                        slToiThieu = if (isDirectStockConfig) slToiThieu else -1.0,
+                        giaVon = if (isDirectStockConfig || isHybridDirectSelected || hasKhoOrCost) giaNhap else -1L,
+                        slToiThieu = if (isDirectStockConfig || isHybridDirectSelected) slToiThieu else -1.0,
                         tenNcc = if (isDirectStockConfig) tenNcc.trim() else null,
-                        quanLyTon = if (isDirectStockConfig) qltInt else -1,
+                        quanLyTon = if (isDirectStockConfig || hasDinhLuongFeature) qltInt else -1,
                         giaDong = giaDong,
                         hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else null,
                         danhSachCa = cleanedCaList
@@ -288,15 +320,15 @@ fun DialogThemMonDichVu(
                         ghiChu = ghiChu.trim(),
                         khungGio = khungGio,
                         giaVon = if (hasKhoOrCost) giaNhap else 0L,
-                        slTonDauKy = if (isDirectStockConfig && quanLyTon && com.kitsoft.quanlysan.config.OperatingMode.demTon) slTonDauKy else 0.0,
-                        slToiThieu = if (isDirectStockConfig) slToiThieu else 0.0,
+                        slTonDauKy = if ((isDirectStockConfig && quanLyTon && com.kitsoft.quanlysan.config.OperatingMode.demTon) || isHybridDirectSelected) slTonDauKy else 0.0,
+                        slToiThieu = if (isDirectStockConfig || isHybridDirectSelected) slToiThieu else 0.0,
                         tenNcc = tenNcc.trim(),
-                        quanLyTon = if (isDirectStockConfig) qltInt else 1,
+                        quanLyTon = if (isDirectStockConfig || hasDinhLuongFeature) qltInt else 1,
                         giaDong = giaDong,
                         hinhAnh = if (AppConfig.serverType == com.kitsoft.quanlysan.config.ServerType.SQLITE_LOCAL) hinhAnh.trim() else "",
                         danhSachCa = cleanedCaList
                     ).also {
-                        if (it.isSuccess && isDirectStockConfig) {
+                        if (it.isSuccess && (isDirectStockConfig || isHybridDirectSelected)) {
                             com.kitsoft.quanlysan.data.KhoRepository.refreshAll()
                         }
                     }
@@ -325,7 +357,7 @@ fun DialogThemMonDichVu(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 520.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.95f)
                 .heightIn(max = maxDialogHeight),
             shape = RoundedCornerShape(16.dp),
@@ -335,7 +367,7 @@ fun DialogThemMonDichVu(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(formScrollState)
+                    .smartphoneVerticalScroll(formScrollState)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -346,6 +378,7 @@ fun DialogThemMonDichVu(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -358,7 +391,7 @@ fun DialogThemMonDichVu(
                                 Text(if (isEditMode) "✏️" else "➕", fontSize = (18 * fontScale).sp)
                             }
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
                                     isShopMode && isEditMode -> "CẬP NHẬT MẶT HÀNG SHOP"
@@ -368,16 +401,19 @@ fun DialogThemMonDichVu(
                                 },
                                 fontSize = (16.5 * fontScale).sp,
                                 fontWeight = FontWeight.Bold,
-                                color = EmeraldPrimary
+                                color = EmeraldPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Text(
+                            DismissibleHintRow(
+                                hintKey = "MON_HEADER_SUB_${if (isShopMode) "SHOP" else if (!hasKhoOrCost) "NO_KHO" else "STD"}",
                                 text = when {
                                     !hasKhoOrCost -> "Chỉ cần nhập tên & đơn giá bán để tính doanh thu nhanh"
                                     isShopMode -> "Thiết lập giá nhập, giá bán (+5%, +10%...) & quản lý tồn trực tiếp"
                                     isEditMode -> "Chỉnh sửa giá bán, tên gọi, phân loại dịch vụ"
                                     else -> "Đồng bộ dữ liệu bảng giá, dịch vụ bán tại quán"
                                 },
-                                fontSize = (11.5 * fontScale).sp,
+                                fontSize = 11.5f * fontScale,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -668,7 +704,8 @@ fun DialogThemMonDichVu(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("📦 Quản lý tồn kho mặt hàng này", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text(
+                                    DismissibleHintRow(
+                                        hintKey = "MON_DIRECT_STOCK_DESC",
                                         text = if (quanLyTon) {
                                             if (com.kitsoft.quanlysan.config.OperatingMode.chanBanHetHang)
                                                 "Tự động trừ tồn khi bán • Khóa bán khi hết hàng"
@@ -677,7 +714,7 @@ fun DialogThemMonDichVu(
                                         } else {
                                             "Mục dịch vụ (VD: Thuê vợt, phí phụ thu, công dịch vụ) — không trừ tồn kho"
                                         },
-                                        fontSize = 11.5.sp,
+                                        fontSize = 11.5f,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -708,9 +745,10 @@ fun DialogThemMonDichVu(
                                     )
                                 }
                                 if (!isEditMode) {
-                                    Text(
+                                    DismissibleHintRow(
+                                        hintKey = "MON_TON_DAU_KY_NOTE",
                                         text = "💡 Để Tồn đầu kỳ = 0 nếu bạn muốn tạo Phiếu nhập kho chính thức trong menu Tồn kho.",
-                                        fontSize = 11.sp,
+                                        fontSize = 11f,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -721,9 +759,10 @@ fun DialogThemMonDichVu(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text("⏳ Quản lý hạn sử dụng", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        Text(
+                                        DismissibleHintRow(
+                                            hintKey = "MON_HSD_DESC",
                                             text = if (coHsd) "Bắt buộc nhập HSD mỗi lần nhập • Bán lô hết hạn trước • Cảnh báo sắp hết hạn" else "Dành cho bánh mứt, thực phẩm, mỹ phẩm...",
-                                            fontSize = 11.5.sp,
+                                            fontSize = 11.5f,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -788,7 +827,7 @@ fun DialogThemMonDichVu(
                         // Đề xuất nhanh khi gõ số ngắn (VD: gõ "13" -> đề xuất 13.000, 130.000)
                         if (smartPriceCompletions.isNotEmpty()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -819,7 +858,7 @@ fun DialogThemMonDichVu(
 
                         // Thanh chọn nhanh các mức giá đề xuất (ưu tiên mức giá vừa nhập lên đầu)
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -877,7 +916,102 @@ fun DialogThemMonDichVu(
                                 }
                             }
                         }
-                        if (hasKhoOrCost) {
+                        if (hasDinhLuongFeature && !khungGio) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "📦 Chế độ quản lý tồn kho",
+                                        fontSize = (12.5 * fontScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterPill(
+                                            label = "🧪 Pha chế (Định lượng)",
+                                            selected = fnbStockMode == 0,
+                                            color = PosColors.Blue,
+                                            onClick = { fnbStockMode = 0 }
+                                        )
+                                        FilterPill(
+                                            label = "📦 Mua bán luôn (1-1)",
+                                            selected = fnbStockMode == 1,
+                                            color = PosColors.EmeraldDark,
+                                            onClick = { fnbStockMode = 1 }
+                                        )
+                                        FilterPill(
+                                            label = "🏷️ Dịch vụ (Ko trừ kho)",
+                                            selected = fnbStockMode == 2,
+                                            color = PosColors.Slate,
+                                            onClick = { fnbStockMode = 2 }
+                                        )
+                                    }
+                                    DismissibleHintRow(
+                                        hintKey = "MON_FNB_STOCK_MODE_DESC",
+                                        text = when (fnbStockMode) {
+                                            1 -> "VD: Bánh bao, bánh tráng bịch, nước đóng chai... Trừ tồn trực tiếp 1-1 trên món, không cần lập định lượng NVL."
+                                            2 -> "VD: Phụ thu, thuê dụng cụ, phí dịch vụ — không trừ kho khi bán."
+                                            else -> "VD: Cà phê, trà sữa, món ăn chế biến — trừ nguyên vật liệu theo công thức định lượng."
+                                        },
+                                        fontSize = 11.5f * fontScale,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (fnbStockMode == 1) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = giaNhapStr,
+                                                onValueChange = { input -> giaNhapStr = input.filter { it.isDigit() }.take(10) },
+                                                visualTransformation = MoneyThousandVisualTransformation,
+                                                label = { Text("Giá vốn nhập", fontSize = 12.sp) },
+                                                suffix = { Text("đ", fontSize = 12.sp) },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (!isEditMode) {
+                                                OutlinedTextField(
+                                                    value = slTonDauKyStr,
+                                                    onValueChange = { slTonDauKyStr = filterDecimalInput(it) },
+                                                    label = { Text("Tồn đầu kỳ", fontSize = 12.sp) },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    modifier = Modifier.weight(0.85f)
+                                                )
+                                            }
+                                            OutlinedTextField(
+                                                value = slToiThieuStr,
+                                                onValueChange = { slToiThieuStr = filterDecimalInput(it) },
+                                                label = { Text("Báo sắp hết", fontSize = 12.sp) },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(0.85f)
+                                            )
+                                        }
+                                        if (initialRecipeCount > 0 && isEditMode) {
+                                            Text(
+                                                text = "⚠️ Món đang có $initialRecipeCount dòng công thức định lượng — hãy xóa công thức trong bảng Định lượng để kích hoạt trừ tồn 1-1.",
+                                                fontSize = (11 * fontScale).sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = PosColors.Amber
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (hasKhoOrCost) {
                             OutlinedTextField(
                                 value = giaNhapStr,
                                 onValueChange = { input -> giaNhapStr = input.filter { it.isDigit() }.take(10) },
@@ -952,12 +1086,12 @@ fun DialogThemMonDichVu(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (khungGio) EmeraldDark else MaterialTheme.colorScheme.onSurface
                                 )
-                                Text(
+                                DismissibleHintRow(
+                                    hintKey = "MON_KHUNG_GIO_DESC",
                                     text = "Dùng gán làm món mặc định cho Bàn/Sân để tự động tính tiền giờ linh hoạt theo từng ca",
-                                    fontSize = (11.5 * fontScale).sp,
+                                    fontSize = 11.5f * fontScale,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 2
                                 )
                             }
                         }
@@ -965,7 +1099,7 @@ fun DialogThemMonDichVu(
                         if (khungGio) {
                             HorizontalDivider(color = EmeraldBorder.copy(alpha = 0.7f))
                             Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1029,9 +1163,10 @@ fun DialogThemMonDichVu(
                             }
 
                             if (danhSachCa.isEmpty()) {
-                                Text(
+                                DismissibleHintRow(
+                                    hintKey = "MON_NO_CA_DESC",
                                     text = "Chưa chia ca riêng — hệ thống sẽ tính đồng giá theo Đơn giá bán ở trên cho mọi khung giờ.",
-                                    fontSize = 11.sp,
+                                    fontSize = 11f,
                                     color = EmeraldDark.copy(alpha = 0.85f)
                                 )
                             } else {
@@ -1113,7 +1248,7 @@ fun DialogThemMonDichVu(
                                                 )
                                             }
                                             Row(
-                                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                                modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -1147,9 +1282,10 @@ fun DialogThemMonDichVu(
                                         }
                                     }
                                 }
-                                Text(
+                                DismissibleHintRow(
+                                    hintKey = "MON_OUTSIDE_CA_NOTE",
                                     text = "💡 Các khung giờ ngoài ca sẽ tự động áp dụng Đơn giá bán mặc định ở trên.",
-                                    fontSize = 11.sp,
+                                    fontSize = 11f,
                                     color = EmeraldDark.copy(alpha = 0.85f)
                                 )
                             }
@@ -1189,12 +1325,12 @@ fun DialogThemMonDichVu(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (giaDong) Color(0xFF92400E) else MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
+                            DismissibleHintRow(
+                                hintKey = "MON_GIA_DONG_DESC",
                                 text = "Sau khi chọn món vào đơn, có thể bấm để nhập hoặc thay đổi giá bán (VD: mua dùm, hàng theo thời giá)",
-                                fontSize = (11.5 * fontScale).sp,
+                                fontSize = 11.5f * fontScale,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 2
                             )
                         }
                     }
@@ -1300,6 +1436,58 @@ fun DialogThemMonDichVu(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Dòng giải thích ban đầu kèm nút × gọn gàng; sau khi người dùng tắt sẽ lưu vào KitStorage
+ * để các lần mở sau không hiển thị lại nữa.
+ */
+@Composable
+private fun DismissibleHintRow(
+    hintKey: String,
+    text: String,
+    fontSize: Float,
+    color: Color,
+    maxLines: Int = 3,
+    modifier: Modifier = Modifier
+) {
+    val storageKey = "DISMISSED_HINT_$hintKey"
+    var dismissed by remember(storageKey) {
+        mutableStateOf(KitStorage.getBoolean(storageKey, false))
+    }
+    if (dismissed) return
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize.sp,
+            lineHeight = (fontSize * 1.38f).sp,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clickable {
+                    dismissed = true
+                    KitStorage.putBoolean(storageKey, true)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Ẩn giải thích",
+                tint = color.copy(alpha = 0.72f),
+                modifier = Modifier.size(13.dp)
+            )
         }
     }
 }

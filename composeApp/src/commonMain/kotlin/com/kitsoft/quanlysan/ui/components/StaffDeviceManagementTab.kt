@@ -525,7 +525,7 @@ private fun DeviceEditBindDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 460.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = windowInfo.heightDp * 0.95f),
             shape = RoundedCornerShape(16.dp),

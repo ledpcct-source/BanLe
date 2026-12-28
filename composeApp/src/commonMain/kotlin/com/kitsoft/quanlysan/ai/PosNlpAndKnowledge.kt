@@ -395,7 +395,7 @@ object PosAiKnowledgeCatalog {
                 📡 **Cách kết nối Điện thoại nhân viên vào Máy tính Quầy:**
                 1. **Trên Máy tính Quầy:** Bấm nút **`📱 Bật QR kết nối Điện thoại`** ngay bên dưới (hoặc vào **⚙️ Cài đặt** -> bật **`Chế độ Máy chủ nội bộ (cổng 8686)`**) để hiện Mã QR + IP + Mã PIN 6 số.
                 2. **Trên Điện thoại Nhân viên:** Bắt **cùng mạng Wi-Fi** với máy tính -> Chọn chế độ **`Kết nối Máy quầy (Wi-Fi)`** -> Bấm **Quét mã QR** (hoặc **Tự tìm Máy quầy**) là đồng bộ tức thì!
-                3. **Đổi điện thoại / Nâng cấp thêm máy con:** Vào **⚙️ Cài đặt** -> **`🔑 Bản quyền & Máy con`** trên Máy chủ để bấm **Gỡ máy** cũ hoặc nhập mã License nâng cấp thêm số lượng máy con.
+                3. **Đổi thiết bị máy con:** Vào **⚙️ Cài đặt** -> **`🔑 Tài khoản & Thiết bị`** trên Máy chủ để bấm **Gỡ máy** cũ khi nhân viên đổi điện thoại mới.
             """.trimIndent(),
             quickAction = AiQuickAction("DIALOG_QR_KET_NOI", "📱 Bật QR kết nối Điện thoại", ""),
             extraQuickActions = listOf(AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Kết nối", "CAI_DAT"))
@@ -418,15 +418,15 @@ object PosAiKnowledgeCatalog {
             id = "KB_CHUYEN_MO_HINH_CHUYEN_MAY",
             category = "Nâng cấp Mô hình & Chuyển máy mới",
             title = "Cách nâng cấp từ Shop sang Cà phê/Sân & Chuyển dữ liệu sang Máy tính mới",
-            sampleQuestions = listOf("Chuyển từ Shop sang quán Cà phê làm thế nào?", "Đổi máy tính mới chuyển dữ liệu qua sao?", "Kích hoạt bản quyền Pro như thế nào?"),
-            phraseKeywords = listOf("chuyen mo hinh", "shop sang cafe", "chuyen may moi", "chuyen du lieu", "ban quyen pro", "nhap key", "import license", "klic"),
+            sampleQuestions = listOf("Chuyển từ Shop sang quán Cà phê làm thế nào?", "Đổi máy tính mới chuyển dữ liệu qua sao?", "Đồng bộ tài khoản sang thiết bị mới như thế nào?"),
+            phraseKeywords = listOf("chuyen mo hinh", "shop sang cafe", "chuyen may moi", "chuyen du lieu", "dong bo tai khoan", "chuyen thiet bi"),
             answerMarkdown = """
-                🔄 **Nâng cấp Mô hình, Chuyển Máy mới & Bản quyền Pro:**
+                🔄 **Nâng cấp Mô hình, Chuyển Máy mới & Đồng bộ Tài khoản:**
                 • **Chuyển đổi `Shop ↔ Quán Cà phê / Sân bãi`:** Vào **⚙️ Cài đặt** -> bấm **`Đổi Mô hình (Shop ↔ Cafe/Sân)`**. Hệ thống tự sao lưu, giữ nguyên 100% hóa đơn lịch sử và ánh xạ tồn kho hàng sẵn có sang Vật tư 1-1!
                 • **Chuyển dữ liệu sang Máy tính mới qua Wi-Fi:** Vào **Sao lưu & Đồng bộ** -> tab **`🔄 Chuyển máy mới`**, nhập **IP + Mã PIN 6 số** của máy cũ rồi bấm **`⚡ KÉO TOÀN BỘ DỮ LIỆU SANG MÁY NÀY`**.
                 • **Đồng bộ Tài khoản & Chuyển phiên sang thiết bị mới:** Vào **⚙️ Cài đặt** -> **`🔑 Tài khoản & Thiết bị`** để bấm **Đồng bộ** hoặc xác nhận **Chuyển sang máy này** bằng tài khoản Email / Số điện thoại của cửa hàng.
             """.trimIndent(),
-            quickAction = AiQuickAction("NAV_CAI_DAT", "👉 Mở Cài đặt Nâng cấp & Bản quyền", "CAI_DAT")
+            quickAction = AiQuickAction("NAV_CAI_DAT", "👉 Mở Cài đặt Tài khoản & Hệ thống", "CAI_DAT")
         ),
         PosKnowledgeEntry(
             id = "KB_MAY_IN_MA_VACH",
@@ -443,37 +443,37 @@ object PosAiKnowledgeCatalog {
         ),
         PosKnowledgeEntry(
             id = "KB_SU_DUNG_TREN_DIEN_THOAI",
-            category = "Điện thoại & Tải App Mobile",
-            title = "Sử dụng phần mềm trên Điện thoại (Android / iOS)",
+            category = "Thiết bị Di động & Đồng bộ",
+            title = "Sử dụng phần mềm trên Thiết bị Di động & Máy tính bảng",
             sampleQuestions = listOf(
                 "Tôi muốn sử dụng trên điện thoại",
                 "Cài phần mềm lên điện thoại làm sao?",
-                "Tải app cho điện thoại Android hoặc iPhone ở đâu?"
+                "Đồng bộ điện thoại nhân viên với máy quầy ở đâu?"
             ),
             phraseKeywords = listOf(
                 "su dung tren dien thoai", "toi muon su dung tren dien thoai",
                 "dung tren dien thoai", "cai tren dien thoai", "cai len dien thoai",
-                "tai ve dien thoai", "tai app dien thoai", "dung tren iphone", "dung tren android"
+                "tai ve dien thoai", "tai app dien thoai", "dung tren iphone", "dung tren ipad"
             ),
             answerMarkdown = """
-                📱 **Sử dụng KitSoft POS trên Điện thoại (Android & iOS):**
-                1. **Tải ứng dụng về điện thoại:** Mở đúng đường dẫn trang web tải phiên bản **Android** (Google Play) hoặc **iPhone / iPad** (Apple App Store) bằng các nút bên dưới.
-                2. **Kết nối với Máy tính Quầy (Wi-Fi LAN):** Sau khi mở app trên điện thoại -> chọn **`Kết nối Máy quầy (Wi-Fi)`** -> bấm **Quét mã QR** từ máy chủ quầy (hoặc bấm **Tự tìm Máy quầy** cùng Wi-Fi) để bán hàng, gọi món và in bill đồng bộ tức thì.
+                📱 **Sử dụng Bán Lẹ POS trên Điện thoại & Máy tính bảng:**
+                1. **Chế độ Độc lập (Offline SQLite):** Đăng nhập trực tiếp tài khoản cửa hàng để lập đơn, quản lý bàn/sân, tồn kho và in hóa đơn Bluetooth độc lập ngay trên thiết bị.
+                2. **Kết nối với Máy tính Quầy (Wi-Fi LAN):** Bắt cùng mạng Wi-Fi nội bộ -> chọn **`Kết nối Máy quầy (Wi-Fi)`** -> nhập IP & Mã PIN (hoặc quét mã QR của máy quầy) để gọi món tại bàn và đồng bộ hóa đơn tức thì.
             """.trimIndent(),
-            quickAction = AiQuickAction("OPEN_DOWNLOAD_ANDROID", "🤖 Mở trang tải Android", ""),
+            quickAction = AiQuickAction("OPEN_DOWNLOAD_CURRENT", "🌐 Kiểm tra phiên bản trên Store", ""),
             extraQuickActions = listOf(
-                AiQuickAction("OPEN_DOWNLOAD_IOS", "🍎 Mở trang tải iPhone/iOS", ""),
-                AiQuickAction("DIALOG_QR_KET_NOI", "📲 Bật QR kết nối Điện thoại", "")
+                AiQuickAction("DIALOG_APP_UPDATE", "🔄 Phiên bản & Cập nhật", ""),
+                AiQuickAction("NAV_CAI_DAT", "⚙️ Mở Cài đặt Kết nối", "CAI_DAT")
             )
         ),
         PosKnowledgeEntry(
             id = "KB_TAI_PHAN_MEM",
-            category = "Tải phần mềm & Cập nhật",
-            title = "Trang Web tải bộ cài phần mềm theo từng phiên bản (Windows / Android / iOS)",
+            category = "Phiên bản & Cập nhật",
+            title = "Kiểm tra Phiên bản mới nhất & Trang cập nhật chính thức",
             sampleQuestions = listOf(
-                "Tôi muốn tải phần mềm",
-                "Link tải phần mềm ở đâu?",
-                "Trang web tải bộ cài đặt cho máy tính Windows là gì?"
+                "Kiểm tra bản cập nhật mới ở đâu?",
+                "Ứng dụng đã là phiên bản mới nhất chưa?",
+                "Mở trang cập nhật chính thức trên Store làm sao?"
             ),
             phraseKeywords = listOf(
                 "tai phan mem", "toi muon tai phan mem", "muon tai phan mem",
@@ -481,17 +481,13 @@ object PosAiKnowledgeCatalog {
                 "download phan mem", "tai bo cai", "bo cai dat", "tai ung dung"
             ),
             answerMarkdown = """
-                ⬇️ **Tải phần mềm KitSoft POS đúng theo thiết bị đang dùng:**
-                • **Máy tính Windows:** Tải & cập nhật qua trang web **Microsoft Store** (hoặc link AppInstaller cấu hình trong phần Cập nhật).
-                • **Điện thoại Android:** Tải qua trang web **Google Play** (hoặc link APK cấu hình sẵn).
-                • **iPhone / iPad (iOS):** Tải qua **Apple App Store**.
-                Bấm trực tiếp các nút bên dưới để mở đúng trang web tải về hoặc cấu hình đường dẫn Store của quán.
+                🔄 **Kiểm tra & Cập nhật Bán Lẹ POS chính thức:**
+                • Bấm nút bên dưới để kiểm tra phiên bản mới nhất trên kênh Store chính thức của thiết bị đang sử dụng.
+                • Toàn bộ dữ liệu hóa đơn và danh mục lưu cục bộ trong SQLite vẫn được giữ nguyên an toàn sau khi cập nhật phiên bản mới.
             """.trimIndent(),
-            quickAction = AiQuickAction("OPEN_DOWNLOAD_CURRENT", "🌐 Mở trang tải phiên bản này", ""),
+            quickAction = AiQuickAction("OPEN_DOWNLOAD_CURRENT", "🌐 Mở trang Store chính thức", ""),
             extraQuickActions = listOf(
-                AiQuickAction("OPEN_DOWNLOAD_WINDOWS", "🪟 Mở trang tải Windows", ""),
-                AiQuickAction("OPEN_DOWNLOAD_ANDROID", "🤖 Mở trang tải Android", ""),
-                AiQuickAction("DIALOG_APP_UPDATE", "⚙️ Kiểm tra / Gắn link Store", "")
+                AiQuickAction("DIALOG_APP_UPDATE", "🔄 Kiểm tra bản cập nhật mới", "")
             )
         ),
         PosKnowledgeEntry(

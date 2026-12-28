@@ -123,7 +123,7 @@ fun ChiBanHangScreen(
     var searchKey by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("TAT_CA") }
     var paymentMethod by remember { mutableStateOf("TIEN_MAT") }
-    var selectedKmId by remember { mutableStateOf(0L) }
+    var selectedKmIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var isProcessing by remember { mutableStateOf(false) }
     var daChotTinhTien by remember(walkInSan?.idBan, isSellingOpen) {
         mutableStateOf(isSellingOpen && walkInSan?.daChotTinhTien == 1)
@@ -151,6 +151,10 @@ fun ChiBanHangScreen(
     var phoneSaleTab by remember { mutableStateOf(if (repository.chiBanHangCart.value.isNotEmpty()) 1 else 0) } // 0: Chọn món | 1: Hóa đơn
     var activePrintReceipt by remember { mutableStateOf<ReceiptData?>(null) }
     var activePrintCopies by remember { mutableStateOf(1) }
+    var showClearAllConfirmDialog by remember { mutableStateOf(false) }
+    var pendingTamTinhConfirmReceipt by remember { mutableStateOf<ReceiptData?>(null) }
+    var pendingTamTinhTargetBan by remember { mutableStateOf<D_FOOD_BAN?>(null) }
+    var pendingTamTinhTotal by remember { mutableStateOf(0L) }
 
     // Trạng thái Micro thu âm liên tục gọi món Tiếng Việt
     val voiceState by VoiceOrderPlatform.stateFlow.collectAsState()
@@ -281,13 +285,23 @@ fun ChiBanHangScreen(
         }
     }
 
-    val activePromos = remember(khuyenMaiList) { khuyenMaiList.filter { it.isApDungHomNay() } }
-    val selectedPromo = remember(activePromos, selectedKmId) { activePromos.firstOrNull { it.idKm == selectedKmId } }
-    val previewKmLines = remember(selectedPromo, selectedEntries) {
-        selectedPromo?.tachDongKhuyenMaiTuMonChon(selectedEntries) ?: emptyList()
+    val activePromos = remember(khuyenMaiList, selectedKmIds) {
+        khuyenMaiList.filter { it.isApDungHomNay() || it.idKm in selectedKmIds }
     }
-    val discountMoney = remember(previewKmLines, subtotalMoney) {
-        previewKmLines.sumOf { -it.thanhTien }.coerceIn(0L, subtotalMoney)
+    val selectedPromos = remember(activePromos, selectedKmIds) {
+        selectedKmIds.mapNotNull { id -> activePromos.firstOrNull { it.idKm == id } }
+    }
+    val stackedPromoCalc = remember(selectedPromos, selectedEntries, subtotalMoney) {
+        computeStackedPromosFromMonChon(
+            selectedPromos = selectedPromos,
+            items = selectedEntries,
+            tongTruocGiam = subtotalMoney
+        )
+    }
+    val previewKmLines = stackedPromoCalc.allLines
+    val discountMoney = stackedPromoCalc.tongGiam.coerceIn(0L, subtotalMoney)
+    val selectedPromosLabel = remember(stackedPromoCalc, selectedPromos) {
+        stackedPromoCalc.combinedLabel.ifBlank { selectedPromos.joinToString(" + ") { it.tenKm } }
     }
     val finalTotalMoney = (subtotalMoney - discountMoney).coerceAtLeast(0L)
 
@@ -468,7 +482,7 @@ fun ChiBanHangScreen(
                     res.getOrNull()?.let { repository.setChiBanHangDraftHdonId(it) }
                     daChotTinhTien = false
                     serverItems = emptyList()
-                    selectedKmId = 0L
+                    selectedKmIds = emptyList()
                     if (!silentFlash) {
                         onShowFlash("ĐÃ MỞ BÁN", "Sẵn sàng lên đơn cho '${targetBan.tenBan}'!")
                     }
@@ -495,7 +509,7 @@ fun ChiBanHangScreen(
                 if (res.isSuccess) {
                     daChotTinhTien = false
                     serverItems = emptyList()
-                    selectedKmId = 0L
+                    selectedKmIds = emptyList()
                     onShowFlash("ĐÃ ĐÓNG LƯỢT BÁN", "Đã đóng lượt bán của '${targetBan.tenBan}'.")
                 } else {
                     onShowFlash("KHÔNG THỂ ĐÓNG", res.exceptionOrNull()?.message ?: "Có lỗi xảy ra!")
@@ -643,7 +657,7 @@ fun ChiBanHangScreen(
         val previewEntriesSnapshot = selectedEntries.toList()
         val previewSubtotal = subtotalMoney
         val previewDiscount = discountMoney
-        val previewKmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else ""
+        val previewKmName = if (discountMoney > 0L) selectedPromosLabel else ""
         val previewTotal = finalTotalMoney
         val previewMethod = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt"
         val cashier = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: ""
@@ -666,8 +680,8 @@ fun ChiBanHangScreen(
                     onShowFlash("LỖI LƯU ĐƠN", saveRes.exceptionOrNull()?.message ?: "Không thể lưu chi tiết món!")
                     return@launch
                 }
-                if (selectedKmId > 0L) {
-                    val kmRes = repository.apKhuyenMaiChoBan(targetBan.idBan, selectedKmId)
+                if (selectedKmIds.isNotEmpty()) {
+                    val kmRes = repository.apNhieuKhuyenMaiChoBan(targetBan.idBan, selectedKmIds)
                     if (kmRes.isFailure) {
                         onShowFlash("LỖI KHUYẾN MÃI", kmRes.exceptionOrNull()?.message ?: "Không thể áp dụng khuyến mãi!")
                         return@launch
@@ -675,42 +689,32 @@ fun ChiBanHangScreen(
                 } else if (serverItems.any { it.isKhuyenMaiLine }) {
                     repository.huyKhuyenMaiBan(targetBan.idBan)
                 }
-                val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
-                val shouldOpenLocalPrint = if (isMayQuayClient) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
-                val chotRes = repository.chotTinhTien(targetBan.idBan)
-                if (chotRes.isSuccess) {
-                    syncFromServerDetail(targetBan.idBan)
-                    daChotTinhTien = true
-                    if (openPayImmediately) {
+                if (openPayImmediately) {
+                    val chotRes = repository.chotTinhTien(targetBan.idBan)
+                    if (chotRes.isSuccess) {
+                        syncFromServerDetail(targetBan.idBan)
+                        daChotTinhTien = true
                         confirmPayError = null
                         khachDuaStr = ""
                         showConfirmPayDialog = true
                     } else {
-                        val tinhTienCopies = if (ShopPreferences.usePrinter && shouldOpenLocalPrint) ShopPreferences.printCopiesTinhTien else 0
-                        if (tinhTienCopies > 0) {
-                            activePrintCopies = tinhTienCopies
-                            activePrintReceipt = buildChiBanHangReceipt(
-                                daThuTien = false,
-                                tableName = targetBan.tenBan.ifBlank { "Khách vãng lai" },
-                                entries = previewEntriesSnapshot,
-                                subtotal = previewSubtotal,
-                                discount = previewDiscount,
-                                kmName = previewKmName,
-                                total = previewTotal,
-                                methodLabel = previewMethod,
-                                cashierName = cashier
-                            )
-                        }
-                        onShowFlash(
-                            "ĐÃ TẠM TÍNH • ${formatMoney(previewTotal)}",
-                            if (isMayQuayClient && !shouldOpenLocalPrint)
-                                "Đã gửi lệnh Tạm tính về Máy chủ (${targetBan.tenBan})"
-                            else
-                                "Đã hoàn tất Bước 1 Tạm tính — tiếp theo bấm 'Thu tiền' (Bước 2)"
-                        )
+                        onShowFlash("LỖI TẠM TÍNH", chotRes.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!")
                     }
                 } else {
-                    onShowFlash("LỖI TẠM TÍNH", chotRes.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!")
+                    // Bước 1: Mở dialog xem trước hóa đơn để chọn số lượng phiếu in rồi bấm Tạm tính
+                    pendingTamTinhTargetBan = targetBan
+                    pendingTamTinhTotal = previewTotal
+                    pendingTamTinhConfirmReceipt = buildChiBanHangReceipt(
+                        daThuTien = false,
+                        tableName = targetBan.tenBan.ifBlank { "Khách vãng lai" },
+                        entries = previewEntriesSnapshot,
+                        subtotal = previewSubtotal,
+                        discount = previewDiscount,
+                        kmName = previewKmName,
+                        total = previewTotal,
+                        methodLabel = previewMethod,
+                        cashierName = cashier
+                    )
                 }
             } finally {
                 isProcessing = false
@@ -755,8 +759,8 @@ fun ChiBanHangScreen(
         val paidSubtotalSnapshot = subtotalMoney
         val paidTotalSnapshot = finalTotalMoney
         val appliedDiscount = discountMoney
-        val appliedKmId = if (discountMoney > 0L && selectedPromo != null) selectedPromo.idKm else 0L
-        val appliedKmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else ""
+        val appliedKmId = if (discountMoney > 0L) (stackedPromoCalc.appliedIds.firstOrNull() ?: selectedKmIds.firstOrNull() ?: 0L) else 0L
+        val appliedKmName = if (discountMoney > 0L) selectedPromosLabel else ""
         val methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt"
         val rawCustomerPaid = khachDuaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
         val paidReceiptSnapshot = buildChiBanHangReceipt(
@@ -789,6 +793,9 @@ fun ChiBanHangScreen(
                         confirmPayError = saveRes.exceptionOrNull()?.message ?: "Không thể lưu danh sách món!"
                         return@launch
                     }
+                    if (selectedKmIds.isNotEmpty()) {
+                        repository.apNhieuKhuyenMaiChoBan(targetBan.idBan, selectedKmIds)
+                    }
                     repository.chotTinhTien(targetBan.idBan)
                 }
                 val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
@@ -804,13 +811,14 @@ fun ChiBanHangScreen(
                     },
                     giamGia = appliedDiscount,
                     tenKhuyenMai = appliedKmName,
-                    idKm = appliedKmId
+                    idKm = appliedKmId,
+                    tienKhachDua = if (paymentMethod == "TIEN_MAT" && rawCustomerPaid > 0L) rawCustomerPaid else 0L
                 )
                 if (payRes.isSuccess) {
                     showConfirmPayDialog = false
                     daChotTinhTien = false
                     serverItems = emptyList()
-                    selectedKmId = 0L
+                    selectedKmIds = emptyList()
                     voiceLogs = emptyList()
                     lastVoiceOrderedMonId = null
                     repository.updateChiBanHangCart(emptyMap())
@@ -858,16 +866,9 @@ fun ChiBanHangScreen(
                 }
 
                 if (parsed.isClearCartCommand) {
-                    if (currentlyOpen && !daChotTinhTien) {
-                        selectedKmId = 0L
-                        lastVoiceOrderedMonId = null
-                        repository.updateChiBanHangCart(emptyMap())
-                        val chip = VoiceOrderLogChip(
-                            id = voiceChipSeq++,
-                            text = "🗑️ Đã xóa toàn bộ món nháp"
-                        )
-                        voiceLogs = (listOf(chip) + voiceLogs).take(12)
-                        onShowFlash("🎙️ ĐÃ XÓA GIỎ HÀNG", "Đã làm trống các món nháp theo lệnh giọng nói.")
+                    if (currentlyOpen && !daChotTinhTien && selectedEntries.isNotEmpty()) {
+                        showClearAllConfirmDialog = true
+                        onShowFlash("⚠️ XÁC NHẬN XÓA HẾT", "Vui lòng xác nhận trên hộp thoại để xóa toàn bộ món trong đơn.")
                     } else if (daChotTinhTien) {
                         onShowFlash("ĐƠN ĐÃ TÍNH TIỀN", "Đơn đã chốt Tính tiền, vui lòng bấm [Hủy] trên từng món nếu cần hủy.")
                     }
@@ -1725,8 +1726,10 @@ fun ChiBanHangScreen(
                     discountMoney = discountMoney,
                     finalTotalMoney = finalTotalMoney,
                     activePromos = activePromos,
-                    selectedKmId = selectedKmId,
-                    onSelectPromo = { selectedKmId = it },
+                    selectedKmIds = selectedKmIds,
+                    onSelectPromos = { selectedKmIds = it },
+                    repository = repository,
+                    menuList = menuList,
                     paymentMethod = paymentMethod,
                     onSelectPaymentMethod = { paymentMethod = it },
                     isProcessing = isProcessing,
@@ -1755,9 +1758,8 @@ fun ChiBanHangScreen(
                         }
                     },
                     onClearCart = {
-                        if (!daChotTinhTien) {
-                            selectedKmId = 0L
-                            repository.updateChiBanHangCart(emptyMap())
+                        if (!daChotTinhTien && totalQty > 0) {
+                            showClearAllConfirmDialog = true
                         }
                     },
                     onRequestChotTinhTien = { executeChotTinhTien(false) },
@@ -1771,7 +1773,7 @@ fun ChiBanHangScreen(
                             entries = selectedEntries.toList(),
                             subtotal = subtotalMoney,
                             discount = discountMoney,
-                            kmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else "",
+                            kmName = if (discountMoney > 0L) selectedPromosLabel else "",
                             total = finalTotalMoney,
                             methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
                             cashierName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: ""
@@ -1925,7 +1927,7 @@ fun ChiBanHangScreen(
                                                 entries = selectedEntries.toList(),
                                                 subtotal = subtotalMoney,
                                                 discount = discountMoney,
-                                                kmName = if (discountMoney > 0L) (selectedPromo?.tenKm ?: "") else "",
+                                                kmName = if (discountMoney > 0L) selectedPromosLabel else "",
                                                 total = finalTotalMoney,
                                                 methodLabel = if (paymentMethod == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt",
                                                 cashierName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: ""
@@ -1995,8 +1997,8 @@ fun ChiBanHangScreen(
     if (showConfirmPayDialog) {
         val khachDua = khachDuaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
         val tienThoi = (khachDua - finalTotalMoney).coerceAtLeast(0L)
+        val isCashShort = paymentMethod == "TIEN_MAT" && khachDua > 0L && finalTotalMoney > 0L && khachDua < finalTotalMoney
         val collectorName = currentUser?.tenNhanVien ?: currentUser?.tenDangNhap ?: "Nhân viên"
-        val smartCashSuggestions = remember(khachDuaStr) { buildSmartPriceCompletions(khachDuaStr) }
         val maxPayDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp)
         var isPayAmountConfirmed by remember(finalTotalMoney) { mutableStateOf(false) }
 
@@ -2008,8 +2010,8 @@ fun ChiBanHangScreen(
                 modifier = Modifier
                     .systemBarsPadding()
                     .imePadding()
-                    .fillMaxWidth(0.95f)
-                    .widthIn(max = 500.dp)
+                    .widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth)
+                    .fillMaxWidth(PosDialogSize.STANDARD.widthFraction)
                     .heightIn(max = maxPayDialogHeight),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -2109,15 +2111,20 @@ fun ChiBanHangScreen(
                             }
                         }
 
-                        if (activePromos.isNotEmpty() || selectedKmId > 0L) {
+                        if (activePromos.isNotEmpty() || selectedKmIds.isNotEmpty()) {
                             com.kitsoft.quanlysan.ui.components.KhuyenMaiPickerButton(
                                 activePromos = activePromos,
-                                selectedKmId = selectedKmId,
+                                selectedKmIds = selectedKmIds,
                                 subtotalBeforePromo = subtotalMoney,
                                 currentDiscountMoney = discountMoney,
-                                appliedKmLabel = selectedPromo?.tenKm.orEmpty(),
+                                appliedKmLabel = selectedPromosLabel,
+                                repository = repository,
+                                menuList = menuList,
                                 previewDiscountForPromo = { km -> km.tinhTienGiam(selectedEntries, subtotalMoney) },
-                                onSelectPromo = { selectedKmId = it }
+                                previewStacked = { promos ->
+                                    computeStackedPromosFromMonChon(promos, selectedEntries, subtotalMoney)
+                                },
+                                onSelectPromos = { selectedKmIds = it }
                             )
                         }
 
@@ -2136,52 +2143,12 @@ fun ChiBanHangScreen(
                             )
                         }
 
-                        if (paymentMethod == "TIEN_MAT") {
-                            OutlinedTextField(
-                                value = khachDuaStr,
-                                onValueChange = { khachDuaStr = it.filter { c -> c.isDigit() }.take(10) },
-                                visualTransformation = MoneyThousandVisualTransformation,
-                                label = { Text("Tiền khách đưa (tùy chọn tính thối)", fontSize = 12.sp) },
-                                placeholder = { Text("VD: 100.000") },
-                                suffix = { Text("đ", fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                        if (paymentMethod == "TIEN_MAT" && finalTotalMoney > 0L) {
+                            com.kitsoft.quanlysan.ui.components.CashTenderPanel(
+                                amountDue = finalTotalMoney,
+                                khachDuaRaw = khachDuaStr,
+                                onKhachDuaChange = { khachDuaStr = it }
                             )
-                            if (smartCashSuggestions.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    smartCashSuggestions.forEach { suggested ->
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = PosColors.EmeraldBg,
-                                            border = BorderStroke(1.dp, PosColors.Emerald),
-                                            modifier = Modifier.clickable { khachDuaStr = suggested.toString() }
-                                        ) {
-                                            Text(
-                                                text = formatMoneyDots(suggested),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PosColors.EmeraldDark,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (khachDua > 0L) {
-                                Text(
-                                    text = if (khachDua >= finalTotalMoney) "Tiền thối lại: ${formatMoney(tienThoi)}"
-                                    else "Còn thiếu: ${formatMoney(finalTotalMoney - khachDua)}",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (khachDua >= finalTotalMoney) PosColors.EmeraldDark else PosColors.Rose
-                                )
-                            }
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -2253,7 +2220,7 @@ fun ChiBanHangScreen(
                                 Text(formatMoney(subtotalMoney), fontSize = 12.5.sp)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Khuyến mãi (${selectedPromo?.tenKm.orEmpty()}):", fontSize = 12.5.sp, color = PosColors.Amber)
+                                Text("Khuyến mãi ($selectedPromosLabel):", fontSize = 12.5.sp, color = PosColors.Amber)
                                 Text("-${formatMoney(discountMoney)}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PosColors.Amber)
                             }
                         }
@@ -2268,10 +2235,18 @@ fun ChiBanHangScreen(
                         }
 
                         Surface(
-                            onClick = { isPayAmountConfirmed = !isPayAmountConfirmed },
+                            onClick = { if (!isCashShort) isPayAmountConfirmed = !isPayAmountConfirmed },
                             shape = RoundedCornerShape(11.dp),
-                            color = if (isPayAmountConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-                            border = BorderStroke(1.3.dp, if (isPayAmountConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.6f)),
+                            color = when {
+                                isCashShort -> PosColors.RoseBg
+                                isPayAmountConfirmed -> PosColors.CrimsonLight
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
+                            },
+                            border = BorderStroke(1.3.dp, when {
+                                isCashShort -> PosColors.Rose
+                                isPayAmountConfirmed -> PosColors.Crimson
+                                else -> PosColors.Amber.copy(alpha = 0.6f)
+                            }),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -2280,8 +2255,9 @@ fun ChiBanHangScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Checkbox(
-                                    checked = isPayAmountConfirmed,
-                                    onCheckedChange = { isPayAmountConfirmed = it },
+                                    checked = isPayAmountConfirmed && !isCashShort,
+                                    enabled = !isCashShort,
+                                    onCheckedChange = { if (!isCashShort) isPayAmountConfirmed = it },
                                     colors = CheckboxDefaults.colors(
                                         checkedColor = PosColors.Crimson,
                                         uncheckedColor = PosColors.Slate
@@ -2292,12 +2268,20 @@ fun ChiBanHangScreen(
                                         text = "Xác nhận thu đủ ${formatMoney(finalTotalMoney)}",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (isPayAmountConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
+                                        color = when {
+                                            isCashShort -> PosColors.Rose
+                                            isPayAmountConfirmed -> PosColors.Crimson
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
                                     Text(
-                                        text = "Thao tác quan trọng: tích dấu check để mở khóa nút Thu tiền",
+                                        text = if (isCashShort) {
+                                            "Tiền khách đưa chưa đủ (còn thiếu ${formatMoney(finalTotalMoney - khachDua)})!"
+                                        } else {
+                                            "Tích dấu check để mở khóa nút Thu tiền"
+                                        },
                                         fontSize = 11.sp,
-                                        color = if (isPayAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
+                                        color = if (isCashShort) PosColors.Rose else if (isPayAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
                                     )
                                 }
                             }
@@ -2328,7 +2312,7 @@ fun ChiBanHangScreen(
                         }
                         Button(
                             onClick = { executeCollectPayment() },
-                            enabled = !isProcessing && isPayAmountConfirmed,
+                            enabled = !isProcessing && isPayAmountConfirmed && !isCashShort,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = PosColors.Crimson),
                             modifier = Modifier.weight(1.35f).height(44.dp)
@@ -2428,6 +2412,102 @@ fun ChiBanHangScreen(
                     } else {
                         onShowFlash("ĐÃ THÊM MÓN", "Món '$tenMon' đã sẵn sàng để bán!")
                     }
+                }
+            }
+        )
+    }
+
+    if (pendingTamTinhConfirmReceipt != null) {
+        val previewRec = pendingTamTinhConfirmReceipt!!
+        val targetBanForConfirm = pendingTamTinhTargetBan ?: walkInSan
+        val previewTotalForFlash = pendingTamTinhTotal
+        val initialTamTinhCopies = if (ShopPreferences.usePrinter) ShopPreferences.printCopiesTinhTien else 0
+        DialogInPhieuPos58(
+            receipt = previewRec,
+            initialCopies = initialTamTinhCopies,
+            isTamTinhConfirmMode = true,
+            hostAutoPrintsOnConfirm = true,
+            onConfirmTamTinh = { selectedCopies, printOnHost ->
+                val targetBan = targetBanForConfirm
+                    ?: return@DialogInPhieuPos58 Result.failure(Exception("Không xác định được phiên bán hàng!"))
+                val chotRes = repository.chotTinhTien(
+                    idBan = targetBan.idBan,
+                    printCopiesOverride = selectedCopies,
+                    skipHostAutoPrint = !printOnHost || selectedCopies <= 0
+                )
+                if (chotRes.isSuccess) {
+                    syncFromServerDetail(targetBan.idBan)
+                    daChotTinhTien = true
+                    val isMayQuayClient = AppConfig.serverType == ServerType.MAY_QUAY
+                    onShowFlash(
+                        "ĐÃ TẠM TÍNH • ${formatMoney(previewTotalForFlash)}",
+                        if (isMayQuayClient && printOnHost && selectedCopies > 0)
+                            "Đã gửi lệnh Tạm tính & in $selectedCopies phiếu về Máy chủ (${targetBan.tenBan})"
+                        else
+                            "Đã hoàn tất Bước 1 Tạm tính — tiếp theo bấm 'Thu tiền' (Bước 2)"
+                    )
+                    Result.success(previewRec)
+                } else {
+                    Result.failure(chotRes.exceptionOrNull() ?: Exception("Không thể tạm tính hóa đơn!"))
+                }
+            },
+            onDismissRequest = {
+                pendingTamTinhConfirmReceipt = null
+                pendingTamTinhTargetBan = null
+            }
+        )
+    }
+
+    if (showClearAllConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteSweep,
+                    contentDescription = null,
+                    tint = PosColors.Rose,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Xóa tất cả món trong đơn?",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Bạn có chắc chắn muốn xóa toàn bộ $totalQty phần món (${formatMoney(subtotalMoney)}) đang chọn trong đơn hiện tại?",
+                    fontSize = 13.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllConfirmDialog = false
+                        if (!daChotTinhTien) {
+                            selectedKmIds = emptyList()
+                            lastVoiceOrderedMonId = null
+                            repository.updateChiBanHangCart(emptyMap())
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PosColors.Rose,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(9.dp)
+                ) {
+                    Text("Xóa tất cả", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showClearAllConfirmDialog = false },
+                    shape = RoundedCornerShape(9.dp)
+                ) {
+                    Text("Hủy", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         )
@@ -2648,7 +2728,7 @@ fun ChiBanHangScreen(
                         if (res.isSuccess) {
                             daChotTinhTien = false
                             serverItems = emptyList()
-                            selectedKmId = 0L
+                            selectedKmIds = emptyList()
                             repository.updateChiBanHangCart(emptyMap())
                             onShowFlash("ĐÃ ĐÓNG HÓA ĐƠN", "Đã đóng hóa đơn trống của '${targetBan.tenBan}' (không đưa vào doanh thu).")
                         } else {
@@ -2709,108 +2789,27 @@ fun ChiBanHangScreen(
     }
 
     if (showNeedOpenSaleWarningDialog) {
-        Dialog(
-            onDismissRequest = { showNeedOpenSaleWarningDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            PosCard(
-                elevation = 6.dp,
-                borderColor = PosColors.Amber.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .systemBarsPadding()
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 420.dp)
-                    .heightIn(max = (windowInfo.heightDp * 0.95f).coerceAtLeast(240.dp))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = PosColors.AmberBg,
-                        border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = PosColors.Amber,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "Chưa mở đơn bán!",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = PosColors.TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Text(
-                        text = "Bạn chưa mở bán (chưa tạo hóa đơn) nên không thể chọn món.\nVui lòng bấm 'Mở bán' trước để bắt đầu gọi món.",
-                        fontSize = 13.5.sp,
-                        color = PosColors.TextSecondary,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { showNeedOpenSaleWarningDialog = false },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, PosColors.Border),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text(
-                                text = "Đóng",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = PosColors.TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        if (canOpenAndOrder) {
-                            Button(
-                                onClick = {
-                                    showNeedOpenSaleWarningDialog = false
-                                    startOpeningSale()
-                                },
-                                enabled = !isOpeningSaleInFlight && !isProcessing,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = PosColors.Primary,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier.weight(1.3f).height(42.dp)
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Mở bán ngay",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
+        PosAlertDialog(
+            title = "Chưa mở đơn bán!",
+            icon = Icons.Default.Lock,
+            accentColor = PosColors.Amber,
+            size = PosDialogSize.COMPACT,
+            message = "Bạn chưa mở bán (chưa tạo hóa đơn) nên không thể chọn món. Vui lòng bấm 'Mở bán' trước để bắt đầu gọi món.",
+            confirmText = if (canOpenAndOrder) "Mở bán ngay" else null,
+            confirmIcon = Icons.Default.PlayArrow,
+            confirmEnabled = !isOpeningSaleInFlight && !isProcessing,
+            dismissText = "Đóng",
+            isBusy = isOpeningSaleInFlight,
+            listener = object : PosDialogListener {
+                override fun onConfirm() {
+                    showNeedOpenSaleWarningDialog = false
+                    startOpeningSale()
+                }
+                override fun onDismiss() {
+                    showNeedOpenSaleWarningDialog = false
                 }
             }
-        }
+        )
     }
 }
 
@@ -3112,8 +3111,10 @@ private fun ChiBanHangSelectedTablePane(
     discountMoney: Long,
     finalTotalMoney: Long,
     activePromos: List<D_KHUYEN_MAI>,
-    selectedKmId: Long,
-    onSelectPromo: (Long) -> Unit,
+    selectedKmIds: List<Long>,
+    onSelectPromos: (List<Long>) -> Unit,
+    repository: SanRepository? = null,
+    menuList: List<D_FOOD_MON> = emptyList(),
     paymentMethod: String,
     onSelectPaymentMethod: (String) -> Unit,
     isProcessing: Boolean,
@@ -3608,18 +3609,23 @@ private fun ChiBanHangSelectedTablePane(
                 }
             }
 
-            if ((activePromos.isNotEmpty() || selectedKmId > 0L) && selectedEntries.isNotEmpty()) {
-                val appliedKmName = remember(activePromos, selectedKmId) {
-                    activePromos.firstOrNull { it.idKm == selectedKmId }?.tenKm.orEmpty()
+            if ((activePromos.isNotEmpty() || selectedKmIds.isNotEmpty()) && selectedEntries.isNotEmpty()) {
+                val appliedKmName = remember(activePromos, selectedKmIds) {
+                    selectedKmIds.mapNotNull { id -> activePromos.firstOrNull { it.idKm == id }?.tenKm }.joinToString(" + ")
                 }
                 com.kitsoft.quanlysan.ui.components.KhuyenMaiPickerButton(
                     activePromos = activePromos,
-                    selectedKmId = selectedKmId,
+                    selectedKmIds = selectedKmIds,
                     subtotalBeforePromo = subtotalMoney,
                     currentDiscountMoney = discountMoney,
                     appliedKmLabel = appliedKmName,
+                    repository = repository,
+                    menuList = menuList,
                     previewDiscountForPromo = { km -> km.tinhTienGiam(selectedEntries, subtotalMoney) },
-                    onSelectPromo = onSelectPromo
+                    previewStacked = { promos ->
+                        computeStackedPromosFromMonChon(promos, selectedEntries, subtotalMoney)
+                    },
+                    onSelectPromos = onSelectPromos
                 )
             }
 

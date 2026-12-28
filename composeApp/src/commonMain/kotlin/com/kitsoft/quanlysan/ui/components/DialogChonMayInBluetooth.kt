@@ -239,7 +239,7 @@ fun DialogChonMayInBluetooth(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 480.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogHeight)
                 .dismissKeyboardOnUnhandledTap(),

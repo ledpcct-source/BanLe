@@ -690,7 +690,8 @@ class SanApiClient(
         donGia: Long,
         soLuong: Int,
         idBan: Long = 0L,
-        ghiChu: String = ""
+        ghiChu: String = "",
+        soLuongDouble: Double = soLuong.toDouble()
     ): Result<Boolean> {
         return runCatching {
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
@@ -713,7 +714,8 @@ class SanApiClient(
                     soLuong = soLuong,
                     idBan = targetBan,
                     ghiChu = ghiChu,
-                    actorUsername = actor?.tenDangNhap.orEmpty()
+                    actorUsername = actor?.tenDangNhap.orEmpty(),
+                    soLuongDouble = soLuongDouble
                 )
                 if (ok) PosChangeBus.bump(PosChangeBus.SCOPE_SAN, remote = false)
                 lastDebugResponse = "[SQLite themMon] Đã lưu '$tenFood' x$soLuong cho bàn $targetBan"
@@ -728,6 +730,7 @@ class SanApiClient(
                     put("dviTinh", dviTinh)
                     put("donGia", donGia)
                     put("soLuong", soLuong)
+                    put("soLuongDouble", soLuongDouble)
                     put("idBan", targetBan)
                     put("ghiChu", ghiChu)
                     put("actorUsername", actor?.tenDangNhap.orEmpty())
@@ -1679,7 +1682,11 @@ class SanApiClient(
         }
     }
 
-    suspend fun chotTinhTien(idBan: Long): Result<Boolean> {
+    suspend fun chotTinhTien(
+        idBan: Long,
+        printCopiesOverride: Int? = null,
+        skipHostAutoPrint: Boolean? = null
+    ): Result<Boolean> {
         return runCatching {
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
             if (!com.kitsoft.quanlysan.data.SessionManager.hasPermission(StaffPermission.TINH_TIEN) &&
@@ -1705,13 +1712,21 @@ class SanApiClient(
                         throw Exception("Có thao tác lưu tạm offline bị Máy quầy từ chối (${PosOutbox.lastFlushError}). Vui lòng kiểm tra lại đơn trước khi Tạm tính!")
                     }
                 }
-                val skipHostAutoPrint = com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&
-                    com.kitsoft.quanlysan.config.ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.LOCAL_BLUETOOTH
+                val safeCopies = printCopiesOverride?.coerceIn(0, 5)
+                val effectiveSkipHostPrint = when {
+                    skipHostAutoPrint != null -> skipHostAutoPrint
+                    safeCopies != null && safeCopies <= 0 -> true
+                    else -> com.kitsoft.quanlysan.config.ShopPreferences.hasChosenClientPrintTarget &&
+                        com.kitsoft.quanlysan.config.ShopPreferences.clientPrintTarget == com.kitsoft.quanlysan.printer.ClientPrintTarget.LOCAL_BLUETOOTH
+                }
                 val elem = PosLanClient.call("chotTinhTien", buildJsonObject {
                     put("idBan", idBan)
                     put("actorUsername", actor?.tenDangNhap.orEmpty())
                     put("actorName", actor?.tenNhanVien.orEmpty())
-                    put("skipHostAutoPrint", skipHostAutoPrint)
+                    put("skipHostAutoPrint", effectiveSkipHostPrint)
+                    if (safeCopies != null) {
+                        put("printCopies", safeCopies)
+                    }
                 })
                 return@runCatching elem.jsonPrimitive.booleanOrNull ?: true
             }
@@ -1915,10 +1930,14 @@ class SanApiClient(
         throw Exception("Chỉ hỗ trợ xóa món KM trên Máy chủ SQLite / Máy quầy!")
     }
 
-    suspend fun apKhuyenMaiChoBan(idBan: Long, idKm: Long): Result<ChiTietSanResponse> = runCatching {
+    suspend fun apKhuyenMaiChoBan(idBan: Long, idKm: Long): Result<ChiTietSanResponse> =
+        apNhieuKhuyenMaiChoBan(idBan, if (idKm > 0L) listOf(idKm) else emptyList())
+
+    suspend fun apNhieuKhuyenMaiChoBan(idBan: Long, idKms: List<Long>): Result<ChiTietSanResponse> = runCatching {
         val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser?.tenDangNhap.orEmpty()
+        val cleanIds = idKms.filter { it > 0L }.distinct()
         if (AppConfig.serverType == ServerType.SQLITE_LOCAL) {
-            val detail = LocalSqliteService.apKhuyenMaiChoBan(idBan, idKm, actor)
+            val detail = LocalSqliteService.apNhieuKhuyenMaiChoBan(idBan, cleanIds, actor)
             PosChangeBus.bump(PosChangeBus.SCOPE_SAN, remote = false)
             return@runCatching detail
         }
@@ -1926,7 +1945,8 @@ class SanApiClient(
             if (PosOutbox.count > 0) PosOutbox.flush()
             val elem = PosLanClient.call("apKhuyenMaiChoBan", buildJsonObject {
                 put("idBan", idBan)
-                put("idKm", idKm)
+                put("idKm", cleanIds.firstOrNull() ?: 0L)
+                put("idKms", buildJsonArray { cleanIds.forEach { add(JsonPrimitive(it)) } })
                 put("actorUsername", actor)
             })
             val detail = PosJson.decodeFromJsonElement(ChiTietSanResponseSerializer, elem)
@@ -2003,7 +2023,8 @@ class SanApiClient(
         ghiChu: String = "",
         giamGia: Long = 0L,
         tenKhuyenMai: String = "",
-        idKm: Long = 0L
+        idKm: Long = 0L,
+        tienKhachDua: Long = 0L
     ): Result<Boolean> {
         return runCatching {
             val actor = com.kitsoft.quanlysan.data.SessionManager.currentUser
@@ -2021,7 +2042,8 @@ class SanApiClient(
                     ghiChu = ghiChu,
                     giamGia = giamGia,
                     tenKhuyenMai = tenKhuyenMai,
-                    idKm = idKm
+                    idKm = idKm,
+                    tienKhachDua = tienKhachDua
                 )
                 if (ok) PosChangeBus.bump(PosChangeBus.SCOPE_ALL, remote = false)
                 lastDebugResponse = "[SQLite traSan] Đã lưu hóa đơn thanh toán và đóng bàn $idBan"
@@ -2051,6 +2073,7 @@ class SanApiClient(
                         put("giamGia", giamGia)
                         put("tenKhuyenMai", tenKhuyenMai)
                         put("idKm", idKm)
+                        put("tienKhachDua", tienKhachDua)
                         put("skipHostAutoPrint", skipHostAutoPrint)
                     }
                 ).jsonPrimitive.booleanOrNull ?: true

@@ -111,7 +111,7 @@ fun BackupSyncDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 540.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .padding(vertical = 12.dp),
             shape = RoundedCornerShape(20.dp),
@@ -205,7 +205,7 @@ fun BackupSyncDialog(
                                 onClick = {
                                     if (lockedByFree) {
                                         activeTab = BackupDialogTab.LOCAL_FILE
-                                        statusBanner = false to "🔒 Kết nối / Đồng bộ Máy chủ chỉ mở cho Phiên bản Pro. Bạn vẫn có thể Sao lưu & Khôi phục tệp trong máy miễn phí!"
+                                        statusBanner = false to "🔒 Vui lòng đăng nhập Tài khoản Cửa hàng để đồng bộ Máy chủ. Bạn vẫn có thể Sao lưu & Khôi phục tệp trong máy!"
                                     } else {
                                         activeTab = tab
                                         statusBanner = null

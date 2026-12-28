@@ -70,6 +70,7 @@ import com.kitsoft.quanlysan.ui.components.LanHostQrDialog
 import com.kitsoft.quanlysan.ui.components.LicenseActivationDialog
 import com.kitsoft.quanlysan.ui.components.LicenseStatusAndAdBanner
 import com.kitsoft.quanlysan.ui.components.PosChatbotPanel
+import com.kitsoft.quanlysan.ui.components.PosChatbotState
 import com.kitsoft.quanlysan.ui.components.ServerConfigDialog
 import com.kitsoft.quanlysan.ui.components.rememberPosChatbotState
 import com.kitsoft.quanlysan.license.LicenseManager
@@ -125,9 +126,9 @@ internal fun defaultTabDisplayLabel(
         DashboardTab.KHO_VAT_LIEU -> "Tồn kho"
         DashboardTab.NHAN_SU -> when {
             SessionManager.hasPermission(StaffPermission.QUAN_LY_NHAN_SU) ->
-                if (compact) "Nhân viên" else "Quản lý nhân viên"
+                if (compact) "Nhân viên" else "Nhân sự"
             canManageStaffOrThu ->
-                if (compact) "Thu NV" else "Quản lý thu NV"
+                "Thu NV"
             else ->
                 if (compact) "Sổ thu tôi" else "Sổ thu cá nhân"
         }
@@ -161,13 +162,16 @@ internal fun resolveTabDisplayLabel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    repository: SanRepository = remember { SanRepository() }
+    repository: SanRepository = remember { SanRepository() },
+    initialTab: DashboardTab = DashboardTab.SAN_BAI,
+    initialAiOpen: Boolean = false,
+    initialChatbotState: PosChatbotState? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val windowInfo = LocalWindowSizeInfo.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var currentTab by remember { mutableStateOf(DashboardTab.SAN_BAI) }
+    var currentTab by remember { mutableStateOf(initialTab) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val sans by repository.sanList.collectAsState()
@@ -196,9 +200,9 @@ fun DashboardScreen(
     var openStaffCreateSignal by remember { mutableStateOf(0) }
     var showLicenseDialog by remember { mutableStateOf(false) }
     var showAppUpdateDialog by remember { mutableStateOf(false) }
-    var showAiChatbotPanel by remember { mutableStateOf(false) }
+    var showAiChatbotPanel by remember { mutableStateOf(initialAiOpen) }
     var isFloorReorderActive by remember { mutableStateOf(false) }
-    val chatbotState = rememberPosChatbotState()
+    val chatbotState = initialChatbotState ?: rememberPosChatbotState()
     var overlayOrderSan by remember { mutableStateOf<SanModel?>(null) }
     var overlayThanhToanSan by remember { mutableStateOf<SanModel?>(null) }
     val currentOrdersMap by repository.currentOrders.collectAsState()
@@ -319,7 +323,7 @@ fun DashboardScreen(
             "DIALOG_QR_KET_NOI" -> {
                 if (!LicenseManager.currentStatus.canSelectServer) {
                     if (canManageSystem) selectTab(DashboardTab.CAI_DAT)
-                    triggerFlash("TÍNH NĂNG BẢN PRO", "Chọn & kết nối Máy chủ nằm trong Cài đặt và chỉ mở cho Phiên bản Pro!", "🔒")
+                    triggerFlash("TÀI KHOẢN CỬA HÀNG", "Vui lòng đăng nhập Tài khoản Cửa hàng trong Cài đặt để kết nối Máy chủ đồng bộ!", "🔒")
                 } else if (LanHostPlatform.canHostServer) {
                     showHostQrDialog = true
                 } else if (canManageSystem) {
@@ -372,11 +376,16 @@ fun DashboardScreen(
                 showLicenseDialog = true
             }
             "OPEN_DOWNLOAD_CURRENT", "OPEN_DOWNLOAD_WINDOWS", "OPEN_DOWNLOAD_ANDROID", "OPEN_DOWNLOAD_IOS" -> {
-                val targetPlat = when (act.actionId) {
-                    "OPEN_DOWNLOAD_WINDOWS" -> com.kitsoft.quanlysan.AppDistributionPlatform.WINDOWS
-                    "OPEN_DOWNLOAD_ANDROID" -> com.kitsoft.quanlysan.AppDistributionPlatform.ANDROID
-                    "OPEN_DOWNLOAD_IOS" -> com.kitsoft.quanlysan.AppDistributionPlatform.IOS
-                    else -> com.kitsoft.quanlysan.update.AppUpdateService.activePlatform
+                val activePlat = com.kitsoft.quanlysan.update.AppUpdateService.activePlatform
+                val targetPlat = if (activePlat == com.kitsoft.quanlysan.AppDistributionPlatform.IOS) {
+                    com.kitsoft.quanlysan.AppDistributionPlatform.IOS
+                } else {
+                    when (act.actionId) {
+                        "OPEN_DOWNLOAD_WINDOWS" -> com.kitsoft.quanlysan.AppDistributionPlatform.WINDOWS
+                        "OPEN_DOWNLOAD_ANDROID" -> com.kitsoft.quanlysan.AppDistributionPlatform.ANDROID
+                        "OPEN_DOWNLOAD_IOS" -> com.kitsoft.quanlysan.AppDistributionPlatform.IOS
+                        else -> activePlat
+                    }
                 }
                 val url = com.kitsoft.quanlysan.update.AppUpdateService.getDownloadWebUrl(targetPlat)
                 val opened = com.kitsoft.quanlysan.update.AppUpdatePlatform.openExternalUrl(url)
@@ -644,8 +653,8 @@ fun DashboardScreen(
                     ) {
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth(0.90f)
                                 .widthIn(max = 380.dp)
+                                .fillMaxWidth(0.90f)
                                 .fillMaxHeight()
                                 .swipeRightToDismiss(thresholdDp = 64.dp, onDismiss = { showAiChatbotPanel = false })
                         ) {
@@ -1097,9 +1106,10 @@ private fun DashboardMainBody(
                             Text(
                                 text = when {
                                     licSt.isClockTampered -> "Cảnh báo giờ"
-                                    !cloudAcc?.displayIdentifier.isNullOrBlank() -> cloudAcc!!.displayIdentifier
-                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "Bản quyền Pro"
-                                    licSt.isPaidActive -> "Pro • ${licSt.daysRemaining}N"
+                                    !cloudAcc?.displayIdentifier.isNullOrBlank() ->
+                                        AppConfig.maskSensitivePhoneForDisplay(cloudAcc!!.displayIdentifier)
+                                    licSt.effectivePlan == LicensePlan.LIFETIME -> "Tài khoản cửa hàng"
+                                    licSt.isPaidActive -> "Còn ${licSt.daysRemaining}N"
                                     else -> "Tài khoản"
                                 },
                                 fontSize = 11.5.sp,
@@ -1506,7 +1516,7 @@ private fun DesktopLeftSidebar(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Pro Edition • ${AppConfig.serverType.shortLabel}",
+                                    text = "Tài khoản Cửa hàng • ${AppConfig.serverType.shortLabel}",
                                     color = PosColors.TextMuted,
                                     fontSize = 11.sp,
                                     maxLines = 1,

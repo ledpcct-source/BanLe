@@ -81,6 +81,7 @@ import com.kitsoft.quanlysan.ui.components.formatPriceChipLabel
 import com.kitsoft.quanlysan.ui.design.FilterPill
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import com.kitsoft.quanlysan.ui.design.PosCard
+import com.kitsoft.quanlysan.ui.design.PosDialogSize
 import com.kitsoft.quanlysan.ui.design.StatusPill
 import com.kitsoft.quanlysan.ui.design.dismissKeyboardOnUnhandledTap
 import com.kitsoft.quanlysan.ui.design.smartphoneHorizontalScroll
@@ -559,6 +560,7 @@ fun BanHangDonScreen(
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showCloseEmptyInvoiceDialog by remember { mutableStateOf(false) }
     var showCheckoutDialog by remember { mutableStateOf(false) }
+    var pendingTamTinhPreviewReceipt by remember { mutableStateOf<ReceiptData?>(null) }
     var showTongHopDialog by remember { mutableStateOf(false) }
     var showLogoEditorDialog by remember { mutableStateOf(false) }
     var showProUpgradeDialog by remember { mutableStateOf(false) }
@@ -776,9 +778,12 @@ fun BanHangDonScreen(
     fun buildCurrentReceiptData(
         daThu: Boolean,
         methodCode: String = paymentMethod,
-        paperFormat: InvoicePaperFormat = ShopPreferences.invoicePaperFormat
+        paperFormat: InvoicePaperFormat = ShopPreferences.invoicePaperFormat,
+        tienKhachDua: Long = 0L
     ): ReceiptData {
         val methodLabel = if (methodCode == "CHUYEN_KHOAN") "Chuyển khoản" else "Tiền mặt"
+        val validPaid = if (daThu && methodCode == "TIEN_MAT" && tienKhachDua >= totalAmount && tienKhachDua > 0L) tienKhachDua else 0L
+        val validChange = if (validPaid > totalAmount) validPaid - totalAmount else 0L
         val cashier = SessionManager.currentUser?.tenNhanVien ?: SessionManager.currentUser?.tenDangNhap ?: ""
         return ReceiptData(
             tieuDe = "HÓA ĐƠN BÁN HÀNG",
@@ -806,6 +811,8 @@ fun BanHangDonScreen(
             tongTienMon = totalAmount,
             giamGia = 0L,
             tongCong = totalAmount,
+            tienKhachDua = validPaid,
+            tienThua = validChange,
             soTienBangChu = totalInWords,
             conPhaiThu = if (daThu) 0L else totalAmount,
             thuNgan = cashier,
@@ -823,7 +830,7 @@ fun BanHangDonScreen(
     /**
      * Ghi nhận Hóa đơn hiện tại vào cơ sở dữ liệu POS (hoa_don + chi_tiet_mon) để đưa vào Tổng hợp doanh thu & Báo cáo.
      */
-    suspend fun commitInvoiceToDatabase(methodCode: String): Result<Long> {
+    suspend fun commitInvoiceToDatabase(methodCode: String, tienKhachDua: Long = 0L): Result<Long> {
         if (!canCollectMoney) {
             return Result.failure(IllegalStateException("Tài khoản của bạn không có quyền Thu tiền / Lưu hóa đơn!"))
         }
@@ -872,7 +879,6 @@ fun BanHangDonScreen(
                 tgVao = ""
             ).getOrThrow()
 
-            val usedFoodIdsInThisInvoice = mutableSetOf<Long>()
             var adHocNegativeSeed = -1001L
             val defaultCategory = if (AppConfig.isShopMode) "Hàng hóa bán lẻ" else "Hàng bán"
             val defaultUnitFallback = if (AppConfig.isShopMode) "Cái" else "Phần"
@@ -881,19 +887,11 @@ fun BanHangDonScreen(
                 val cleanName = row.tenHang.trim().ifBlank { "Hàng hóa" }
                 val cleanUnit = row.dvt.trim().ifBlank { defaultUnitFallback }
                 val unitPrice = row.donGiaLong
-                val qtyDouble = row.effectiveQty.coerceAtLeast(1.0)
+                val qtyDouble = row.effectiveQty.coerceAtLeast(0.01)
                 val qtyInt = qtyDouble.roundToInt().coerceAtLeast(1)
-                // Nếu người dùng nhập số lượng lẻ (VD: 1.5 Kg), quy đổi đơn giá lưu kho tương đương hoặc giữ nguyên thành tiền chính xác
                 val isFractionalQty = kotlin.math.abs(qtyDouble - qtyInt.toDouble()) > 1e-4
-                val effectiveQtyInt = if (isFractionalQty) 1 else qtyInt
-                val effectiveUnitPrice = if (isFractionalQty) row.thanhTien else unitPrice
-                val effectiveDisplayName = if (isFractionalQty) {
-                    "$cleanName (${formatInvoiceQty(qtyDouble)} $cleanUnit)"
-                } else {
-                    cleanName
-                }
 
-                // Tự động liên kết hoặc thêm vào danh mục món để lần sau gõ / đọc Micro có sẵn ĐVT & Đơn giá
+                // Tự động liên kết hoặc thêm vào danh mục món để giữ đúng idFood, giá vốn & báo cáo XNT
                 val normName = cleanName.removeVietnameseAccents().lowercase()
                 var matchedMon = repository.menuList.value.firstOrNull {
                     it.idFood == row.idFood && it.tenFood.removeVietnameseAccents().lowercase() == normName
@@ -922,10 +920,10 @@ fun BanHangDonScreen(
                     RecentPriceHistory.recordPrice(unitPrice)
                 }
 
-                val candidateFoodId = matchedMon?.idFood ?: 0L
-                val lineFoodId = if (candidateFoodId > 0L && candidateFoodId !in usedFoodIdsInThisInvoice && !isFractionalQty) {
-                    usedFoodIdsInThisInvoice.add(candidateFoodId)
-                    candidateFoodId
+                // Luôn giữ idFood thật của danh mục món (kể cả dòng trùng tên hay số lượng lẻ 1.5)
+                // để không làm mất gia_von_luc_ban và không biến mất khỏi báo cáo XNT!
+                val lineFoodId = if (matchedMon != null && matchedMon.idFood > 0L) {
+                    matchedMon.idFood
                 } else {
                     val neg = adHocNegativeSeed
                     adHocNegativeSeed -= 1L
@@ -935,11 +933,12 @@ fun BanHangDonScreen(
                 repository.apiClient.themMon(
                     idHdon = hdonId,
                     idFood = lineFoodId,
-                    tenFood = effectiveDisplayName,
+                    tenFood = cleanName,
                     dviTinh = cleanUnit,
-                    donGia = effectiveUnitPrice,
-                    soLuong = effectiveQtyInt,
-                    idBan = walkInBan.idBan
+                    donGia = unitPrice,
+                    soLuong = qtyInt,
+                    idBan = walkInBan.idBan,
+                    soLuongDouble = qtyDouble
                 ).getOrThrow()
             }
 
@@ -955,7 +954,8 @@ fun BanHangDonScreen(
             repository.thanhToanAnToan(
                 idBan = walkInBan.idBan,
                 hinhThuc = methodCode,
-                ghiChu = noteSummary
+                ghiChu = noteSummary,
+                tienKhachDua = if (methodCode == "TIEN_MAT" && tienKhachDua > 0L) tienKhachDua else 0L
             ).getOrThrow()
 
             val cleanSavedSoHd = soHoaDon.trim().ifBlank { nextSequenceCode() }
@@ -1436,21 +1436,12 @@ fun BanHangDonScreen(
                 showProUpgradeDialog = true
                 return
             }
-            // Bước 1: Chốt Tạm tính trước khi chuyển sang Bước 2 Thu tiền
+            // Bước 1: Mở hộp thoại xem trước hóa đơn để chọn số lượng phiếu in rồi bấm Tạm tính
             if (!daTamTinh) {
-                daTamTinh = true
-                val tamTinhCopies = if (ShopPreferences.usePrinter) ShopPreferences.printCopiesTinhTien else 0
-                if (tamTinhCopies > 0) {
-                    val previewReceipt = buildCurrentReceiptData(
-                        daThu = false,
-                        methodCode = paymentMethod,
-                        paperFormat = ShopPreferences.invoicePaperFormat
-                    )
-                    dispatchPrintNonBlocking(previewReceipt, ShopPreferences.invoicePaperFormat, tamTinhCopies)
-                }
-                onShowFlash(
-                    "ĐÃ TẠM TÍNH • ${formatMoney(totalAmount)}",
-                    "Bước 1 hoàn tất (${billableRows.size} mặt hàng) • Bấm 'Thu tiền' (Bước 2) để xác nhận số tiền cần thu."
+                pendingTamTinhPreviewReceipt = buildCurrentReceiptData(
+                    daThu = false,
+                    methodCode = paymentMethod,
+                    paperFormat = ShopPreferences.invoicePaperFormat
                 )
                 return
             }
@@ -2834,12 +2825,13 @@ fun BanHangDonScreen(
             paymentMethod = paymentMethod,
             onPaymentMethodChange = { paymentMethod = it },
             onDismiss = { if (!isSavingInvoice) showCheckoutDialog = false },
-            onShareBillImage = {
+            onShareBillImage = { paidCash ->
                 if (savedHdonId > 0L) {
                     val receiptSnap = buildCurrentReceiptData(
                         daThu = true,
                         methodCode = paymentMethod,
-                        paperFormat = ShopPreferences.invoicePaperFormat
+                        paperFormat = ShopPreferences.invoicePaperFormat,
+                        tienKhachDua = paidCash
                     )
                     showCheckoutDialog = false
                     scope.launch {
@@ -2856,7 +2848,7 @@ fun BanHangDonScreen(
                 scope.launch {
                     voiceMutex.withLock {
                         val res = try {
-                            commitInvoiceToDatabase(paymentMethod)
+                            commitInvoiceToDatabase(paymentMethod, paidCash)
                         } finally {
                             isSavingInvoice = false
                         }
@@ -2864,7 +2856,8 @@ fun BanHangDonScreen(
                             val receiptSnap = buildCurrentReceiptData(
                                 daThu = true,
                                 methodCode = paymentMethod,
-                                paperFormat = ShopPreferences.invoicePaperFormat
+                                paperFormat = ShopPreferences.invoicePaperFormat,
+                                tienKhachDua = paidCash
                             )
                             showCheckoutDialog = false
                             lastVoiceRowUid = null
@@ -2880,7 +2873,7 @@ fun BanHangDonScreen(
                     }
                 }
             },
-            onConfirmCheckout = { chosenCopies, chosenFormat ->
+            onConfirmCheckout = { chosenCopies, chosenFormat, paidCash ->
                 val safeCopies = chosenCopies.coerceIn(0, 5)
                 if (savedHdonId > 0L) {
                     // Trường hợp đang xem lại hóa đơn đã thu tiền -> In lại ngay không cộng trùng doanh thu
@@ -2892,7 +2885,8 @@ fun BanHangDonScreen(
                     val receiptSnap = buildCurrentReceiptData(
                         daThu = true,
                         methodCode = paymentMethod,
-                        paperFormat = chosenFormat
+                        paperFormat = chosenFormat,
+                        tienKhachDua = paidCash
                     )
                     // Đóng hộp thoại Compose TRƯỚC khi gọi In để chống xung đột cửa sổ modal trên Windows/Android
                     showCheckoutDialog = false
@@ -2904,7 +2898,7 @@ fun BanHangDonScreen(
                 scope.launch {
                     voiceMutex.withLock {
                         val res = try {
-                            commitInvoiceToDatabase(paymentMethod)
+                            commitInvoiceToDatabase(paymentMethod, paidCash)
                         } finally {
                             isSavingInvoice = false
                         }
@@ -2919,7 +2913,8 @@ fun BanHangDonScreen(
                                 buildCurrentReceiptData(
                                     daThu = true,
                                     methodCode = paymentMethod,
-                                    paperFormat = chosenFormat
+                                    paperFormat = chosenFormat,
+                                    tienKhachDua = paidCash
                                 )
                             } else null
 
@@ -3009,6 +3004,28 @@ fun BanHangDonScreen(
             onLogoRemoved = {
                 ShopPreferences.updateShopLogoPath("")
                 onShowFlash("ĐÃ GỠ LOGO", "Đã xóa Logo khỏi mẫu Hóa đơn bán hàng.")
+            }
+        )
+    }
+
+    if (pendingTamTinhPreviewReceipt != null) {
+        val previewRec = pendingTamTinhPreviewReceipt!!
+        val initialTamTinhCopies = if (ShopPreferences.usePrinter) ShopPreferences.printCopiesTinhTien else 0
+        com.kitsoft.quanlysan.ui.components.DialogInPhieuPos58(
+            receipt = previewRec,
+            initialCopies = initialTamTinhCopies,
+            isTamTinhConfirmMode = true,
+            hostAutoPrintsOnConfirm = false,
+            onConfirmTamTinh = { _, _ ->
+                daTamTinh = true
+                onShowFlash(
+                    "ĐÃ TẠM TÍNH • ${formatMoney(totalAmount)}",
+                    "Bước 1 hoàn tất (${billableRows.size} mặt hàng) • Bấm 'Thu tiền' (Bước 2) để xác nhận số tiền cần thu."
+                )
+                Result.success(previewRec)
+            },
+            onDismissRequest = {
+                pendingTamTinhPreviewReceipt = null
             }
         )
     }
@@ -3354,8 +3371,8 @@ private fun DialogTinhTienBanHangDon(
     paymentMethod: String,
     onPaymentMethodChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onShareBillImage: () -> Unit,
-    onConfirmCheckout: (copies: Int, chosenFormat: InvoicePaperFormat) -> Unit
+    onShareBillImage: (tienKhachDua: Long) -> Unit,
+    onConfirmCheckout: (copies: Int, chosenFormat: InvoicePaperFormat, tienKhachDua: Long) -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val maxDialogHeight = (windowInfo.heightDp * 0.95f).coerceAtLeast(320.dp)
@@ -3377,7 +3394,7 @@ private fun DialogTinhTienBanHangDon(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 460.dp)
+                .widthIn(max = PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogHeight)
                 .dismissKeyboardOnUnhandledTap(),
@@ -3393,6 +3410,9 @@ private fun DialogTinhTienBanHangDon(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 var isAmountConfirmed by remember(totalAmount, alreadySaved) { mutableStateOf(alreadySaved) }
+                var khachDuaStr by remember(soHoaDon, alreadySaved) { mutableStateOf("") }
+                val khachDua = khachDuaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                val validPaidCash = if (paymentMethod == "TIEN_MAT" && khachDua >= totalAmount && khachDua > 0L) khachDua else 0L
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3463,6 +3483,13 @@ private fun DialogTinhTienBanHangDon(
                             selected = paymentMethod == "CHUYEN_KHOAN",
                             onClick = { onPaymentMethodChange("CHUYEN_KHOAN") },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (paymentMethod == "TIEN_MAT" && totalAmount > 0L) {
+                        com.kitsoft.quanlysan.ui.components.CashTenderPanel(
+                            amountDue = totalAmount,
+                            khachDuaRaw = khachDuaStr,
+                            onKhachDuaChange = { khachDuaStr = it }
                         )
                     }
                 }
@@ -3592,12 +3619,21 @@ private fun DialogTinhTienBanHangDon(
                 }
 
                 // Bước 2: Dấu check xác nhận đúng số tiền cần thu (bắt buộc trước khi Thu tiền)
+                val isCashShort = !alreadySaved && paymentMethod == "TIEN_MAT" && khachDua > 0L && khachDua < totalAmount
                 if (!alreadySaved) {
                     Surface(
-                        onClick = { isAmountConfirmed = !isAmountConfirmed },
+                        onClick = { if (!isCashShort) isAmountConfirmed = !isAmountConfirmed },
                         shape = RoundedCornerShape(11.dp),
-                        color = if (isAmountConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
-                        border = BorderStroke(1.3.dp, if (isAmountConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.6f)),
+                        color = when {
+                            isCashShort -> PosColors.RoseBg
+                            isAmountConfirmed -> PosColors.CrimsonLight
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
+                        },
+                        border = BorderStroke(1.3.dp, when {
+                            isCashShort -> PosColors.Rose
+                            isAmountConfirmed -> PosColors.Crimson
+                            else -> PosColors.Amber.copy(alpha = 0.6f)
+                        }),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -3606,8 +3642,9 @@ private fun DialogTinhTienBanHangDon(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Checkbox(
-                                checked = isAmountConfirmed,
-                                onCheckedChange = { isAmountConfirmed = it },
+                                checked = isAmountConfirmed && !isCashShort,
+                                enabled = !isCashShort,
+                                onCheckedChange = { if (!isCashShort) isAmountConfirmed = it },
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = PosColors.Crimson,
                                     uncheckedColor = PosColors.Slate
@@ -3618,12 +3655,20 @@ private fun DialogTinhTienBanHangDon(
                                     text = "Xác nhận thu đủ ${formatMoney(totalAmount)}",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (isAmountConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
+                                    color = when {
+                                        isCashShort -> PosColors.Rose
+                                        isAmountConfirmed -> PosColors.Crimson
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                 )
                                 Text(
-                                    text = "Thao tác quan trọng: tích dấu check xác nhận số tiền cần thu để mở khóa Thu tiền",
+                                    text = if (isCashShort) {
+                                        "Tiền khách đưa chưa đủ (còn thiếu ${formatMoney(totalAmount - khachDua)})!"
+                                    } else {
+                                        "Tích dấu check xác nhận số tiền cần thu để mở khóa Thu tiền"
+                                    },
                                     fontSize = 11.sp,
-                                    color = if (isAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
+                                    color = if (isCashShort) PosColors.Rose else if (isAmountConfirmed) PosColors.Crimson else PosColors.TextMuted
                                 )
                             }
                         }
@@ -3632,8 +3677,8 @@ private fun DialogTinhTienBanHangDon(
 
                 // Nút chia sẻ ảnh Bill qua mạng xã hội (Zalo, Messenger, Facebook...)
                 OutlinedButton(
-                    onClick = onShareBillImage,
-                    enabled = !isProcessing && (alreadySaved || isAmountConfirmed),
+                    onClick = { onShareBillImage(validPaidCash) },
+                    enabled = !isProcessing && (alreadySaved || (isAmountConfirmed && !isCashShort)),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.2.dp, BtnPrintBlue),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = BtnPrintBlue),
@@ -3646,7 +3691,7 @@ private fun DialogTinhTienBanHangDon(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (alreadySaved) "Chia sẻ ảnh Bill (Zalo / MXH)" else "Thu tiền & Chia sẻ ảnh Bill",
+                        text = if (alreadySaved) "Chia sẻ ảnh Hóa đơn" else "Thu tiền & Chia sẻ ảnh Hóa đơn",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -3669,8 +3714,8 @@ private fun DialogTinhTienBanHangDon(
                         Text("Hủy", maxLines = 1, softWrap = false)
                     }
                     Button(
-                        onClick = { onConfirmCheckout(selectedCopies, selectedPaperFormat) },
-                        enabled = !isProcessing && (alreadySaved || isAmountConfirmed),
+                        onClick = { onConfirmCheckout(selectedCopies, selectedPaperFormat, validPaidCash) },
+                        enabled = !isProcessing && (alreadySaved || (isAmountConfirmed && !isCashShort)),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (alreadySaved) BtnSaveTeal else PosColors.Crimson
                         ),
@@ -3801,7 +3846,7 @@ private fun DialogTongHopBanHangDon(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 820.dp)
+                .widthIn(max = PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(0.95f)
                 .heightIn(max = maxDialogHeight)
                 .dismissKeyboardOnUnhandledTap(),

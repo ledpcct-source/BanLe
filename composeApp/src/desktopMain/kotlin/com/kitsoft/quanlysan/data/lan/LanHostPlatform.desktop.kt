@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 actual object LanHostPlatform {
     actual val canHostServer: Boolean
-        get() = !DesktopRuntimeEnv.isAndroidSimulatorMode
+        get() = !DesktopRuntimeEnv.isAndroidSimulatorMode && !DesktopRuntimeEnv.isIosSimulatorMode
 
     actual val canScanQr: Boolean = false
 

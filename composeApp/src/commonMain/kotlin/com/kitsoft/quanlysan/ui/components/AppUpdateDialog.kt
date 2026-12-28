@@ -50,7 +50,7 @@ fun AppUpdateDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 580.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .padding(vertical = 12.dp),
             shape = RoundedCornerShape(18.dp),
@@ -283,6 +283,9 @@ fun AppUpdateManagementContent(
             }
         }
 
+        val canShowChannelConfig = activePlatform != AppDistributionPlatform.IOS &&
+            !com.kitsoft.quanlysan.config.AppConfig.HIDE_DEV_DIAGNOSTICS_UI
+
         if (activePlatform == AppDistributionPlatform.WINDOWS && result.storeWebUrl.isNotBlank()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -299,17 +302,19 @@ fun AppUpdateManagementContent(
                     )
                 }
 
-                TextButton(
-                    onClick = { showChannelConfig = !showChannelConfig },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = if (showChannelConfig) "Thu gọn cấu hình ▲" else "⚙️ Cấu hình mã Store ▼",
-                        fontSize = 11.5.sp
-                    )
+                if (canShowChannelConfig) {
+                    TextButton(
+                        onClick = { showChannelConfig = !showChannelConfig },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (showChannelConfig) "Thu gọn cấu hình ▲" else "⚙️ Cấu hình mã Store ▼",
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
             }
-        } else {
+        } else if (canShowChannelConfig) {
             TextButton(
                 onClick = { showChannelConfig = !showChannelConfig },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
@@ -321,8 +326,8 @@ fun AppUpdateManagementContent(
             }
         }
 
-        // 3. Form chuẩn bị sẵn dữ liệu cho từng nền tảng (mặc định thu gọn gọn gàng, chỉ mở khi bấm nút Cấu hình)
-        AnimatedVisibility(visible = showChannelConfig) {
+        // 3. Form chuẩn bị sẵn dữ liệu cho từng nền tảng (ẩn hoàn toàn trên iOS để tuân thủ App Store Guideline 2.3.10 & 2.5.2)
+        AnimatedVisibility(visible = canShowChannelConfig && showChannelConfig) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),

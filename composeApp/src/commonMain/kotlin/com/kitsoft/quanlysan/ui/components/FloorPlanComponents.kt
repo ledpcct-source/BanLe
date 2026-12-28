@@ -245,10 +245,14 @@ fun HallwayCard(
         color = accent.copy(alpha = if (isDragging) 0.16f else if (isDesignMode) 0.11f else 0.07f),
         shadowElevation = if (isDragging) 10.dp else 0.dp
     ) {
-        Box(modifier = Modifier.fillMaxSize().padding(if (isCompact) 8.dp else 10.dp)) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(if (isCompact) 7.dp else 9.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             if (isDesignMode) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -256,7 +260,7 @@ fun HallwayCard(
                         text = "☰ #$positionNumber",
                         color = PosColors.Blue,
                         filled = true,
-                        fontSize = 10f
+                        fontSize = 9.5f
                     )
                     if (onDelete != null) {
                         Surface(
@@ -269,7 +273,7 @@ fun HallwayCard(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Xóa khối hành lang",
                                 tint = PosColors.Rose,
-                                modifier = Modifier.padding(4.dp).size(14.dp)
+                                modifier = Modifier.padding(3.dp).size(13.dp)
                             )
                         }
                     }
@@ -279,31 +283,35 @@ fun HallwayCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.Center)
-                    .padding(horizontal = 6.dp),
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (isDesignMode) 2.dp else 3.dp)
+                verticalArrangement = Arrangement.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isDesignMode) 26.dp else if (isCompact) 30.dp else 32.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = type.icon,
-                        fontSize = if (isDesignMode) 14.sp else if (isCompact) 15.sp else 17.sp
-                    )
+                if (!isDesignMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompact) 28.dp else 30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = type.icon,
+                            fontSize = if (isCompact) 14.sp else 16.sp
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
                 }
 
                 Text(
-                    text = slot.displayLabel.uppercase(),
+                    text = if (isDesignMode) "${type.icon} ${slot.displayLabel.uppercase()}" else slot.displayLabel.uppercase(),
                     fontSize = if (isCompact || isDesignMode) 11.sp else 12.sp,
+                    lineHeight = 13.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent,
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -320,7 +328,7 @@ fun HallwayCard(
 
             if (isDesignMode) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -335,7 +343,7 @@ fun HallwayCard(
                                 imageVector = Icons.Default.ChevronLeft,
                                 contentDescription = "Dịch trái",
                                 tint = PosColors.Blue,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).size(16.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp).size(15.dp)
                             )
                         }
                     }
@@ -403,7 +411,7 @@ fun ZonePickerDialog(
                 .systemBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
-                .widthIn(max = 520.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .heightIn(max = 620.dp),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -562,7 +570,7 @@ fun AddCustomHallwayDialog(
                 .systemBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
-                .widthIn(max = 460.dp),
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.COMPACT.desktopMaxWidth),
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp

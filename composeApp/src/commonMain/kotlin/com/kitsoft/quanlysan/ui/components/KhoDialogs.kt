@@ -29,6 +29,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kitsoft.quanlysan.data.KhoRepository
 import com.kitsoft.quanlysan.model.*
+import com.kitsoft.quanlysan.ui.design.PosDialogSize
 import com.kitsoft.quanlysan.utils.containsVietnamese
 import kotlinx.coroutines.launch
 
@@ -161,7 +162,7 @@ fun DialogThemSuaVatTu(
 
     Dialog(onDismissRequest = { if (!saving) onDismissRequest() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
-            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = 560.dp).fillMaxWidth(0.94f).padding(vertical = 12.dp),
+            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth).fillMaxWidth(0.94f).padding(vertical = 12.dp),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
@@ -365,7 +366,7 @@ fun DialogNhapXuatKho(
 
     Dialog(onDismissRequest = { if (!saving) onDismissRequest() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
-            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = 560.dp).fillMaxWidth(0.94f).padding(vertical = 12.dp),
+            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth).fillMaxWidth(0.94f).padding(vertical = 12.dp),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
@@ -676,7 +677,7 @@ fun DialogCopyDinhLuong(
     }
     Dialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
-            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = 520.dp).fillMaxWidth(0.94f).heightIn(max = 620.dp).padding(vertical = 12.dp),
+            modifier = Modifier.systemBarsPadding().imePadding().widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth).fillMaxWidth(0.94f).heightIn(max = 620.dp).padding(vertical = 12.dp),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {

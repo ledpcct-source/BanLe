@@ -51,7 +51,7 @@ enum class TinhNang(
     val macDinhChuyenNghiep: Boolean
 ) {
     THU_TIEN_NHANH("THU_TIEN_NHANH", "Thu nhanh sau Tạm tính", "Tắt mặc định để luôn yêu cầu tích dấu check xác nhận số tiền cần thu ở Bước 2 Thu tiền", "⚡", false, false, false),
-    TAM_THU("TAM_THU", "Tạm thu / Đặt cọc", "Thu trước một phần tiền trên bàn / đơn đang mở", "💵", false, false, true),
+    TAM_THU("TAM_THU", "Tạm thu / Đặt cọc", "Thu trước một phần tiền trên bàn / đơn đang mở", "💵", false, true, true),
     DINH_LUONG("DINH_LUONG", "Trừ kho theo định lượng", "Quán: trừ nguyên vật liệu theo công thức món khi thu tiền", "⚖️", false, false, true),
     DEM_TON("DEM_TON", "Đếm tồn theo mặt hàng", "Trừ tồn 1-1 theo mặt hàng đã bán, nhập thêm & kiểm kê đơn giản", "📦", false, true, true),
     CHAN_BAN_HET_HANG("CHAN_BAN_HET_HANG", "Chặn bán khi hết hàng", "Tắt: chỉ cảnh báo, vẫn cho bán (tồn có thể âm)", "⛔", false, false, true),

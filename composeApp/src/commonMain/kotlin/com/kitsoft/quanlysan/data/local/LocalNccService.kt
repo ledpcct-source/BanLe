@@ -551,7 +551,7 @@ object LocalNccService {
                 val giaBan = if (line.giaBanMoi > 0L) line.giaBanMoi else mon.donGia
                 conn.prepare(
                     """
-                    UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, don_gia = ?, quan_ly_ton = 1,
+                    UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, don_gia = ?, quan_ly_ton = CASE WHEN quan_ly_ton = 2 THEN 2 ELSE 1 END,
                            co_hsd = CASE WHEN ? != '' THEN 1 ELSE co_hsd END,
                            id_ncc = CASE WHEN ? > 0 THEN ? ELSE id_ncc END,
                            ten_ncc = CASE WHEN ? != '' THEN ? ELSE ten_ncc END

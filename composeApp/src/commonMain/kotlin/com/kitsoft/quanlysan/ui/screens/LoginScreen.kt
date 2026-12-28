@@ -503,6 +503,15 @@ fun LoginScreen(
                         color = PosColors.TextSecondary,
                         lineHeight = 18.sp
                     )
+                    if (remainTransfers <= 0) {
+                        Text(
+                            text = "Tài khoản đã hết lượt đổi thiết bị trong tháng này. Vui lòng liên hệ Quản trị viên để đặt lại hoặc cấp thêm lượt đổi máy.",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PosColors.Rose,
+                            lineHeight = 17.sp
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -627,7 +636,7 @@ private fun FirstLoginChangePasswordDialog(
     ) {
         Card(
             modifier = Modifier
-                .widthIn(max = 430.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogH),
             shape = RoundedCornerShape(16.dp),
@@ -820,7 +829,7 @@ private fun LanClientSubAccountDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 460.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth(0.95f)
                 .heightIn(max = maxDialogH),
             shape = RoundedCornerShape(18.dp),

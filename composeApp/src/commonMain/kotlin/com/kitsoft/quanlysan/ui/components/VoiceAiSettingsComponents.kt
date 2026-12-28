@@ -468,7 +468,7 @@ fun VoiceTrainingStudioDialog(
     ) {
         Card(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(if (windowInfo.isPhone) 0.96f else 0.92f)
                 .heightIn(max = maxDialogHeight),
             shape = RoundedCornerShape(16.dp),
@@ -844,7 +844,7 @@ private fun VoiceDictionaryEditorDialog(
     ) {
         Card(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(if (windowInfo.isPhone) 0.96f else 0.90f)
                 .heightIn(max = maxDialogHeight),
             shape = RoundedCornerShape(16.dp),

@@ -600,6 +600,18 @@ private fun KhuyenMaiMasterCard(
                     color = PosColors.Emerald
                 )
 
+                MiniBadge(
+                    text = km.nhanTangKhuyenMai,
+                    color = if (km.isTangMon) PosColors.Blue else PosColors.Navy
+                )
+
+                if (km.isChoPhepCongDon) {
+                    MiniBadge(
+                        text = "🔗 Cộng dồn",
+                        color = PosColors.Amber
+                    )
+                }
+
                 val quotaColor = when {
                     !km.conLuotApDung -> PosColors.Rose
                     km.isGioiHanLuot && km.soLuotConLai <= 5 -> PosColors.Amber
@@ -1291,6 +1303,7 @@ private fun DialogThemSuaKhuyenMai(
         mutableStateOf(if ((editing?.donToiThieu ?: 0L) > 0L) editing!!.donToiThieu.toString() else "")
     }
     var ghiChu by remember { mutableStateOf(editing?.ghiChu ?: "") }
+    var choPhepCongDon by remember { mutableStateOf(editing?.isChoPhepCongDon ?: false) }
     var trangThaiBat by remember { mutableStateOf(editing?.dangBat ?: true) }
     var isSaving by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -1362,7 +1375,8 @@ private fun DialogThemSuaKhuyenMai(
                 chiTietMon = if (isCashVoucher) emptyList() else (editing?.chiTietMon ?: emptyList()),
                 loaiGiam = loaiGiam,
                 giaTri = if (isCashVoucher) cashVal.toDouble() else ptVal,
-                phamVi = if (isCashVoucher) "TOAN_DON" else "THEO_MON"
+                phamVi = if (isCashVoucher) "TOAN_DON" else "THEO_MON",
+                choPhepCongDon = if (choPhepCongDon) 1 else 0
             )
             onSave(kmObj, effectiveOpenAssign)
             isSaving = false
@@ -1378,7 +1392,7 @@ private fun DialogThemSuaKhuyenMai(
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 620.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(if (isCompact) 0.96f else 0.95f)
                 .heightIn(max = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp))
                 .systemBarsPadding()
@@ -1824,6 +1838,42 @@ private fun DialogThemSuaKhuyenMai(
                         }
                     }
 
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (choPhepCongDon) PosColors.AmberBg.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (choPhepCongDon) PosColors.Amber.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "🔗 Cho phép cộng dồn 2 tầng",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = if (choPhepCongDon) Color(0xFF92400E) else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Áp cùng 1 mã khác tầng (Tầng 1 Theo món + Tầng 2 Toàn đơn/Voucher tính trên phần còn lại).",
+                                    fontSize = 11.sp,
+                                    color = PosColors.TextMuted
+                                )
+                            }
+                            Switch(checked = choPhepCongDon, onCheckedChange = { choPhepCongDon = it })
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2051,7 +2101,7 @@ private fun DialogChonMonKhuyenMai(
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 820.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(0.96f)
                 .fillMaxHeight(if (isCompact) 0.94f else 0.90f)
                 .heightIn(max = (windowInfo.heightDp * 0.95f).coerceAtLeast(380.dp))
@@ -2703,21 +2753,33 @@ private fun DialogDatNhanhPhanTramTatCa(
 @Composable
 fun KhuyenMaiPickerButton(
     activePromos: List<D_KHUYEN_MAI>,
-    selectedKmId: Long,
+    selectedKmId: Long = 0L,
+    selectedKmIds: List<Long> = if (selectedKmId > 0L) listOf(selectedKmId) else emptyList(),
     subtotalBeforePromo: Long,
     currentDiscountMoney: Long,
     appliedKmLabel: String = "",
     enabled: Boolean = true,
+    repository: SanRepository? = null,
+    menuList: List<D_FOOD_MON> = emptyList(),
     previewDiscountForPromo: (D_KHUYEN_MAI) -> Long,
-    onSelectPromo: (Long) -> Unit,
+    previewStacked: ((List<D_KHUYEN_MAI>) -> StackedPromoCalculation)? = null,
+    onSelectPromo: (Long) -> Unit = {},
+    onSelectPromos: ((List<Long>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showPickerDialog by remember { mutableStateOf(false) }
-    val selectedKm = remember(activePromos, selectedKmId) {
-        activePromos.firstOrNull { it.idKm == selectedKmId }
+    val effectiveSelectedIds = remember(selectedKmId, selectedKmIds) {
+        selectedKmIds.filter { it > 0L }.distinct().ifEmpty {
+            if (selectedKmId > 0L) listOf(selectedKmId) else emptyList()
+        }
     }
-    val hasApplied = selectedKmId > 0L || currentDiscountMoney > 0L
-    val resolvedLabel = appliedKmLabel.ifBlank { selectedKm?.tenKm.orEmpty() }.ifBlank { "Khuyến mãi" }
+    val selectedKms = remember(activePromos, effectiveSelectedIds) {
+        effectiveSelectedIds.mapNotNull { id -> activePromos.firstOrNull { it.idKm == id } }
+    }
+    val hasApplied = effectiveSelectedIds.isNotEmpty() || currentDiscountMoney > 0L
+    val resolvedLabel = appliedKmLabel.ifBlank {
+        selectedKms.joinToString(" + ") { it.tenKm }
+    }.ifBlank { "Khuyến mãi" }
 
     Surface(
         onClick = { if (enabled) showPickerDialog = true },
@@ -2740,7 +2802,7 @@ fun KhuyenMaiPickerButton(
                 color = if (hasApplied) PosColors.Amber.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
             ) {
                 Icon(
-                    imageVector = Icons.Default.LocalOffer,
+                    imageVector = Icons.Default.CardGiftcard,
                     contentDescription = "Áp khuyến mãi",
                     tint = if (hasApplied) PosColors.Amber else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(6.dp).size(16.dp)
@@ -2758,9 +2820,10 @@ fun KhuyenMaiPickerButton(
                 )
                 Text(
                     text = if (hasApplied) {
-                        "Xem trước giảm: -${formatMoney(currentDiscountMoney)} • Bấm để đổi CTKM"
+                        val stackTag = if (effectiveSelectedIds.size >= 2) " (Cộng dồn 2 tầng)" else ""
+                        "Giảm: -${formatMoney(currentDiscountMoney)}$stackTag • Bấm để đổi"
                     } else {
-                        "Hiện có ${activePromos.size} chương trình khả dụng • Bấm để xem mức giảm"
+                        "Hiện có ${activePromos.size} chương trình khả dụng • Bấm để chọn"
                     },
                     fontSize = 11.sp,
                     color = if (hasApplied) PosColors.Amber else PosColors.TextMuted,
@@ -2771,7 +2834,9 @@ fun KhuyenMaiPickerButton(
 
             if (hasApplied && enabled) {
                 IconButton(
-                    onClick = { onSelectPromo(0L) },
+                    onClick = {
+                        if (onSelectPromos != null) onSelectPromos(emptyList()) else onSelectPromo(0L)
+                    },
                     modifier = Modifier.size(26.dp)
                 ) {
                     Icon(
@@ -2795,12 +2860,15 @@ fun KhuyenMaiPickerButton(
     if (showPickerDialog) {
         KhuyenMaiPickerDialog(
             activePromos = activePromos,
-            selectedKmId = selectedKmId,
+            selectedKmIds = effectiveSelectedIds,
             subtotalBeforePromo = subtotalBeforePromo,
+            repository = repository,
+            menuList = menuList,
             previewDiscountForPromo = previewDiscountForPromo,
-            onSelectPromo = { idKm ->
+            previewStacked = previewStacked,
+            onSelectPromos = { ids ->
                 showPickerDialog = false
-                onSelectPromo(idKm)
+                if (onSelectPromos != null) onSelectPromos(ids) else onSelectPromo(ids.firstOrNull() ?: 0L)
             },
             onDismiss = { showPickerDialog = false }
         )
@@ -2808,22 +2876,96 @@ fun KhuyenMaiPickerButton(
 }
 
 @Composable
-private fun KhuyenMaiPickerDialog(
+fun KhuyenMaiPickerDialog(
     activePromos: List<D_KHUYEN_MAI>,
-    selectedKmId: Long,
+    selectedKmId: Long = 0L,
+    selectedKmIds: List<Long> = if (selectedKmId > 0L) listOf(selectedKmId) else emptyList(),
     subtotalBeforePromo: Long,
+    repository: SanRepository? = null,
+    menuList: List<D_FOOD_MON> = emptyList(),
     previewDiscountForPromo: (D_KHUYEN_MAI) -> Long,
-    onSelectPromo: (Long) -> Unit,
+    previewStacked: ((List<D_KHUYEN_MAI>) -> StackedPromoCalculation)? = null,
+    onSelectPromo: (Long) -> Unit = {},
+    onSelectPromos: ((List<Long>) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val isCompact = windowInfo.isCompactScreen
     var search by remember { mutableStateOf("") }
+    var showQuickAddKmDialog by remember { mutableStateOf(false) }
+    var quickAssignKm by remember { mutableStateOf<D_KHUYEN_MAI?>(null) }
+    var quickAddNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val promoById = remember(activePromos) { activePromos.associateBy { it.idKm } }
+
+    // Chỉ hiện nút Thêm mới trên Desktop và khi user là Quản trị / được phân quyền Quản lý danh mục
+    val canQuickAddPromo = windowInfo.isDesktopPlatform &&
+        repository != null &&
+        com.kitsoft.quanlysan.data.SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
+    val resolvedMenuList = remember(menuList, repository) {
+        menuList.ifEmpty { repository?.menuList?.value.orEmpty() }
+    }
+
+    val initialIds = remember(selectedKmId, selectedKmIds) {
+        selectedKmIds.filter { it > 0L }.distinct().ifEmpty {
+            if (selectedKmId > 0L) listOf(selectedKmId) else emptyList()
+        }
+    }
+    var draftSelectedIds by remember(initialIds) { mutableStateOf(initialIds) }
+
+    val supportsMultiStack = remember(activePromos, onSelectPromos) {
+        onSelectPromos != null &&
+            activePromos.any { it.isTangMon && it.isChoPhepCongDon } &&
+            activePromos.any { it.isTangHoaDon && it.isChoPhepCongDon }
+    }
+
     val filteredPromos = remember(activePromos, search) {
         val q = search.trim()
-        if (q.isBlank()) activePromos
+        val base = if (q.isBlank()) activePromos
         else activePromos.filter { it.tenKm.containsVietnamese(q) || it.maKm.containsVietnamese(q) }
+        base.sortedWith(compareBy<D_KHUYEN_MAI> { it.tangKhuyenMai }.thenByDescending { it.isChoPhepCongDon })
+    }
+
+    val draftSelectedPromos = remember(draftSelectedIds, promoById) {
+        draftSelectedIds.mapNotNull { promoById[it] }
+    }
+    val draftCalc = remember(draftSelectedPromos, subtotalBeforePromo) {
+        if (previewStacked != null) {
+            previewStacked(draftSelectedPromos)
+        } else {
+            val t1 = draftSelectedPromos.firstOrNull { it.isTangMon }
+            val t2 = draftSelectedPromos.firstOrNull { it.isTangHoaDon }
+            val g1 = t1?.let { previewDiscountForPromo(it).coerceIn(0L, subtotalBeforePromo) } ?: 0L
+            val conSau1 = (subtotalBeforePromo - g1).coerceAtLeast(0L)
+            val g2 = t2?.let {
+                if (g1 > 0L) it.tinhTienGiamTang2TrenNen(conSau1)
+                else previewDiscountForPromo(it).coerceIn(0L, subtotalBeforePromo)
+            } ?: 0L
+            StackedPromoCalculation(tier1Km = t1, tier2Km = t2, giamTang1 = g1, giamTang2 = g2)
+        }
+    }
+
+    fun applySelection(ids: List<Long>) {
+        if (onSelectPromos != null) onSelectPromos(ids) else onSelectPromo(ids.firstOrNull() ?: 0L)
+    }
+
+    fun handlePromoTap(km: D_KHUYEN_MAI) {
+        if (!supportsMultiStack) {
+            val next = if (km.idKm in draftSelectedIds) emptyList() else listOf(km.idKm)
+            applySelection(next)
+            return
+        }
+        val current = draftSelectedIds.mapNotNull { promoById[it] }
+        if (current.any { it.idKm == km.idKm }) {
+            draftSelectedIds = current.filterNot { it.idKm == km.idKm }.map { it.idKm }
+            return
+        }
+        val otherTierSelected = current.firstOrNull { it.tangKhuyenMai != km.tangKhuyenMai }
+        draftSelectedIds = if (otherTierSelected != null && canStackTwoPromos(otherTierSelected, km)) {
+            listOf(otherTierSelected, km).sortedBy { it.tangKhuyenMai }.map { it.idKm }
+        } else {
+            listOf(km.idKm)
+        }
     }
 
     Dialog(
@@ -2834,7 +2976,7 @@ private fun KhuyenMaiPickerDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 580.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(if (isCompact) 0.96f else 0.94f)
                 .heightIn(max = (windowInfo.heightDp * 0.95f).coerceAtLeast(360.dp))
                 .padding(vertical = 8.dp),
@@ -2851,7 +2993,7 @@ private fun KhuyenMaiPickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.LocalOffer,
+                        imageVector = Icons.Default.CardGiftcard,
                         contentDescription = null,
                         tint = PosColors.Amber,
                         modifier = Modifier.size(22.dp)
@@ -2866,8 +3008,11 @@ private fun KhuyenMaiPickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Tạm tính trước giảm: ${formatMoney(subtotalBeforePromo)}",
-                            fontSize = 12.sp,
+                            text = buildString {
+                                append("Tạm tính trước giảm: ${formatMoney(subtotalBeforePromo)}")
+                                if (supportsMultiStack) append(" • Hỗ trợ cộng dồn 2 tầng")
+                            },
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = PosColors.TextMuted,
                             maxLines = 1,
@@ -2879,23 +3024,59 @@ private fun KhuyenMaiPickerDialog(
                     }
                 }
 
-                if (activePromos.size > 4) {
-                    OutlinedTextField(
+                // Thanh tìm kiếm gọn 38.dp cùng hàng nút "+ Thêm mới" (chỉ hiện trên Desktop với user quản trị / được phân quyền)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PosSearchField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Tìm nhanh tên hoặc mã khuyến mãi...", fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (search.isNotEmpty()) {
-                                IconButton(onClick = { search = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Xóa", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        placeholder = "Tìm tên hoặc mã khuyến mãi...",
+                        modifier = Modifier.weight(1f)
                     )
+                    if (canQuickAddPromo) {
+                        Button(
+                            onClick = {
+                                quickAddNotice = null
+                                showQuickAddKmDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Thêm mới",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                quickAddNotice?.let { (isOk, msg) ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = (if (isOk) PosColors.Emerald else PosColors.Rose).copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, (if (isOk) PosColors.Emerald else PosColors.Rose).copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isOk) PosColors.EmeraldDark else PosColors.Rose,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
                 LazyColumn(
@@ -2903,15 +3084,18 @@ private fun KhuyenMaiPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = (windowInfo.heightDp * 0.65f).coerceAtLeast(220.dp))
+                        .heightIn(max = (windowInfo.heightDp * 0.56f).coerceAtLeast(200.dp))
                         .smartphoneVerticalDrag(listState),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Tùy chọn Bỏ áp dụng
                     item(key = "km_none") {
-                        val isNone = selectedKmId == 0L
+                        val isNone = draftSelectedIds.isEmpty()
                         Surface(
-                            onClick = { onSelectPromo(0L) },
+                            onClick = {
+                                if (supportsMultiStack) draftSelectedIds = emptyList()
+                                else applySelection(emptyList())
+                            },
                             shape = RoundedCornerShape(12.dp),
                             color = if (isNone) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
@@ -2968,15 +3152,30 @@ private fun KhuyenMaiPickerDialog(
                         }
                     } else {
                         items(filteredPromos, key = { it.idKm }) { km ->
-                            val isSelected = selectedKmId == km.idKm
-                            val previewDiscount = remember(km, subtotalBeforePromo) {
-                                previewDiscountForPromo(km).coerceIn(0L, subtotalBeforePromo)
+                            val isSelected = km.idKm in draftSelectedIds
+                            // Nếu đang chọn KM Tầng 1 cộng dồn và xét KM Tầng 2 cộng dồn -> xem trước chính xác trên phần còn lại sau Tầng 1!
+                            val selectedTier1 = draftSelectedPromos.firstOrNull { it.isTangMon }
+                            val isWaterfallTier2 = km.isTangHoaDon &&
+                                selectedTier1 != null &&
+                                canStackTwoPromos(selectedTier1, km) &&
+                                draftCalc.giamTang1 > 0L
+                            val baseForThisKm = if (isWaterfallTier2) {
+                                (subtotalBeforePromo - draftCalc.giamTang1).coerceAtLeast(0L)
+                            } else {
+                                subtotalBeforePromo
                             }
-                            val afterMoney = (subtotalBeforePromo - previewDiscount).coerceAtLeast(0L)
+                            val previewDiscount = remember(km, baseForThisKm, isWaterfallTier2) {
+                                if (isWaterfallTier2) {
+                                    km.tinhTienGiamTang2TrenNen(baseForThisKm)
+                                } else {
+                                    previewDiscountForPromo(km).coerceIn(0L, subtotalBeforePromo)
+                                }
+                            }
+                            val afterMoney = (baseForThisKm - previewDiscount).coerceAtLeast(0L)
                             val canReduce = previewDiscount > 0L
 
                             Surface(
-                                onClick = { onSelectPromo(if (isSelected) 0L else km.idKm) },
+                                onClick = { handlePromoTap(km) },
                                 shape = RoundedCornerShape(12.dp),
                                 color = when {
                                     isSelected -> PosColors.AmberBg.copy(alpha = 0.72f)
@@ -2997,7 +3196,7 @@ private fun KhuyenMaiPickerDialog(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Text(
                                                 text = km.tenKm,
@@ -3011,28 +3210,43 @@ private fun KhuyenMaiPickerDialog(
                                                 text = km.nhanMucGiam,
                                                 color = PosColors.Amber,
                                                 filled = isSelected,
-                                                fontSize = 10.5f
+                                                fontSize = 10f
                                             )
                                         }
-                                        val detailNote = buildString {
-                                            if (km.donToiThieu > 0L) append("Tối thiểu ${formatMoney(km.donToiThieu)}")
-                                            if (km.isGioiHanLuot) {
-                                                if (isNotEmpty()) append(" • ")
-                                                append("Còn ${km.soLuotConLai} lượt")
-                                            }
-                                            if (km.chiTietMon.isNotEmpty()) {
-                                                if (isNotEmpty()) append(" • ")
-                                                append("${km.chiTietMon.size} món")
-                                            }
-                                        }
-                                        if (detailNote.isNotBlank()) {
-                                            Text(
-                                                text = detailNote,
-                                                fontSize = 11.sp,
-                                                color = PosColors.TextMuted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            StatusPill(
+                                                text = if (km.isTangMon) "Tầng 1" else "Tầng 2",
+                                                color = if (km.isTangMon) PosColors.Blue else PosColors.Navy,
+                                                filled = false,
+                                                fontSize = 9.5f
                                             )
+                                            if (km.isChoPhepCongDon) {
+                                                StatusPill(
+                                                    text = "Cộng dồn",
+                                                    color = PosColors.Emerald,
+                                                    filled = false,
+                                                    fontSize = 9.5f
+                                                )
+                                            }
+                                            val detailNote = buildString {
+                                                if (km.donToiThieu > 0L) append("Min ${formatMoney(km.donToiThieu)}")
+                                                if (km.isGioiHanLuot) {
+                                                    if (isNotEmpty()) append(" • ")
+                                                    append("Còn ${km.soLuotConLai}")
+                                                }
+                                            }
+                                            if (detailNote.isNotBlank()) {
+                                                Text(
+                                                    text = detailNote,
+                                                    fontSize = 10.5.sp,
+                                                    color = PosColors.TextMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
 
@@ -3047,8 +3261,8 @@ private fun KhuyenMaiPickerDialog(
                                                 softWrap = false
                                             )
                                             Text(
-                                                text = "Còn ${formatMoney(afterMoney)}",
-                                                fontSize = 11.sp,
+                                                text = if (isWaterfallTier2) "Sau T1 → ${formatMoney(afterMoney)}" else "Còn ${formatMoney(afterMoney)}",
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
@@ -3064,7 +3278,7 @@ private fun KhuyenMaiPickerDialog(
                                                 softWrap = false
                                             )
                                             Text(
-                                                text = if (km.donToiThieu > subtotalBeforePromo) "Chưa đủ tối thiểu" else "Chưa khớp món",
+                                                text = if (km.donToiThieu > baseForThisKm) "Chưa đủ tối thiểu" else "Chưa khớp món",
                                                 fontSize = 10.5.sp,
                                                 color = PosColors.TextMuted,
                                                 maxLines = 1,
@@ -3077,7 +3291,98 @@ private fun KhuyenMaiPickerDialog(
                         }
                     }
                 }
+
+                // Thanh xem trước cộng dồn 2 tầng & nút Áp dụng (khi có CTKM hỗ trợ cộng dồn 2 tầng)
+                if (supportsMultiStack) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val totalReduced = draftCalc.tongGiam.coerceIn(0L, subtotalBeforePromo)
+                    val finalAfterAll = (subtotalBeforePromo - totalReduced).coerceAtLeast(0L)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when {
+                                    draftCalc.giamTang1 > 0L && draftCalc.giamTang2 > 0L ->
+                                        "T1 (-${formatMoney(draftCalc.giamTang1)}) + T2 (-${formatMoney(draftCalc.giamTang2)}) = -${formatMoney(totalReduced)}"
+                                    totalReduced > 0L ->
+                                        "Tổng giảm: -${formatMoney(totalReduced)}"
+                                    else -> "Chưa chọn khuyến mãi"
+                                },
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (totalReduced > 0L) PosColors.Amber else PosColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Thực thu tạm tính: ${formatMoney(finalAfterAll)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Button(
+                            onClick = { applySelection(draftSelectedIds) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (draftSelectedIds.isEmpty()) PosColors.Slate else PosColors.Navy
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text(
+                                text = if (draftSelectedIds.isEmpty()) "Bỏ KM" else "Áp dụng (${draftSelectedIds.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showQuickAddKmDialog && canQuickAddPromo && repository != null) {
+        DialogThemSuaKhuyenMai(
+            editing = null,
+            onDismiss = { showQuickAddKmDialog = false },
+            onSave = { km, openAssignAfterSave ->
+                val res = repository.saveKhuyenMai(km)
+                res.onSuccess { saved ->
+                    showQuickAddKmDialog = false
+                    quickAddNotice = true to "✅ Đã thêm khuyến mãi '${saved.tenKm}'."
+                    if (openAssignAfterSave && !saved.isGiamTienHoaDon) {
+                        quickAssignKm = saved
+                    }
+                }.onFailure { err ->
+                    quickAddNotice = false to (err.message ?: "Không thể lưu chương trình khuyến mãi!")
+                }
+            }
+        )
+    }
+
+    val targetAssign = quickAssignKm
+    if (targetAssign != null && canQuickAddPromo && repository != null) {
+        DialogChonMonKhuyenMai(
+            km = targetAssign,
+            menuList = resolvedMenuList,
+            onDismiss = { quickAssignKm = null },
+            onApplyDishes = { foodIds, pt, closeAfterApply ->
+                val res = repository.ganMonVaoKhuyenMai(targetAssign.idKm, foodIds, pt)
+                res.onSuccess { updated ->
+                    quickAddNotice = true to "✅ Đã gán ${foodIds.size} món (-${formatPhanTramKm(pt)}%) cho '${updated.tenKm}'."
+                    if (closeAfterApply) quickAssignKm = null else quickAssignKm = updated
+                }.onFailure { err ->
+                    quickAddNotice = false to (err.message ?: "Không thể gán món khuyến mãi!")
+                }
+            }
+        )
     }
 }

@@ -174,6 +174,27 @@ object AppConfig {
             IS_PRODUCTION_BUILD
         }
 
+    /**
+     * Ẩn toàn bộ công cụ chẩn đoán kỹ thuật / xem Log / nạp tệp .klic thủ công trên bản phát hành Store và toàn bộ thiết bị iOS.
+     */
+    val HIDE_DEV_DIAGNOSTICS_UI: Boolean
+        get() = IS_PRODUCTION_MODE ||
+            com.kitsoft.quanlysan.getPlatform().distributionPlatform == com.kitsoft.quanlysan.AppDistributionPlatform.IOS
+
+    /**
+     * Che các chữ số ở giữa của Số điện thoại (VD: 0907531389 -> 090xxx1389) khi hiển thị trên thanh tiêu đề hoặc nhãn công khai.
+     */
+    fun maskSensitivePhoneForDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        val digitsOnly = trimmed.filter { it.isDigit() }
+        if (!trimmed.contains("@") && digitsOnly.length in 9..13 && trimmed.all { it.isDigit() || it == '+' || it == ' ' || it == '.' || it == '-' }) {
+            val head = digitsOnly.take(3)
+            val tail = digitsOnly.takeLast(4)
+            return "${head}xxx$tail"
+        }
+        return trimmed
+    }
+
     // Cấu hình ghi Logcat / Debug (Đặt false khi xuất xưởng Production)
     var isDebugLog: Boolean
         get() = com.kitsoft.quanlysan.utils.KitLog.isEnabled
@@ -181,24 +202,21 @@ object AppConfig {
             com.kitsoft.quanlysan.utils.KitLog.isEnabled = value
         }
 
-    // Biến cờ Debug / Test (Tự động tắt khi ở chế độ Production)
-    var isDebugMode: Boolean by mutableStateOf(!IS_PRODUCTION_MODE)
+    // Biến cờ Debug / Test (Tự động tắt khi ở chế độ Production hoặc trên iOS Store)
+    var isDebugMode: Boolean by mutableStateOf(!HIDE_DEV_DIAGNOSTICS_UI)
 
-    // Cấu hình ghi nhớ giao diện chọn món nhanh (MenuQuickSelectScreen)
-    var quickSelectColumnCount: Int by mutableStateOf(4)
-    /** Chế độ chuyên nghiệp mặc định hiển thị 1 cột Danh sách món (1 = DS, 2..4 = Lưới) */
+    // Cấu hình ghi nhớ giao diện chọn món nhanh (MenuQuickSelectScreen) — dùng chung thống nhất cho cả Chế độ Đơn giản & Chuyên nghiệp (mặc định 1 = DS)
+    var quickSelectColumnCount: Int by mutableStateOf(1)
+    /** Dùng chung hiển thị chọn món (1 = DS Danh sách bảng gọn, 2..4 = Lưới) cho cả Đơn giản & Chuyên nghiệp */
     var proQuickOrderColumnCount: Int by mutableStateOf(1)
     var quickSelectFontSize: String by mutableStateOf("VUA") // "NHO", "VUA", "LON"
 
-    fun saveQuickOrderColumns(cols: Int, isProMode: Boolean) {
+    fun saveQuickOrderColumns(cols: Int, isProMode: Boolean = true) {
         val clamped = cols.coerceIn(1, 4)
-        if (isProMode) {
-            proQuickOrderColumnCount = clamped
-            KitStorage.putInt(KEY_PRO_ORDER_COLS, clamped)
-        } else {
-            quickSelectColumnCount = clamped
-            KitStorage.putInt(KEY_QUICK_SELECT_COLS, clamped)
-        }
+        proQuickOrderColumnCount = clamped
+        quickSelectColumnCount = clamped
+        KitStorage.putInt(KEY_PRO_ORDER_COLS, clamped)
+        KitStorage.putInt(KEY_QUICK_SELECT_COLS, clamped)
     }
 
     private var customBaseUrl: String? by mutableStateOf(null)
@@ -337,8 +355,8 @@ object AppConfig {
         mayQuayPort = KitStorage.getInt(KEY_MAY_QUAY_PORT, DEFAULT_MAY_QUAY_PORT).let { if (it in 1..65535) it else DEFAULT_MAY_QUAY_PORT }
         mayQuayPin = KitStorage.getString(KEY_MAY_QUAY_PIN, "")
         mayQuayName = KitStorage.getString(KEY_MAY_QUAY_NAME, "")
-        quickSelectColumnCount = KitStorage.getInt(KEY_QUICK_SELECT_COLS, 4).coerceIn(1, 4)
         proQuickOrderColumnCount = KitStorage.getInt(KEY_PRO_ORDER_COLS, 1).coerceIn(1, 4)
+        quickSelectColumnCount = proQuickOrderColumnCount
     }
 
     init {

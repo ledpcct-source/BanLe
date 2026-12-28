@@ -262,7 +262,7 @@ object ThemePreferences {
             TableStatusColorScheme.CLASSIC -> when {
                 isDangThue && daChotTinhTien == 1 -> PosColors.Orange
                 isDangThue -> PosColors.Emerald
-                isDatTruoc -> PosColors.Amber
+                isDatTruoc -> PosColors.Blue
                 else -> PosColors.Slate
             }
         }

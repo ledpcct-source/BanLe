@@ -518,7 +518,7 @@ fun PosChatbotPanel(
                                                     OutlinedButton(
                                                         onClick = {
                                                             clipboard.setText(AnnotatedString(msg.copyableSummary))
-                                                            onShowFlash("ĐÃ SAO CHÉP PHIẾU ĐI CHỢ", "Có thể dán gửi trực tiếp qua Zalo ngay!")
+                                                            onShowFlash("ĐÃ SAO CHÉP PHIẾU ĐI CHỢ", "Đã chép vào bộ nhớ tạm để gửi cho nhân viên đi chợ!")
                                                         },
                                                         shape = RoundedCornerShape(8.dp),
                                                         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
@@ -526,7 +526,7 @@ fun PosChatbotPanel(
                                                     ) {
                                                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
                                                         Spacer(Modifier.width(4.dp))
-                                                        Text("Copy Zalo", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                                        Text("Sao chép phiếu", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                                     }
                                                 }
 

@@ -17,6 +17,11 @@ object DesktopRuntimeEnv {
         System.getProperty("kitpos.role").orEmpty().equals("android-sim", ignoreCase = true)
 
     @Volatile
+    var isIosSimulatorMode: Boolean =
+        System.getProperty("kitpos.role").orEmpty().equals("ios-sim", ignoreCase = true) ||
+            System.getProperty("kitpos.iosSim").orEmpty().equals("true", ignoreCase = true)
+
+    @Volatile
     var allowMultiInstance: Boolean =
         System.getProperty("kitpos.allowMultiInstance").orEmpty().equals("true", ignoreCase = true)
 

@@ -1821,7 +1821,7 @@ fun SettingScreen(
                                         text = if (canSelectProServer) {
                                             "IP LAN: ${hostIps.joinToString(", ").ifBlank { "Chưa dò thấy mạng LAN" }}"
                                         } else {
-                                            "Cần kích hoạt Phiên bản Pro để bật Máy chủ nội bộ cho điện thoại kết nối"
+                                            "Đăng nhập Tài khoản Cửa hàng để bật Máy chủ nội bộ cho thiết bị cùng mạng"
                                         },
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -1833,7 +1833,7 @@ fun SettingScreen(
                                     enabled = canSelectProServer && !isHostSwitching,
                                     onCheckedChange = { enabled ->
                                         if (!canSelectProServer) {
-                                            onShowFlash("CHỈ DÀNH CHO BẢN PRO", "Vui lòng kích hoạt Phiên bản Pro để bật Máy chủ nội bộ!")
+                                            onShowFlash("TÀI KHOẢN CỬA HÀNG", "Vui lòng đăng nhập Tài khoản Cửa hàng để bật Máy chủ nội bộ!")
                                             return@Switch
                                         }
                                         hostEnabledInput = enabled
@@ -1961,7 +1961,7 @@ fun SettingScreen(
                     icon = "🔌",
                     trailingContent = {
                         StatusPill(
-                            text = if (!canSelectProServer) "SQLite Máy (Khóa Pro)" else currentServerType.shortLabel,
+                            text = if (!canSelectProServer) "SQLite Máy" else currentServerType.shortLabel,
                             color = when (currentServerType) {
                                 ServerType.NOI_BO, ServerType.MAY_QUAY -> PosColors.Emerald
                                 ServerType.FIREBASE -> PosColors.Amber
@@ -1984,8 +1984,8 @@ fun SettingScreen(
                                     if (isLockedByFree) {
                                         currentServerType = ServerType.SQLITE_LOCAL
                                         onShowFlash(
-                                            "TÍNH NĂNG PHIÊN BẢN PRO",
-                                            "Chỉ Phiên bản Pro mới được chọn Máy chủ (${type.shortLabel}). Vui lòng kích hoạt Pro tại mục Bản quyền & Hệ thống!"
+                                            "CHƯA ĐỒNG BỘ QUYỀN MÁY CHỦ",
+                                            "Tài khoản hiện tại chỉ dùng chế độ SQLite cục bộ. Vui lòng đồng bộ tài khoản cửa hàng tại mục Tài khoản & Thiết bị!"
                                         )
                                     } else {
                                         currentServerType = type
@@ -2140,7 +2140,7 @@ fun SettingScreen(
                                 if (canSelectProServer) {
                                     showServerDialog = true
                                 } else {
-                                    onShowFlash("TÍNH NĂNG PHIÊN BẢN PRO", "Chỉ Phiên bản Pro mới mở được cấu hình Máy chủ nâng cao!")
+                                    onShowFlash("TÀI KHOẢN CỬA HÀNG", "Vui lòng đăng nhập Tài khoản Cửa hàng để mở cấu hình Máy chủ nâng cao!")
                                 }
                             },
                             enabled = canSelectProServer,
@@ -2160,7 +2160,7 @@ fun SettingScreen(
                             onClick = {
                                 if (!canSelectProServer && currentServerType != ServerType.SQLITE_LOCAL) {
                                     currentServerType = ServerType.SQLITE_LOCAL
-                                    connectionSaveError = "Chỉ Phiên bản Pro mới được chọn kết nối Máy chủ!"
+                                    connectionSaveError = "Vui lòng đăng nhập Tài khoản Cửa hàng để chọn kết nối Máy chủ!"
                                     return@Button
                                 }
                                 connectionSaveError = null
@@ -2276,8 +2276,8 @@ fun SettingScreen(
                             onClick = {
                                 if (!canSelectProServer) {
                                     onShowFlash(
-                                        "TÍNH NĂNG PHIÊN BẢN PRO",
-                                        "Đồng bộ với Máy chủ dành riêng cho Phiên bản Pro. Bạn vẫn có thể Sao lưu vào máy miễn phí!"
+                                        "TÀI KHOẢN CỬA HÀNG",
+                                        "Vui lòng đăng nhập Tài khoản Cửa hàng để đồng bộ Máy chủ. Bạn vẫn có thể Sao lưu vào máy!"
                                     )
                                 } else {
                                     backupInitialTab = BackupDialogTab.REMOTE_SERVER
@@ -2333,7 +2333,7 @@ fun SettingScreen(
                     )
                 }
 
-                if (!AppConfig.IS_PRODUCTION_MODE) {
+                if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI) {
                     val errorCount = recentDiagnosticLogs.count { it.mucDo in setOf("WARN", "ERROR", "FATAL") }
                     SectionCard(
                         title = "Thông tin thiết bị & Chẩn đoán kỹ thuật",
@@ -2605,7 +2605,7 @@ fun SettingScreen(
         )
     }
 
-    if (!AppConfig.IS_PRODUCTION_MODE && showLogViewerDialog) {
+    if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI && showLogViewerDialog) {
         SystemLogViewerDialog(
             onDismissRequest = { showLogViewerDialog = false }
         )

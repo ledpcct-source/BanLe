@@ -42,7 +42,7 @@ object PosOutbox {
     var lastFlushError: String by mutableStateOf("")
         private set
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     var lastBatchHadRejections: Boolean = false
         private set
 

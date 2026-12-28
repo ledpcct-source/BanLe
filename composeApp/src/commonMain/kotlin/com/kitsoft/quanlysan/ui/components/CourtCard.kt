@@ -44,14 +44,49 @@ fun floorPlanCardHeight(isCompact: Boolean = false): Dp {
     val simpleMode = ThemePreferences.simpleTableCardMode
     val nameExtra = (ThemePreferences.entityNameSize.deltaSp * if (simpleMode) 0.7f else 1.0f).dp
     val base = when {
-        simpleMode && isCompact -> 98.dp
-        simpleMode && windowInfo.isPhone -> 104.dp
-        simpleMode -> 100.dp
-        isCompact -> 114.dp
-        windowInfo.isPhone -> 124.dp
-        else -> 120.dp
+        simpleMode && isCompact -> 106.dp
+        simpleMode && windowInfo.isPhone -> 112.dp
+        simpleMode -> 108.dp
+        isCompact -> 120.dp
+        windowInfo.isPhone -> 130.dp
+        else -> 126.dp
     }
     return base + nameExtra
+}
+
+/**
+ * Tự động tính cỡ chữ tối ưu để tên bàn/sân luôn hiển thị đầy đủ (1 dòng nếu đủ rộng,
+ * tự co chữ và xuống tối đa 2 dòng nếu tên dài hoặc thẻ hẹp ở mọi chế độ).
+ */
+private fun computeAutoFitTableNameSp(
+    name: String,
+    availableWidthDp: Float,
+    preferredSp: Float,
+    minSp: Float = 11.5f
+): Float {
+    val clean = name.trim()
+    if (clean.isEmpty() || availableWidthDp <= 0f) return preferredSp
+    val charWidthRatio = 0.56f
+    // Ưu tiên hiển thị trọn vẹn trên 1 dòng từ cỡ chữ chuẩn xuống tới 13sp
+    val singleLineMin = minOf(preferredSp, 13f)
+    var candidate = preferredSp
+    while (candidate >= singleLineMin) {
+        val estWidth = clean.length * candidate * charWidthRatio
+        if (estWidth <= availableWidthDp - 2f) return candidate
+        candidate -= 0.5f
+    }
+    // Tên dài hơn 1 dòng -> cho phép 2 dòng, đảm bảo vừa cả từ dài nhất lẫn tổng chiều dài trong 2 dòng
+    val longestWordLen = clean.split(Regex("""\s+""")).maxOfOrNull { it.length } ?: clean.length
+    val twoLineCandidates = listOf(
+        minOf(preferredSp, 14.5f),
+        14f, 13.5f, 13f, 12.5f, 12f, minSp
+    ).distinct().sortedDescending()
+    return twoLineCandidates.firstOrNull { sp ->
+        val charsPerLine = (availableWidthDp / (sp * charWidthRatio)).coerceAtLeast(1f)
+        val fitsLongestWord = longestWordLen <= charsPerLine + 0.3f
+        val fitsTwoLines = clean.length <= charsPerLine * 1.92f
+        fitsLongestWord && fitsTwoLines
+    } ?: minSp
 }
 
 fun isGenericTableGuestName(rawGuest: String, tenBan: String = ""): Boolean {
@@ -171,7 +206,8 @@ fun CourtCard(
         elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 5.dp else 2.dp)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isNarrowCard = isCompact || maxWidth < 200.dp
+            val cardMaxWidth = maxWidth
+            val isNarrowCard = isCompact || cardMaxWidth < 200.dp
             val customGuestText = san.meaningfulGuestNote()
             val badgeText = when {
                 isWaitingPay -> if (isNarrowCard) "Chờ thu" else "Chờ thu tiền"
@@ -246,6 +282,18 @@ fun CourtCard(
                         .background(topAccentColor)
                 )
 
+                val cardPadH = if (simpleMode || isNarrowCard) 10.dp else 12.dp
+                val cardPadV = if (simpleMode) 6.dp else 7.dp
+                val availNameWidthDp = (cardMaxWidth - cardPadH * 2).value.coerceAtLeast(72f)
+                val baseNameSp = ((if (simpleMode || isNarrowCard) 15f else 16.5f) + ThemePreferences.entityNameSize.deltaSp * 0.6f)
+                    .coerceIn(13.5f, 19f)
+                val fittedNameSp = computeAutoFitTableNameSp(
+                    name = san.tenBan,
+                    availableWidthDp = availNameWidthDp,
+                    preferredSp = baseNameSp,
+                    minSp = 11.5f
+                )
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -257,61 +305,69 @@ fun CourtCard(
                                 )
                             } else Modifier
                         )
-                        .padding(
-                            horizontal = if (simpleMode || isNarrowCard) 10.dp else 12.dp,
-                            vertical = if (simpleMode) 7.dp else 9.dp
-                        ),
+                        .padding(horizontal = cardPadH, vertical = cardPadV),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Phần trên: Tên bàn in đậm + Badge trạng thái bo tròn + Khu vực / Ghi chú gọn sạch
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    // Hàng 1: Dải meta gọn trên đỉnh (#STT + Khu vực/Ghi chú bên trái | Badge trạng thái bên phải)
+                    // Tách hẳn khỏi Tên bàn để Tên bàn luôn chiếm trọn 100% bề ngang thẻ và không bao giờ bị cắt chữ!
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.weight(1f).padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f).padding(end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (isReorderMode) {
-                                    StatusPill(text = "#$positionNumber", color = PosColors.Blue, filled = true, fontSize = 9.5f)
-                                }
-                                EntityNameText(
-                                    text = san.tenBan,
-                                    compact = simpleMode || isNarrowCard,
-                                    maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                            if (isReorderMode) {
+                                StatusPill(text = "#$positionNumber", color = PosColors.Blue, filled = true, fontSize = 9.5f)
                             }
-
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = badgeBgColor
-                            ) {
+                            if (!simpleMode) {
                                 Text(
-                                    text = badgeText,
-                                    fontSize = if (simpleMode || isNarrowCard) 10.sp else 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = badgeTextColor,
+                                    text = subtitleMeta,
+                                    fontSize = 11.sp,
+                                    color = if (isDatTruoc) PosColors.Amber else PosColors.TextMuted,
+                                    fontWeight = if (isDatTruoc) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        if (!simpleMode) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = badgeBgColor
+                        ) {
                             Text(
-                                text = subtitleMeta,
-                                fontSize = 11.5.sp,
-                                color = if (isDatTruoc) PosColors.Amber else PosColors.TextMuted,
-                                fontWeight = if (isDatTruoc) FontWeight.Medium else FontWeight.Normal,
+                                text = badgeText,
+                                fontSize = if (simpleMode || isNarrowCard) 9.5.sp else 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = badgeTextColor,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                    }
+
+                    // Hàng 2: TÊN BÀN / SÂN chiếm trọn 100% bề rộng thẻ, tự co giãn cỡ chữ & xuống tối đa 2 dòng để hiển thị đầy đủ
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = san.tenBan,
+                            fontSize = fittedNameSp.sp,
+                            lineHeight = (fittedNameSp * 1.18f).sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     // Phần chân thẻ phân tách mảnh chuẩn Demo Mới:

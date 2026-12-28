@@ -61,7 +61,7 @@ fun DialogThemSuaNcc(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 500.dp)
+                .widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .padding(vertical = 12.dp),
             shape = RoundedCornerShape(16.dp),
@@ -310,7 +310,7 @@ fun DialogLichSuNcc(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 640.dp)
+                .widthIn(max = PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(0.96f)
                 .fillMaxHeight(0.9f),
             shape = RoundedCornerShape(16.dp),

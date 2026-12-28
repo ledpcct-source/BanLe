@@ -847,3 +847,43 @@ fun AdaptiveSheet(
         }
     }
 }
+
+/**
+ * Hộp thoại xác nhận hành động quan trọng chuẩn Material Design gọn gàng, liền mạch:
+ * - Icon đặt trong khung squircle bo góc gắn liền hàng tiêu đề + phụ đề (không rời rạc, không lơ lửng)
+ * - Hỗ trợ danh sách điểm nhấn tác động (bullet callout) và hàng nút cân đối dưới chân hộp thoại
+ * - Tuân thủ AGENTS.md Rule 3 & 6: giới hạn chiều cao <= 95% màn hình, cuộn được, nút 1 dòng không gãy chữ, đồng bộ màu chủ đề động.
+ */
+@Composable
+fun PosConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
+    confirmIcon: ImageVector? = null,
+    accentColor: Color = PosColors.Orange,
+    highlights: List<String> = emptyList(),
+    dismissText: String = "Hủy bỏ",
+    isBusy: Boolean = false
+) {
+    PosAlertDialog(
+        title = title,
+        subtitle = subtitle,
+        message = message,
+        icon = icon,
+        accentColor = accentColor,
+        highlights = highlights,
+        confirmText = confirmText,
+        confirmIcon = confirmIcon,
+        dismissText = dismissText,
+        size = PosDialogSize.COMPACT,
+        isBusy = isBusy,
+        listener = object : PosDialogListener {
+            override fun onConfirm() = onConfirm()
+            override fun onDismiss() = onDismiss()
+        }
+    )
+}

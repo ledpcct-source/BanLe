@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kitsoft.quanlysan.config.AppConfig
@@ -44,6 +45,7 @@ import com.kitsoft.quanlysan.printer.ReceiptData
 import com.kitsoft.quanlysan.printer.ReceiptItem
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
+import com.kitsoft.quanlysan.ui.components.CashTenderPanel
 import com.kitsoft.quanlysan.ui.components.DialogHuyMon
 import com.kitsoft.quanlysan.ui.components.DialogInPhieuPos58
 import com.kitsoft.quanlysan.ui.components.DialogSuaGiaMon
@@ -52,6 +54,7 @@ import com.kitsoft.quanlysan.ui.components.formatMoney
 import com.kitsoft.quanlysan.ui.components.resolveCustomGuestText
 import com.kitsoft.quanlysan.ui.design.*
 import com.kitsoft.quanlysan.utils.KitLog
+import com.kitsoft.quanlysan.utils.KitStorage
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
@@ -102,9 +105,12 @@ fun ThanhToanScreen(
     var cancellingDefaultQty by remember(san.idBan) { mutableStateOf(1.0) }
     var isCancellingItem by remember(san.idBan) { mutableStateOf(false) }
     var isChotting by remember(san.idBan) { mutableStateOf(false) }
-    var selectedKmId by remember(san.idBan) { mutableStateOf(0L) }
+    var selectedKmIds by remember(san.idBan) { mutableStateOf<List<Long>>(emptyList()) }
     var serverKmName by remember(san.idBan) { mutableStateOf("") }
     var isApplyingPromo by remember(san.idBan) { mutableStateOf(false) }
+    var isPaymentGuideDismissed by remember {
+        mutableStateOf(KitStorage.getBoolean("UI_HINT_THANH_TOAN_GUIDE_DISMISSED_V1", false))
+    }
 
     val currentBanIdRef = rememberUpdatedState(san.idBan)
     suspend fun reloadDetail() {
@@ -123,7 +129,7 @@ fun ThanhToanScreen(
             danhSachTamThu = data.danhSachTamThu
             daChotTinhTien = data.daChotTinhTien == 1
             nguoiTinhTien = data.nguoiTinhTien
-            selectedKmId = data.idKmai
+            selectedKmIds = data.appliedKmIds.ifEmpty { if (data.idKmai > 0L) listOf(data.idKmai) else emptyList() }
             serverKmName = data.tenKhuyenMai
         }.onFailure { err ->
             debugResponseText = repo.lastSanDebugResponse.ifBlank { "Lỗi kết nối máy chủ: ${err.message}" }
@@ -217,35 +223,37 @@ fun ThanhToanScreen(
     val menuList by (repository?.menuList ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
     val menuById = remember(menuList) { menuList.associateBy { it.idFood } }
     val khuyenMaiList by (repository?.khuyenMaiList ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
-    val activePromos = remember(khuyenMaiList, selectedKmId) {
-        khuyenMaiList.filter { it.isApDungHomNay() || it.idKm == selectedKmId }
+    val activePromos = remember(khuyenMaiList, selectedKmIds) {
+        khuyenMaiList.filter { it.isApDungHomNay() || it.idKm in selectedKmIds }
     }
-    val selectedPromo = remember(khuyenMaiList, selectedKmId) { khuyenMaiList.firstOrNull { it.idKm == selectedKmId } }
+    val selectedPromos = remember(khuyenMaiList, selectedKmIds) {
+        selectedKmIds.mapNotNull { id -> khuyenMaiList.firstOrNull { it.idKm == id } }
+    }
 
-    fun handleSelectPromo(targetKmId: Long) {
+    fun handleSelectPromos(targetKmIds: List<Long>) {
         checkoutError = null
         checkoutSuccessNote = null
+        val cleanIds = targetKmIds.filter { it > 0L }.distinct()
         val repo = repository
         if (repo == null) {
-            selectedKmId = targetKmId
+            selectedKmIds = cleanIds
             return
         }
         isApplyingPromo = true
         coroutineScope.launch {
-            val res = if (targetKmId <= 0L) {
+            val res = if (cleanIds.isEmpty()) {
                 repo.huyKhuyenMaiBan(san.idBan)
             } else {
-                repo.apKhuyenMaiChoBan(san.idBan, targetKmId)
+                repo.apNhieuKhuyenMaiChoBan(san.idBan, cleanIds)
             }
             isApplyingPromo = false
             res.onSuccess { data ->
                 orderList = data.chiTietMon
                 daChotTinhTien = data.daChotTinhTien == 1
                 daTamThuServer = data.daTamThu
-                selectedKmId = data.idKmai
+                selectedKmIds = data.appliedKmIds.ifEmpty { if (data.idKmai > 0L) listOf(data.idKmai) else emptyList() }
                 serverKmName = data.tenKhuyenMai
-                val kmLinesCount = data.chiTietMon.count { it.isKhuyenMaiLine }
-                checkoutSuccessNote = if (targetKmId <= 0L) {
+                checkoutSuccessNote = if (cleanIds.isEmpty()) {
                     "Đã gỡ khuyến mãi • Vui lòng bấm 'Tạm tính' lại trước khi Thu tiền!"
                 } else {
                     "Đã áp khuyến mãi (-${formatMoney(data.giamGiaKm)}) • Vui lòng bấm 'Tạm tính' lại trước khi Thu tiền!"
@@ -301,23 +309,26 @@ fun ThanhToanScreen(
     val tienDichVuGoc = regularItems.sumOf { it.thanhTien }
     val giamGiaTuDong = kmSplitItems.sumOf { -it.thanhTien }.coerceAtLeast(0L)
     val tongTruocGiam = tienGio + tienDichVuGoc
-    val giamGia = remember(selectedPromo, regularItems, giamGiaTuDong, tongTruocGiam) {
+    val giamGia = remember(selectedPromos, regularItems, giamGiaTuDong, tongTruocGiam) {
         if (giamGiaTuDong > 0L) {
             giamGiaTuDong.coerceIn(0L, tongTruocGiam)
         } else {
-            selectedPromo?.tinhTienGiamTuOrder(regularItems, tongTruocGiam) ?: 0L
+            com.kitsoft.quanlysan.model.computeStackedPromosFromOrder(selectedPromos, regularItems, tongTruocGiam).tongGiam
         }
     }
     val tienDichVu = (tienDichVuGoc - giamGia).coerceAtLeast(0L)
     val tongThanhToan = (tongTruocGiam - giamGia).coerceAtLeast(0L)
     val daTamThu = daTamThuServer
     val conPhaiThu = (tongThanhToan - daTamThu).coerceAtLeast(0L)
-    val appliedKmLabel = serverKmName.ifBlank { selectedPromo?.tenKm.orEmpty() }
+    val appliedKmLabel = serverKmName.ifBlank { selectedPromos.joinToString(" + ") { it.tenKm } }
 
     var hinhThucThanhToan by remember(san.idBan) { mutableStateOf("TIEN_MAT") }
+    var khachDuaStr by remember(san.idBan) { mutableStateOf("") }
+    val khachDua = khachDuaStr.filter { it.isDigit() }.toLongOrNull() ?: 0L
     // Bước 2 (Thu tiền) là thao tác quan trọng: luôn yêu cầu tích dấu check xác nhận đúng số tiền cần thu (tự reset khi số tiền đổi)
     var isConfirmed by remember(san.idBan, daChotTinhTien, conPhaiThu) { mutableStateOf(false) }
     var showPrintDialog by remember(san.idBan) { mutableStateOf(false) }
+    var isConfirmingTamTinhDialog by remember(san.idBan) { mutableStateOf(false) }
     var printDialogCopies by remember(san.idBan) { mutableStateOf(1) }
     var paidReceiptToPreview by remember(san.idBan) { mutableStateOf<ReceiptData?>(null) }
     var paidPrintCopies by remember(san.idBan) { mutableStateOf(1) }
@@ -351,6 +362,9 @@ fun ThanhToanScreen(
 
         val printNow = nowPrintTimestamp()
         val activeFmt = ShopPreferences.invoicePaperFormat
+        val validExtraPaid = if (daThuTien && hinhThucThanhToan == "TIEN_MAT" && khachDua > 0L && khachDua >= conPhaiThu) khachDua else 0L
+        val receiptKhachDua = if (validExtraPaid > 0L) daTamThu + validExtraPaid else 0L
+        val receiptTienThua = if (validExtraPaid > conPhaiThu) validExtraPaid - conPhaiThu else 0L
         return ReceiptData(
             tieuDe = if (daThuTien) "HOÁ ĐƠN THANH TOÁN" else "PHIẾU TẠM TÍNH",
             tenQuan = ShopPreferences.shopName.ifBlank { "QUẢN LÝ QUÁN POS" },
@@ -383,6 +397,8 @@ fun ThanhToanScreen(
             giamGia = giamGia,
             tenKhuyenMai = appliedKmLabel,
             tongCong = tongThanhToan,
+            tienKhachDua = receiptKhachDua,
+            tienThua = receiptTienThua,
             daTamThu = if (daThuTien) 0L else daTamThu,
             conPhaiThu = if (daThuTien) 0L else conPhaiThu,
             thuNgan = SessionManager.currentUser?.tenNhanVien.orEmpty(),
@@ -400,7 +416,8 @@ fun ThanhToanScreen(
     val isMayQuay = AppConfig.serverType == ServerType.MAY_QUAY
     val isMayQuayOnline = !isMayQuay || LanConnectionState.isOnline
     val pendingOutboxCount = if (isMayQuay) PosOutbox.items.size else 0
-    val canProceedCheckout = canThuTien && daChotTinhTien && isConfirmed && isMayQuayOnline && !isPaying
+    val isCashShort = hinhThucThanhToan == "TIEN_MAT" && khachDua > 0L && conPhaiThu > 0L && khachDua < conPhaiThu
+    val canProceedCheckout = canThuTien && daChotTinhTien && isConfirmed && !isCashShort && isMayQuayOnline && !isPaying
 
     fun handleChotTinhTienVaIn(forceManualPrint: Boolean = false) {
         if (isChotting) return
@@ -423,52 +440,17 @@ fun ThanhToanScreen(
             return
         }
         checkoutError = null
-        isChotting = true
-        val shouldOpenLocalPrint = if (isMayQuay) ShopPreferences.resolveShouldPrintLocallyOnClient() else true
-        coroutineScope.launch {
-            try {
-                if (repository != null) {
-                    val chotRes = repository.chotTinhTien(san.idBan)
-                    if (chotRes.isFailure) {
-                        checkoutError = chotRes.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!"
-                        return@launch
-                    }
-                    daChotTinhTien = true
-                    nguoiTinhTien = SessionManager.currentUser?.tenNhanVien.orEmpty()
-                    checkoutSuccessNote = if (isMayQuay && !shouldOpenLocalPrint) {
-                        when {
-                            !ShopPreferences.usePrinter ->
-                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ."
-                            ShopPreferences.printCopiesTinhTien <= 0 ->
-                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ (không tự in)."
-                            else ->
-                                "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ! Máy chủ tự in ${ShopPreferences.printCopiesTinhTien} phiếu."
-                        }
-                    } else {
-                        "Đã hoàn tất Bước 1 Tạm tính (${formatMoney(conPhaiThu)})! Tích dấu check xác nhận số tiền để thực hiện Bước 2 Thu tiền."
-                    }
-                } else {
-                    daChotTinhTien = true
-                }
-                onInTamTinh?.invoke()
-                val copiesToUse = if (forceManualPrint) {
-                    ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
-                } else {
-                    if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
-                }
-                val shouldOpenDialogNow = if (isMayQuay) {
-                    shouldOpenLocalPrint || (forceManualPrint && (!usePrinter || ShopPreferences.printCopiesTinhTien <= 0))
-                } else {
-                    forceManualPrint || true
-                }
-                if (shouldOpenDialogNow && usePrinter && copiesToUse > 0) {
-                    printDialogCopies = copiesToUse
-                    showPrintDialog = true
-                }
-            } finally {
-                isChotting = false
-            }
+        if (!forceManualPrint && !daChotTinhTien) {
+            // Bước 1: Mở hộp thoại Xem trước hóa đơn để người dùng chọn số lượng phiếu in rồi bấm Tạm tính
+            printDialogCopies = if (usePrinter) ShopPreferences.printCopiesTinhTien else 0
+            isConfirmingTamTinhDialog = true
+            showPrintDialog = true
+            return
         }
+        // Khi đã Tạm tính rồi và bấm "In tạm tính" -> mở hộp thoại xem trước & in lại
+        printDialogCopies = ShopPreferences.printCopiesTinhTien.coerceAtLeast(1)
+        isConfirmingTamTinhDialog = false
+        showPrintDialog = true
     }
 
     fun executeSafeCheckout() {
@@ -504,7 +486,8 @@ fun ThanhToanScreen(
                 hinhThuc = hinhThucThanhToan,
                 giamGia = giamGia,
                 tenKhuyenMai = if (giamGia > 0L) appliedKmLabel else "",
-                idKm = if (giamGia > 0L) selectedKmId else 0L
+                idKm = if (giamGia > 0L) (selectedKmIds.firstOrNull() ?: 0L) else 0L,
+                tienKhachDua = if (hinhThucThanhToan == "TIEN_MAT" && khachDua > 0L) khachDua else 0L
             )
             isPaying = false
             res.onSuccess {
@@ -524,486 +507,619 @@ fun ThanhToanScreen(
 
     @Composable
     fun LeftInvoiceDetailsColumn() {
-        // Khối tiêu đề Phiếu thanh toán chuẩn VinschoolOne Demo (không lặp lại tên bàn đã hiển thị trên AppHeader Navy)
         val customGuestNote = com.kitsoft.quanlysan.ui.components.resolveCustomGuestText(san)
+            ?.takeIf { !it.equals(san.tenBan, ignoreCase = true) }
         val billCode = if (san.idHdonHienTai > 0L) "#HD-${san.idHdonHienTai}" else "#HD-${san.idBan}"
+        val tongPhan = regularItems.sumOf { it.soLuong }
+
+        // Gộp toàn bộ thông tin phiếu + giờ phục vụ + chi tiết món vào 1 Card gọn gàng duy nhất
         PosCard(elevation = 2.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f).padding(end = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = "Phiếu thanh toán $billCode",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PosColors.TextMuted,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            append(customGuestNote ?: if (san.isMangVe == 1) "Khách mang về" else "Khách lẻ")
-                            append(" • Vào lúc ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi")
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (daChotTinhTien) PosColors.Amber.copy(alpha = 0.14f) else PosColors.Emerald.copy(alpha = 0.12f)
-                ) {
-                    Text(
-                        text = if (daChotTinhTien) "Chờ thu tiền" else "Đang phục vụ",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (daChotTinhTien) PosColors.Amber else PosColors.Emerald,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
-
-        PosCard(
-            containerColor = MaterialTheme.colorScheme.surface,
-            borderWidth = 0.dp,
-            elevation = 2.dp
-        ) {
-            val hintColor = if (daChotTinhTien) PosColors.Amber else PosColors.Navy
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // 1. Thanh tiêu đề phiếu gọn (không lặp lại tên bàn/khách đã hiện trên AppHeader)
+                Row(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(hintColor.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (daChotTinhTien) Icons.Default.ReceiptLong else Icons.Default.Info,
-                        contentDescription = null,
-                        tint = hintColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = if (daChotTinhTien) {
-                        buildString {
-                            append("Bước 2/2 — Đã tạm tính")
-                            if (nguoiTinhTien.isNotBlank()) append(" ($nguoiTinhTien)")
-                            append(": Tích dấu check xác nhận số tiền cần thu bên dưới rồi bấm Thu tiền. Nếu khách đổi/hủy món, bấm (-) để ghi lý do.")
-                        }
-                    } else {
-                        "Bước 1/2 — Chưa tạm tính: Kiểm tra danh sách món, khuyến mãi và bấm \"Tạm tính\" trước khi chuyển sang Bước 2 Thu tiền."
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // Khối 1: Thông tin giờ phục vụ / tiền giờ sân (tự động ưu tiên món tính giờ theo ca nếu có)
-        SectionCard(
-            title = when {
-                activeHourlyMonLabel.isNotBlank() -> "Tiền giờ theo ca ($activeHourlyMonLabel)"
-                !isHourlyTable -> "Thông tin phục vụ $unitLower"
-                else -> "Tiền giờ $unitLower (${san.loaiSan.tenHienThi})"
-            },
-            icon = if (!isHourlyTable) "☕" else "⏱️",
-            trailingContent = {
-                Text(
-                    text = if (!isHourlyTable && tienGio <= 0L) "Không tính giờ" else formatMoney(tienGio),
-                    style = PosText.moneyValue,
-                    color = PosColors.EmeraldDark
-                )
-            }
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = if (!isHourlyTable) "Thời gian ngồi:" else "Thời lượng đã chơi:",
-                    fontSize = 13.sp,
-                    color = PosColors.TextSecondary
-                )
-                Text(thoiGianHienThi, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = when {
-                        activeHourlyMonLabel.isNotBlank() -> "Tính theo món mặc định:"
-                        !isHourlyTable -> "Chế độ tính phí:"
-                        else -> "Đơn giá giờ:"
-                    },
-                    fontSize = 13.sp,
-                    color = PosColors.TextSecondary
-                )
-                Text(
-                    text = when {
-                        moTaTienGioServer.isNotBlank() -> moTaTienGioServer
-                        defaultHourlyMon != null -> "${formatMoney(defaultHourlyMon.donGiaGioHienTai())} / giờ (theo ca)"
-                        !isHourlyTable -> "Chỉ tính tiền món gọi"
-                        else -> "${formatMoney(san.donGiaGio)} / giờ"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (activeHourlyMonLabel.isNotBlank()) PosColors.EmeraldDark else PosColors.TextSecondary,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.padding(start = 12.dp)
-                )
-            }
-            if (san.sdtKhach.isNotBlank()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("SĐT khách hàng:", fontSize = 13.sp, color = PosColors.TextSecondary)
-                    Text(san.sdtKhach, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // Khối 2: Chi tiết món / dịch vụ (QUY TẮC 1: Tên món to rõ)
-        SectionCard(
-            title = "Chi tiết món & dịch vụ",
-            icon = "🥤",
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isLoadingChiTiet || isApplyingPromo) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    }
-                    val tongPhan = regularItems.sumOf { it.soLuong }
-                    StatusPill(
-                        text = buildString {
-                            append("${regularItems.size} món (${formatQuantity(tongPhan)} phần)")
-                            if (kmSplitItems.isNotEmpty()) append(" • +${kmSplitItems.size} dòng KM")
-                        },
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (AppConfig.isDebugMode) {
-                        Surface(
-                            onClick = { isDebugVisible = !isDebugVisible },
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "🛠️",
+                                text = "Phiếu $billCode",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isLoadingChiTiet || isApplyingPromo) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                        Text(
+                            text = buildString {
+                                if (!customGuestNote.isNullOrBlank()) append("$customGuestNote • ")
+                                if (san.sdtKhach.isNotBlank()) append("${san.sdtKhach} • ")
+                                append("Vào ${san.tgBatDau.ifBlank { "Đang mở" }} • $thoiGianHienThi")
+                                if (nguoiTinhTien.isNotBlank() && daChotTinhTien) append(" • Tạm tính: $nguoiTinhTien")
+                            },
+                            fontSize = 12.sp,
+                            color = PosColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPill(
+                            text = buildString {
+                                append("${regularItems.size} món (${formatQuantity(tongPhan)})")
+                                if (kmSplitItems.isNotEmpty()) append(" +${kmSplitItems.size} KM")
+                            },
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (daChotTinhTien) PosColors.Amber.copy(alpha = 0.14f) else PosColors.Emerald.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = if (daChotTinhTien) "Chờ thu tiền" else "Đang phục vụ",
                                 fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                fontWeight = FontWeight.Bold,
+                                color = if (daChotTinhTien) PosColors.Amber else PosColors.Emerald,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.5.dp)
+                            )
+                        }
+                        if (AppConfig.isDebugMode) {
+                            Surface(
+                                onClick = { isDebugVisible = !isDebugVisible },
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "🛠️",
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. Dòng hướng dẫn lần đầu (có dấu X để đóng vĩnh viễn sau khi đã xem)
+                if (!isPaymentGuideDismissed) {
+                    val hintColor = if (daChotTinhTien) PosColors.Amber else PosColors.Navy
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(hintColor.copy(alpha = 0.08f))
+                            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (daChotTinhTien) Icons.Default.ReceiptLong else Icons.Default.Info,
+                            contentDescription = null,
+                            tint = hintColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (daChotTinhTien) {
+                                "Bước 2/2: Tích dấu check xác nhận số tiền rồi bấm Thu tiền. Đổi/hủy món bấm (-) để ghi lý do."
+                            } else {
+                                "Bước 1/2: Kiểm tra món & khuyến mãi rồi bấm \"Tạm tính\" trước khi chuyển sang Thu tiền."
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                isPaymentGuideDismissed = true
+                                KitStorage.putBoolean("UI_HINT_THANH_TOAN_GUIDE_DISMISSED_V1", true)
+                            },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Đóng hướng dẫn",
+                                tint = PosColors.TextMuted,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 }
-            }
-        ) {
-            if (orderList.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (isLoadingChiTiet) "Đang tải danh sách món..." else "Chưa gọi món hoặc dịch vụ nào",
-                        fontSize = 13.sp,
-                        fontStyle = FontStyle.Italic,
-                        color = PosColors.TextMuted
-                    )
-                }
-            } else {
-                orderList.forEachIndexed { idx, item ->
-                    if (item.isKhuyenMaiLine) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = PosColors.Amber.copy(alpha = 0.11f),
-                            border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.28f)),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+
+                // 3. Tiền giờ phục vụ (chỉ hiển thị khi bàn/sân thực sự có tính giờ)
+                if (isHourlyTable || tienGio > 0L) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PosColors.Emerald.copy(alpha = 0.05f))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.tenFood,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PosColors.Amber,
-                                        maxLines = 2
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append("${item.soLuongHienThi} ")
-                                            append(item.dviTinh.ifBlank { "phần" })
-                                            append(" × ${formatMoney(item.donGia)}")
-                                            if (item.ghiChu.isNotBlank()) append(" • ${item.ghiChu}")
-                                        },
-                                        fontSize = 11.sp,
-                                        color = PosColors.TextMuted
-                                    )
-                                }
-                                Text(
-                                    text = formatMoney(item.thanhTien),
-                                    style = PosText.moneyValue,
-                                    color = PosColors.Amber,
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.widthIn(min = 84.dp)
-                                )
-                                if (canRemoveOrder && item.idHdct > 0L) {
-                                    IconButton(
-                                        onClick = { handleRemoveSingleKmLine(item) },
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Gỡ dòng KM",
-                                            tint = PosColors.Rose,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = if (activeHourlyMonLabel.isNotBlank()) {
+                                    "⏱️ Tiền giờ theo ca ($activeHourlyMonLabel)"
+                                } else {
+                                    "⏱️ Tiền giờ $unitLower (${san.loaiSan.tenHienThi})"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    moTaTienGioServer.isNotBlank() -> moTaTienGioServer
+                                    defaultHourlyMon != null -> "${formatMoney(defaultHourlyMon.donGiaGioHienTai())} / giờ (theo ca)"
+                                    else -> "${formatMoney(san.donGiaGio)} / giờ"
+                                },
+                                fontSize = 11.5.sp,
+                                color = PosColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = formatMoney(tienGio),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PosColors.EmeraldDark
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // 4. Danh sách món & dịch vụ gọn gàng trong cùng Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (orderList.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isLoadingChiTiet) "Đang tải danh sách món..." else "Chưa gọi món hoặc dịch vụ nào",
+                                fontSize = 13.sp,
+                                fontStyle = FontStyle.Italic,
+                                color = PosColors.TextMuted
+                            )
                         }
                     } else {
-                        val catalogMon = menuById[item.idFood]
-                        val isMissingPriceRow = highlightZeroPriceRows && item.donGia <= 0L
-                        val isDuplicateItemRow = item.tenFood.trim().lowercase() in duplicateFoodNames
-                        val canEditFixedZero = (catalogMon?.isGiaDong != true) && item.donGia == 0L
-                        val canEditItemPrice = ((catalogMon?.isGiaDong == true) || canEditFixedZero) && (canAddOrder || canThuTien)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                isMissingPriceRow -> PosColors.Rose.copy(alpha = 0.12f)
-                                isDuplicateItemRow -> Color(0xFFFFF3E0)
-                                else -> Color.Transparent
-                            },
-                            border = if (isMissingPriceRow) BorderStroke(1.5.dp, PosColors.Rose) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = if (isMissingPriceRow || isDuplicateItemRow) 8.dp else 0.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                // QUY TẮC 1: Tên món hiển thị to, đậm, dễ kiểm hóa đơn
-                                EntityNameText(
-                                    text = item.tenFood,
-                                    maxLines = 2,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                )
-                                // Thành tiền của món
-                                Text(
-                                    text = formatMoney(item.thanhTien),
-                                    style = PosText.moneyValue,
-                                    color = PosColors.EmeraldDark,
-                                    textAlign = TextAlign.End
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(if (canEditItemPrice) Modifier.clickable { editingPriceItem = item } else Modifier)
+                        orderList.forEachIndexed { idx, item ->
+                            if (item.isKhuyenMaiLine) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PosColors.Amber.copy(alpha = 0.11f),
+                                    border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.28f)),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                                 ) {
-                                    if (canEditItemPrice) {
-                                        Surface(
-                                            onClick = { editingPriceItem = item },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = PosColors.Amber.copy(alpha = 0.14f),
-                                            border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.tenFood,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PosColors.Amber,
+                                                maxLines = 2
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append("${item.soLuongHienThi} ")
+                                                    append(item.dviTinh.ifBlank { "phần" })
+                                                    append(" × ${formatMoney(item.donGia)}")
+                                                    if (item.ghiChu.isNotBlank()) append(" • ${item.ghiChu}")
+                                                },
+                                                fontSize = 11.sp,
+                                                color = PosColors.TextMuted
+                                            )
+                                        }
+                                        Text(
+                                            text = formatMoney(item.thanhTien),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = PosColors.Amber,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier.widthIn(min = 80.dp)
+                                        )
+                                        if (canRemoveOrder && item.idHdct > 0L) {
+                                            IconButton(
+                                                onClick = { handleRemoveSingleKmLine(item) },
+                                                modifier = Modifier.size(24.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Edit,
-                                                    contentDescription = "Đổi giá",
-                                                    tint = PosColors.Amber,
-                                                    modifier = Modifier.size(11.dp)
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Gỡ dòng KM",
+                                                    tint = PosColors.Rose,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                val catalogMon = menuById[item.idFood]
+                                val isMissingPriceRow = highlightZeroPriceRows && item.donGia <= 0L
+                                val isDuplicateItemRow = item.tenFood.trim().lowercase() in duplicateFoodNames
+                                val canEditFixedZero = (catalogMon?.isGiaDong != true) && item.donGia == 0L
+                                val canEditItemPrice = ((catalogMon?.isGiaDong == true) || canEditFixedZero) && (canAddOrder || canThuTien)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = when {
+                                        isMissingPriceRow -> PosColors.Rose.copy(alpha = 0.12f)
+                                        isDuplicateItemRow -> Color(0xFFFFF3E0)
+                                        else -> Color.Transparent
+                                    },
+                                    border = if (isMissingPriceRow) BorderStroke(1.5.dp, PosColors.Rose) else null,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (!windowInfo.isPhone || windowInfo.widthDp >= 520.dp) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    horizontal = if (isMissingPriceRow || isDuplicateItemRow) 8.dp else 0.dp,
+                                                    vertical = 8.dp
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            // Tên món + đơn giá gọn trên cột trái
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Text(
-                                                    text = buildString {
-                                                        append(if (item.donGia > 0L) formatMoney(item.donGia) else "Nhập giá")
-                                                        if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
-                                                    },
-                                                    fontSize = 11.5.sp,
+                                                    text = item.tenFood,
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = PosColors.Amber
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
+                                                if (canEditItemPrice) {
+                                                    Surface(
+                                                        onClick = { editingPriceItem = item },
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = PosColors.Amber.copy(alpha = 0.14f),
+                                                        border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f))
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Edit, contentDescription = "Đổi giá", tint = PosColors.Amber, modifier = Modifier.size(11.dp))
+                                                            Text(
+                                                                text = buildString {
+                                                                    append(if (item.donGia > 0L) formatMoney(item.donGia) else "Nhập giá")
+                                                                    if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
+                                                                },
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = PosColors.Amber,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = buildString {
+                                                            append(formatMoney(item.donGia))
+                                                            if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
+                                                        },
+                                                        fontSize = 11.5.sp,
+                                                        color = PosColors.TextMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            // Bộ tăng/giảm SL
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Surface(
+                                                    onClick = { handleThayDoiSoLuong(item, -1) },
+                                                    shape = CircleShape,
+                                                    color = PosColors.RoseBg,
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Default.Remove, contentDescription = "Giảm", tint = PosColors.Rose, modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                                Text(
+                                                    text = item.soLuongHienThi,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.widthIn(min = 20.dp)
+                                                )
+                                                Surface(
+                                                    onClick = { handleThayDoiSoLuong(item, 1) },
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Default.Add, contentDescription = "Tăng", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                            }
+
+                                            // Thành tiền
+                                            Text(
+                                                text = formatMoney(item.thanhTien),
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = PosColors.EmeraldDark,
+                                                textAlign = TextAlign.End,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.widthIn(min = 72.dp)
+                                            )
+
+                                            // Trước Tính tiền: Xóa nháp | Sau Tính tiền: Hủy món
+                                            if (daChotTinhTien) {
+                                                Surface(
+                                                    onClick = {
+                                                        if (!canRemoveOrder) {
+                                                            checkoutError = "Tài khoản của bạn không có quyền hủy món đã gọi!"
+                                                        } else {
+                                                            cancellingDefaultQty = item.soLuong
+                                                            cancellingItem = item
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(7.dp),
+                                                    color = PosColors.RoseBg,
+                                                    border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.35f))
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.Close, contentDescription = "Hủy món", tint = PosColors.Rose, modifier = Modifier.size(12.dp))
+                                                        Text("Hủy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose, maxLines = 1, softWrap = false)
+                                                    }
+                                                }
+                                            } else {
+                                                Surface(
+                                                    onClick = { handleXoaMonNhap(item) },
+                                                    shape = RoundedCornerShape(7.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa nháp", tint = PosColors.TextSecondary, modifier = Modifier.size(12.dp))
+                                                        Text("Xóa", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary, maxLines = 1, softWrap = false)
+                                                    }
+                                                }
                                             }
                                         }
                                     } else {
-                                        Text(
-                                            text = buildString {
-                                                append(formatMoney(item.donGia))
-                                                if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
-                                            },
-                                            style = PosText.entitySub
-                                        )
-                                    }
-                                }
-
-                                // Nút tăng/giảm số lượng trực tiếp
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        onClick = { handleThayDoiSoLuong(item, -1) },
-                                        shape = CircleShape,
-                                        color = PosColors.RoseBg,
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Remove, contentDescription = "Giảm", tint = PosColors.Rose, modifier = Modifier.size(15.dp))
-                                        }
-                                    }
-
-                                    Text(
-                                        text = item.soLuongHienThi,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.widthIn(min = 24.dp)
-                                    )
-
-                                    Surface(
-                                        onClick = { handleThayDoiSoLuong(item, 1) },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Add, contentDescription = "Tăng", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                                        }
-                                    }
-                                }
-
-                                // Trước Tính tiền: nút Xóa nháp (không tính hủy món) | Sau Tính tiền: nút Hủy món (nhập lý do + lưu ID_NVIEN_HUY)
-                                if (daChotTinhTien) {
-                                    Surface(
-                                        onClick = {
-                                            if (!canRemoveOrder) {
-                                                checkoutError = "Tài khoản của bạn không có quyền hủy món đã gọi!"
-                                            } else {
-                                                cancellingDefaultQty = item.soLuong
-                                                cancellingItem = item
+                                        // Điện thoại hẹp: 2 dòng gọn gàng để tên món không bị bó hẹp
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(
+                                                    horizontal = if (isMissingPriceRow || isDuplicateItemRow) 8.dp else 0.dp,
+                                                    vertical = 6.dp
+                                                ),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = item.tenFood,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Text(
+                                                    text = formatMoney(item.thanhTien),
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = PosColors.EmeraldDark,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
                                             }
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = PosColors.RoseBg,
-                                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Close,
-                                                contentDescription = "Hủy món",
-                                                tint = PosColors.Rose,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Hủy",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = PosColors.Rose
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Surface(
-                                        onClick = { handleXoaMonNhap(item) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Xóa nháp",
-                                                tint = PosColors.TextSecondary,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = "Xóa",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PosColors.TextSecondary
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    if (canEditItemPrice) {
+                                                        Surface(
+                                                            onClick = { editingPriceItem = item },
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = PosColors.Amber.copy(alpha = 0.14f),
+                                                            border = BorderStroke(1.dp, PosColors.Amber.copy(alpha = 0.45f))
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                            ) {
+                                                                Icon(Icons.Default.Edit, contentDescription = "Đổi giá", tint = PosColors.Amber, modifier = Modifier.size(11.dp))
+                                                                Text(
+                                                                    text = buildString {
+                                                                        append(if (item.donGia > 0L) formatMoney(item.donGia) else "Nhập giá")
+                                                                        if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
+                                                                    },
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = PosColors.Amber,
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Text(
+                                                            text = buildString {
+                                                                append(formatMoney(item.donGia))
+                                                                if (item.dviTinh.isNotBlank()) append(" / ${item.dviTinh}")
+                                                            },
+                                                            fontSize = 11.5.sp,
+                                                            color = PosColors.TextMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Surface(
+                                                        onClick = { handleThayDoiSoLuong(item, -1) },
+                                                        shape = CircleShape,
+                                                        color = PosColors.RoseBg,
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Default.Remove, contentDescription = "Giảm", tint = PosColors.Rose, modifier = Modifier.size(14.dp))
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = item.soLuongHienThi,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        textAlign = TextAlign.Center,
+                                                        modifier = Modifier.widthIn(min = 20.dp)
+                                                    )
+                                                    Surface(
+                                                        onClick = { handleThayDoiSoLuong(item, 1) },
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Default.Add, contentDescription = "Tăng", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                                        }
+                                                    }
+                                                }
+                                                if (daChotTinhTien) {
+                                                    Surface(
+                                                        onClick = {
+                                                            if (!canRemoveOrder) {
+                                                                checkoutError = "Tài khoản của bạn không có quyền hủy món đã gọi!"
+                                                            } else {
+                                                                cancellingDefaultQty = item.soLuong
+                                                                cancellingItem = item
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(7.dp),
+                                                        color = PosColors.RoseBg,
+                                                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.35f))
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Close, contentDescription = "Hủy món", tint = PosColors.Rose, modifier = Modifier.size(12.dp))
+                                                            Text("Hủy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PosColors.Rose, maxLines = 1, softWrap = false)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Surface(
+                                                        onClick = { handleXoaMonNhap(item) },
+                                                        shape = RoundedCornerShape(7.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Xóa nháp", tint = PosColors.TextSecondary, modifier = Modifier.size(12.dp))
+                                                            Text("Xóa", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary, maxLines = 1, softWrap = false)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+
+                            if (idx < orderList.size - 1 && !item.isKhuyenMaiLine) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            }
                         }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(top = 4.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Cộng tiền món:",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PosColors.TextSecondary
+                            )
+                            Text(formatMoney(tienDichVuGoc), fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.EmeraldDark)
                         }
                     }
-
-                    if (idx < orderList.size - 1 && !item.isKhuyenMaiLine) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-
-                if (giamGia > 0L) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Tiền món trước khuyến mãi:", fontSize = 12.5.sp, color = PosColors.TextMuted)
-                        Text(formatMoney(tienDichVuGoc), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("🎁 Tổng khuyến mãi tách dòng:", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PosColors.Amber)
-                        Text("-${formatMoney(giamGia)}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.Amber)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Cộng tiền món sau KM:", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.TextSecondary)
-                    Text(formatMoney(tienDichVu), style = PosText.moneyValue, color = PosColors.EmeraldDark)
                 }
             }
         }
@@ -1035,268 +1151,269 @@ fun ThanhToanScreen(
 
     @Composable
     fun RightPaymentSummaryColumn(includeInlineActions: Boolean) {
-        // Khối 3: Hình thức thanh toán dạng Segmented Switcher chuẩn VinschoolOne Demo
-        SectionCard(title = "Hình thức thanh toán") {
-            val isCash = hinhThucThanhToan == "TIEN_MAT"
-            val isQr = hinhThucThanhToan == "CHUYEN_KHOAN"
+        val isCash = hinhThucThanhToan == "TIEN_MAT"
+        val isQr = hinhThucThanhToan == "CHUYEN_KHOAN"
+        val hasDetailedBreakdown = tienGio > 0L || isHourlyTable || giamGia > 0L || daTamThu > 0L
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Surface(
-                    onClick = { hinhThucThanhToan = "CHUYEN_KHOAN" },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isQr) PosColors.Navy else Color.Transparent,
-                    modifier = Modifier.weight(1.15f).height(38.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.QrCode2,
-                            contentDescription = null,
-                            tint = if (isQr) Color.White else PosColors.TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "VietQR Ngân hàng",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isQr) Color.White else PosColors.TextMuted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { hinhThucThanhToan = "TIEN_MAT" },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isCash) PosColors.Navy else Color.Transparent,
-                    modifier = Modifier.weight(0.85f).height(38.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Payments,
-                            contentDescription = null,
-                            tint = if (isCash) Color.White else PosColors.TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Tiền mặt",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isCash) Color.White else PosColors.TextMuted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            if (hinhThucThanhToan == "CHUYEN_KHOAN") {
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.QrCode2, contentDescription = null, tint = PosColors.Navy, modifier = Modifier.size(30.dp))
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "VIETQR TỰ ĐỘNG ĐIỀN SỐ TIỀN",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 11.5.sp,
-                                color = PosColors.Navy
-                            )
-                            Text(
-                                text = "Số tiền: ${formatMoney(conPhaiThu)} • Nội dung: ${san.tenBan}",
-                                fontSize = 12.sp,
-                                color = PosColors.TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Khối 3B: TẠM THU / NHẬN TIỀN TRƯỚC (ghi vào Sổ thu Nhân viên) - ẩn ở Chế độ Đơn giản
-        if (OperatingMode.tamThu || danhSachTamThu.isNotEmpty()) SectionCard(
-            title = "Tạm thu / Đặt cọc trước",
-            icon = "💵",
-            trailingContent = {
-                if (canTamThu) {
-                    OutlinedButton(
-                        onClick = {
-                            if (!isMayQuayOnline) {
-                                checkoutError = "Cần kết nối Wi-Fi tới Máy quầy trước khi thực hiện Tạm thu!"
-                            } else {
-                                showTamThuDialog = true
-                            }
-                        },
-                        enabled = isMayQuayOnline,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, PosColors.Emerald),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("+ Tạm thu", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    StatusPill("Không có quyền Tạm thu", PosColors.Slate)
-                }
-            }
-        ) {
-            if (danhSachTamThu.isEmpty()) {
-                Text(
-                    text = if (isMayQuay && !isMayQuayOnline) "⚠️ Đang mất kết nối Máy quầy — tạm khóa Tạm thu để tránh sai lệch quỹ."
-                    else "Chưa có khoản tạm thu nào trên hóa đơn này.",
-                    fontSize = 12.sp,
-                    color = if (isMayQuay && !isMayQuayOnline) PosColors.Rose else PosColors.TextMuted
-                )
-            } else {
-                danhSachTamThu.forEach { pt ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${if (pt.isTienMat) "💵 Tiền mặt" else "📲 Chuyển khoản"} • NV: ${pt.tenNhanVien}",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${pt.ngay} • ${pt.ghiChu}",
-                                fontSize = 11.sp,
-                                color = PosColors.TextMuted,
-                                maxLines = 1
-                            )
-                        }
-                        Text(
-                            text = "-${formatMoney(pt.soTien)}",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = PosColors.EmeraldDark
-                        )
-                    }
-                }
-            }
-        }
-
-        // Khối 4: Tổng kết tài chính nổi bật (Material Design Elevated Card)
+        // Gộp toàn bộ khối Thanh toán (Hình thức + Tạm thu/KM + Tổng tiền + In + Xác nhận + Nút thao tác) vào 1 Card gọn duy nhất
         PosCard(
             containerColor = MaterialTheme.colorScheme.surface,
             borderWidth = 0.dp,
-            elevation = 4.dp
+            elevation = 2.dp
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (tienGio > 0L || isHourlyTable) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            text = if (activeHourlyMonLabel.isNotBlank()) "Tiền giờ (theo ca):" else "Tiền giờ $unitLower:",
-                            fontSize = 13.sp,
-                            color = PosColors.TextSecondary
-                        )
-                        Text(formatMoney(tienGio), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                // 1. Hình thức thanh toán (Segmented Switcher gọn)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        onClick = { hinhThucThanhToan = "CHUYEN_KHOAN" },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isQr) PosColors.Navy else Color.Transparent,
+                        modifier = Modifier.weight(1.1f).height(36.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCode2,
+                                contentDescription = null,
+                                tint = if (isQr) Color.White else PosColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "VietQR Ngân hàng",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isQr) Color.White else PosColors.TextMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { hinhThucThanhToan = "TIEN_MAT" },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isCash) PosColors.Navy else Color.Transparent,
+                        modifier = Modifier.weight(0.9f).height(36.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Payments,
+                                contentDescription = null,
+                                tint = if (isCash) Color.White else PosColors.TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Tiền mặt",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCash) Color.White else PosColors.TextMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (AppConfig.isShopMode) "Tiền hàng hóa (trước KM):" else "Tiền món / dịch vụ (trước KM):", fontSize = 13.sp, color = PosColors.TextSecondary)
-                    Text(formatMoney(tienDichVuGoc), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+
+                if (isQr) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null, tint = PosColors.Navy, modifier = Modifier.size(24.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "VIETQR TỰ ĐỘNG ĐIỀN SỐ TIỀN",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.sp,
+                                    color = PosColors.Navy
+                                )
+                                Text(
+                                    text = "${formatMoney(conPhaiThu)} • ND: ${san.tenBan}",
+                                    fontSize = 11.5.sp,
+                                    color = PosColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
-                if (activePromos.isNotEmpty() || selectedKmId > 0L) {
+
+                // 2. Tạm thu / Đặt cọc & Khuyến mãi (gộp gọn 1 dòng tiêu đề, không tạo card rỗng)
+                if (OperatingMode.tamThu || danhSachTamThu.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (daTamThu > 0L) "💵 Tạm thu (${danhSachTamThu.size} lần)" else "💵 Tạm thu / Đặt cọc",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (canTamThu) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isMayQuayOnline) {
+                                        checkoutError = "Cần kết nối Wi-Fi tới Máy quầy trước khi thực hiện Tạm thu!"
+                                    } else {
+                                        showTamThuDialog = true
+                                    }
+                                },
+                                enabled = isMayQuayOnline,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, PosColors.Emerald),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.EmeraldDark),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Default.AddCard, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("+ Tạm thu", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    if (danhSachTamThu.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.background)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            danhSachTamThu.forEach { pt ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${if (pt.isTienMat) "💵" else "📲"} ${pt.tenNhanVien} • ${pt.ngay}${if (pt.ghiChu.isNotBlank()) " (${pt.ghiChu})" else ""}",
+                                        fontSize = 11.5.sp,
+                                        color = PosColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = "-${formatMoney(pt.soTien)}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PosColors.EmeraldDark,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (activePromos.isNotEmpty() || selectedKmIds.isNotEmpty()) {
                     com.kitsoft.quanlysan.ui.components.KhuyenMaiPickerButton(
                         activePromos = activePromos,
-                        selectedKmId = selectedKmId,
+                        selectedKmIds = selectedKmIds,
                         subtotalBeforePromo = tongTruocGiam,
                         currentDiscountMoney = giamGia,
                         appliedKmLabel = appliedKmLabel,
                         enabled = !isApplyingPromo,
+                        repository = repository,
+                        menuList = menuList,
                         previewDiscountForPromo = { km -> km.tinhTienGiamTuOrder(regularItems, tongTruocGiam) },
-                        onSelectPromo = { kmId -> if (!isApplyingPromo) handleSelectPromo(kmId) }
+                        previewStacked = { promos ->
+                            com.kitsoft.quanlysan.model.computeStackedPromosFromOrder(promos, regularItems, tongTruocGiam)
+                        },
+                        onSelectPromos = { kmIds -> if (!isApplyingPromo) handleSelectPromos(kmIds) }
                     )
                 }
-                if (giamGia > 0L) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("🎁 Khuyến mãi ($appliedKmLabel):", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PosColors.Amber)
-                        Text("-${formatMoney(giamGia)}", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.Amber)
-                    }
-                }
-                if (daTamThu > 0L) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Tổng cộng hóa đơn:", fontSize = 13.sp, color = PosColors.TextSecondary)
-                        Text(formatMoney(tongThanhToan), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Đã tạm thu (${danhSachTamThu.size} lần):", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark)
-                        Text("-${formatMoney(daTamThu)}", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.EmeraldDark)
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                // 3. Chi tiết cộng tiền (chỉ hiện các dòng phụ khi có tiền giờ / khuyến mãi / tạm thu để không lặp số tiền)
+                if (hasDetailedBreakdown) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (tienGio > 0L || isHourlyTable) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = if (activeHourlyMonLabel.isNotBlank()) "Tiền giờ (theo ca):" else "Tiền giờ $unitLower:",
+                                    fontSize = 12.5.sp,
+                                    color = PosColors.TextSecondary
+                                )
+                                Text(formatMoney(tienGio), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (AppConfig.isShopMode) "Tiền hàng hóa:" else "Tiền món / dịch vụ:", fontSize = 12.5.sp, color = PosColors.TextSecondary)
+                            Text(formatMoney(tienDichVuGoc), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (giamGia > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("🎁 Khuyến mãi ($appliedKmLabel):", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PosColors.Amber)
+                                Text("-${formatMoney(giamGia)}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.Amber)
+                            }
+                        }
+                        if (daTamThu > 0L) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Tổng hóa đơn:", fontSize = 12.5.sp, color = PosColors.TextSecondary)
+                                Text(formatMoney(tongThanhToan), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Đã tạm thu:", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = PosColors.EmeraldDark)
+                                Text("-${formatMoney(daTamThu)}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = PosColors.EmeraldDark)
+                            }
+                        }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), thickness = 1.dp)
-
+                // Khối số tiền cần thu nổi bật
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.background,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (daTamThu > 0L) "Cần thanh toán thêm" else "Cần thanh toán",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = buildString {
-                                    append("${regularItems.size} mặt hàng")
-                                    if (kmSplitItems.isNotEmpty()) append(" (+${kmSplitItems.size} KM)")
-                                    append(" • ${if (hinhThucThanhToan == "CHUYEN_KHOAN") "VietQR" else "Tiền mặt"}")
-                                },
-                                fontSize = 11.5.sp,
-                                color = PosColors.TextMuted
-                            )
-                        }
+                        Text(
+                            text = if (daTamThu > 0L) "Cần thanh toán thêm" else "Cần thanh toán",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             text = formatMoney(conPhaiThu),
                             style = PosText.moneyLarge,
@@ -1304,231 +1421,100 @@ fun ThanhToanScreen(
                         )
                     }
                 }
-            }
-        }
 
-        // Khối cảnh báo bắt buộc kết nối Máy quầy trước khi tính tiền (chống ăn gian / sai lệch tiền mặt)
-        if (isMayQuay && !isMayQuayOnline) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderColor = PosColors.Rose.copy(alpha = 0.45f),
-                borderWidth = 1.dp,
-                elevation = 3.5.dp
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(PosColors.Rose.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
+                // 3b. Hỗ trợ nhập "Khách đưa", chọn nhanh mệnh giá cao hơn tổng tiền & tự trừ tiền thối lại
+                if (isCash && conPhaiThu > 0L) {
+                    CashTenderPanel(
+                        amountDue = conPhaiThu,
+                        khachDuaRaw = khachDuaStr,
+                        onKhachDuaChange = { khachDuaStr = it }
+                    )
+                }
+
+                // 4. Số phiếu in tự động gọn 1 hàng
+                if (usePrinter) {
+                    @Composable
+                    fun MiniCopyBox(
+                        label: String,
+                        copies: Int,
+                        onUpdate: (Int) -> Unit,
+                        modifier: Modifier = Modifier
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = modifier
                         ) {
-                            Icon(Icons.Default.WifiOff, contentDescription = null, tint = PosColors.Rose, modifier = Modifier.size(18.dp))
-                        }
-                        Text(
-                            text = "MẤT KẾT NỐI MÁY QUẦY — TẠM KHÓA TÍNH TIỀN",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
-                            color = PosColors.Rose
-                        )
-                    }
-                    Text(
-                        text = "Để chống thất thoát và đảm bảo hóa đơn được ghi vào SQLite tại quầy thu ngân (${AppConfig.mayQuayHost}:${AppConfig.mayQuayPort}), bạn cần kết nối Wi-Fi với Máy quầy trước khi thu tiền. Các món đã gọi vẫn được lưu an toàn trên máy.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = {
-                            checkoutError = null
-                            repository?.reconnectMayQuayNow()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(40.dp)
-                    ) {
-                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Thử kết nối & Đồng bộ ngay", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    }
-                }
-            }
-        } else if (isMayQuay && pendingOutboxCount > 0) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderWidth = 0.dp,
-                elevation = 3.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.CloudUpload, contentDescription = null, tint = PosColors.Amber, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Đang có $pendingOutboxCount thao tác lưu tạm — hệ thống sẽ tự gửi lên Máy quầy trước khi chốt tiền.",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        if (checkoutSuccessNote != null) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderWidth = 0.dp,
-                elevation = 3.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PosColors.Emerald, modifier = Modifier.size(19.dp))
-                    Text(checkoutSuccessNote!!, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = PosColors.EmeraldDark)
-                }
-            }
-        }
-
-        if (!canThuTien) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderWidth = 0.dp,
-                elevation = 3.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(PosColors.Amber.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.LockPerson, contentDescription = null, tint = PosColors.Amber, modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        text = if (usePrinter) {
-                            "Tài khoản của bạn chưa được cấp quyền Thu tiền hoàn tất. Bạn có thể bấm \"Tính tiền & In phiếu\" hoặc \"Tạm thu\", sau đó nhờ Thu ngân / Quản lý chốt thu."
-                        } else {
-                            "Tài khoản của bạn chưa được cấp quyền Thu tiền hoàn tất. Bạn có thể bấm \"Tính tiền\" hoặc \"Tạm thu\", sau đó nhờ Thu ngân / Quản lý chốt thu."
-                        },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        if (checkoutError != null) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderColor = PosColors.Rose.copy(alpha = 0.45f),
-                borderWidth = 1.dp,
-                elevation = 3.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = PosColors.Rose, modifier = Modifier.size(19.dp))
-                    Text(checkoutError!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PosColors.Rose)
-                }
-            }
-        }
-
-        // Cấu hình nhanh số lượng phiếu in khi Tính tiền và Thu tiền (0 = Không in)
-        if (usePrinter) {
-            PosCard(
-                containerColor = MaterialTheme.colorScheme.surface,
-                borderWidth = 0.dp,
-                elevation = 3.dp
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "🖨️ Số phiếu in tự động (0 = Không in)",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        @Composable
-                        fun MiniCopyBox(
-                            label: String,
-                            copies: Int,
-                            onUpdate: (Int) -> Unit,
-                            modifier: Modifier = Modifier
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(9.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = modifier
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 4.dp)
+                                )
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    Surface(
+                                        onClick = { if (copies > 0) onUpdate(copies - 1) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                        }
+                                    }
                                     Text(
-                                        text = label,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = "$copies",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (copies > 0) PosColors.EmeraldDark else PosColors.TextMuted,
                                         maxLines = 1,
                                         softWrap = false,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 2.dp)
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Surface(
+                                        onClick = { if (copies < 5) onUpdate(copies + 1) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(22.dp)
                                     ) {
-                                        Surface(
-                                            onClick = { if (copies > 0) onUpdate(copies - 1) },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("−", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                            }
-                                        }
-                                        Text(
-                                            text = "$copies",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (copies > 0) PosColors.EmeraldDark else PosColors.TextMuted,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 3.dp)
-                                        )
-                                        Surface(
-                                            onClick = { if (copies < 5) onUpdate(copies + 1) },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                            }
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text("+", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (!windowInfo.isNarrowPhone) {
+                            Text(
+                                text = "🖨️ Phiếu in:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PosColors.TextSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         MiniCopyBox(
                             label = "Tạm tính",
                             copies = ShopPreferences.printCopiesTinhTien,
@@ -1543,149 +1529,269 @@ fun ThanhToanScreen(
                         )
                     }
                 }
-            }
-        }
 
-        // Khối 5: Bước 2 — Dấu check bắt buộc xác nhận đúng số tiền cần thu (luôn hiển thị ở mọi chế độ sau Bước 1 Tạm tính)
-        if (daChotTinhTien) {
-            PosCard(
-                onClick = { isConfirmed = !isConfirmed },
-                containerColor = if (isConfirmed) PosColors.CrimsonLight else MaterialTheme.colorScheme.surface,
-                borderColor = if (isConfirmed) PosColors.Crimson else PosColors.Amber.copy(alpha = 0.55f),
-                borderWidth = 1.4.dp,
-                elevation = 2.5.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Checkbox(
-                        checked = isConfirmed,
-                        onCheckedChange = { isConfirmed = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = PosColors.Crimson,
-                            uncheckedColor = PosColors.Slate
-                        )
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Xác nhận thu đủ ${formatMoney(conPhaiThu)}",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
-                            color = if (isConfirmed) PosColors.Crimson else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = when {
-                                daTamThu > 0L ->
-                                    "Tổng đơn ${formatMoney(tongThanhToan)} • Đã tạm thu ${formatMoney(daTamThu)} • Còn thu ${formatMoney(conPhaiThu)}"
-                                isConfirmed ->
-                                    "Đã xác nhận đúng số tiền cần thu — sẵn sàng bấm Thu tiền để hoàn tất"
-                                else ->
-                                    "Thao tác quan trọng: Tích dấu check xác nhận số tiền cần thu để mở khóa nút Thu tiền"
-                            },
-                            fontSize = 11.5.sp,
-                            color = if (isConfirmed) PosColors.Crimson else PosColors.TextMuted
-                        )
-                    }
-                }
-            }
-        }
-
-        if (includeInlineActions) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (!daChotTinhTien) {
-                    Button(
-                        onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
-                        enabled = canTinhTien && !isChotting,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
-                        modifier = Modifier.weight(1.05f).height(50.dp)
+                // 5. Các cảnh báo / thông báo trạng thái (gọn dạng dải màu trong cùng Card)
+                if (isMayQuay && !isMayQuayOnline) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = PosColors.Rose.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = if (autoTinhTienCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                isChotting -> "Đang tạm tính..."
-                                autoTinhTienCopies <= 0 -> "Bước 1: Tạm tính"
-                                autoTinhTienCopies == 1 -> "Tạm tính & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
-                                else -> "Tạm tính & In ${autoTinhTienCopies}p (${ShopPreferences.invoicePaperFormat.shortLabel})"
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.WifiOff, contentDescription = null, tint = PosColors.Rose, modifier = Modifier.size(16.dp))
+                                Text("MẤT KẾT NỐI MÁY QUẦY — TẠM KHÓA THU TIỀN", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = PosColors.Rose)
+                            }
+                            Text(
+                                text = "Kết nối Wi-Fi tới Máy quầy (${AppConfig.mayQuayHost}:${AppConfig.mayQuayPort}) trước khi thu tiền.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    checkoutError = null
+                                    repository?.reconnectMayQuayNow()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth().height(36.dp)
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Kết nối & Đồng bộ ngay", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
-                } else {
-                    OutlinedButton(
-                        onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
-                        enabled = canTinhTien && !isChotting,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, PosColors.Navy),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
-                        modifier = Modifier.height(50.dp)
+                } else if (isMayQuay && pendingOutboxCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PosColors.Amber.copy(alpha = 0.1f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = if (usePrinter) Icons.Default.Print else Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (usePrinter) "In tạm tính (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Đã tạm tính",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, tint = PosColors.Amber, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Đang có $pendingOutboxCount thao tác lưu tạm chờ đồng bộ về Máy quầy.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
-                Button(
-                    onClick = { executeSafeCheckout() },
-                    enabled = canProceedCheckout,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Crimson else PosColors.Slate),
-                    modifier = Modifier.weight(1.15f).height(50.dp)
-                ) {
-                    if (isPaying) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Đang thu tiền...", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
-                    } else {
-                        Icon(
-                            imageVector = when {
-                                !daChotTinhTien -> Icons.Default.Lock
-                                !canThuTien -> Icons.Default.LockPerson
-                                !isMayQuayOnline -> Icons.Default.WifiOff
-                                isConfirmed -> Icons.Default.CheckCircle
-                                else -> Icons.Default.Lock
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                !daChotTinhTien -> "Bước 2: Thu tiền"
-                                !canThuTien -> "Chưa có quyền Thu tiền"
-                                !isMayQuayOnline -> "Cần kết nối Máy quầy"
-                                isConfirmed -> "Thu tiền ${formatMoney(conPhaiThu)}"
-                                else -> "Tích xác nhận số tiền"
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                        )
+                if (checkoutSuccessNote != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PosColors.Emerald.copy(alpha = 0.1f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = PosColors.Emerald, modifier = Modifier.size(16.dp))
+                            Text(checkoutSuccessNote!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PosColors.EmeraldDark)
+                        }
+                    }
+                }
+
+                if (!canThuTien) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PosColors.Amber.copy(alpha = 0.1f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.LockPerson, contentDescription = null, tint = PosColors.Amber, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Tài khoản chưa có quyền Thu tiền. Hãy bấm Tạm tính rồi nhờ Thu ngân / Quản lý chốt thu.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (checkoutError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PosColors.Rose.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = PosColors.Rose, modifier = Modifier.size(16.dp))
+                            Text(checkoutError!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PosColors.Rose)
+                        }
+                    }
+                }
+
+                // 6. Bước 2 — Dấu check bắt buộc xác nhận thu đủ số tiền
+                if (daChotTinhTien) {
+                    Surface(
+                        onClick = { if (!isCashShort) isConfirmed = !isConfirmed },
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            isCashShort -> PosColors.RoseBg
+                            isConfirmed -> PosColors.CrimsonLight
+                            else -> MaterialTheme.colorScheme.background
+                        },
+                        border = BorderStroke(1.2.dp, when {
+                            isCashShort -> PosColors.Rose
+                            isConfirmed -> PosColors.Crimson
+                            else -> PosColors.Amber.copy(alpha = 0.65f)
+                        }),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Checkbox(
+                                checked = isConfirmed && !isCashShort,
+                                enabled = !isCashShort,
+                                onCheckedChange = { if (!isCashShort) isConfirmed = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = PosColors.Crimson,
+                                    uncheckedColor = PosColors.Slate
+                                ),
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "Xác nhận thu đủ ${formatMoney(conPhaiThu)}",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.5.sp,
+                                    color = when {
+                                        isCashShort -> PosColors.Rose
+                                        isConfirmed -> PosColors.Crimson
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                if (isCashShort) {
+                                    Text(
+                                        text = "Tiền khách đưa chưa đủ (còn thiếu ${formatMoney(conPhaiThu - khachDua)})!",
+                                        fontSize = 11.sp,
+                                        color = PosColors.Rose
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 7. Hàng nút thao tác chính (Desktop nằm gọn cuối Card phải)
+                if (includeInlineActions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!daChotTinhTien) {
+                            Button(
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = false) },
+                                enabled = canTinhTien && !isChotting,
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.Navy),
+                                modifier = Modifier.weight(1.05f).height(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (autoTinhTienCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        isChotting -> "Đang tạm tính..."
+                                        autoTinhTienCopies <= 0 -> "Bước 1: Tạm tính"
+                                        autoTinhTienCopies == 1 -> "Tạm tính & In (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                        else -> "Tạm tính & In ${autoTinhTienCopies}p (${ShopPreferences.invoicePaperFormat.shortLabel})"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { handleChotTinhTienVaIn(forceManualPrint = true) },
+                                enabled = canTinhTien && !isChotting,
+                                shape = RoundedCornerShape(11.dp),
+                                border = BorderStroke(1.dp, PosColors.Navy),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = PosColors.Navy),
+                                modifier = Modifier.height(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (usePrinter) Icons.Default.Print else Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (usePrinter) "In tạm tính (${ShopPreferences.invoicePaperFormat.shortLabel})" else "Đã tạm tính",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { executeSafeCheckout() },
+                            enabled = canProceedCheckout,
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (daChotTinhTien) PosColors.Crimson else PosColors.Slate),
+                            modifier = Modifier.weight(1.15f).height(46.dp)
+                        ) {
+                            if (isPaying) {
+                                CircularProgressIndicator(modifier = Modifier.size(17.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Đang thu tiền...", fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                            } else {
+                                Icon(
+                                    imageVector = when {
+                                        !daChotTinhTien -> Icons.Default.Lock
+                                        !canThuTien -> Icons.Default.LockPerson
+                                        !isMayQuayOnline -> Icons.Default.WifiOff
+                                        isConfirmed -> Icons.Default.CheckCircle
+                                        else -> Icons.Default.Lock
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = when {
+                                        !daChotTinhTien -> "Bước 2: Thu tiền"
+                                        !canThuTien -> "Chưa có quyền Thu tiền"
+                                        !isMayQuayOnline -> "Cần kết nối Máy quầy"
+                                        isConfirmed -> "Thu tiền ${formatMoney(conPhaiThu)}"
+                                        else -> "Tích xác nhận số tiền"
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2133,14 +2239,23 @@ fun ThanhToanScreen(
     }
 
     if (showTamThuDialog) {
-        var soTienInput by remember(conPhaiThu) {
-            mutableStateOf(if (conPhaiThu > 0L) (conPhaiThu / 2L).coerceAtLeast(50_000L).coerceAtMost(conPhaiThu).toString() else "100000")
+        var soTienInput by remember(conPhaiThu, isHourlyTable) {
+            val defaultAmt = when {
+                conPhaiThu >= 50_000L -> (conPhaiThu / 2L).coerceAtLeast(50_000L).coerceAtMost(conPhaiThu)
+                conPhaiThu > 0L -> conPhaiThu
+                isHourlyTable -> 50_000L
+                else -> 0L
+            }
+            mutableStateOf(if (defaultAmt > 0L) defaultAmt.toString() else "")
         }
         var htTamThu by remember { mutableStateOf("TIEN_MAT") }
         var ghiChuTamThu by remember { mutableStateOf("") }
         var isSubmittingTamThu by remember { mutableStateOf(false) }
         var errTamThu by remember { mutableStateOf<String?>(null) }
         val quickTamThu = listOf(50_000L, 100_000L, 200_000L, 500_000L)
+        val parsedTamThu = soTienInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+        val overLimitNonHourly = !isHourlyTable && tienDichVuGoc > 0L && parsedTamThu > conPhaiThu
+        val projectedRemain = (conPhaiThu - parsedTamThu).coerceAtLeast(0L)
 
         AlertDialog(
             onDismissRequest = { if (!isSubmittingTamThu) showTamThuDialog = false },
@@ -2159,9 +2274,27 @@ fun ThanhToanScreen(
                     }
                     OutlinedTextField(
                         value = soTienInput,
-                        onValueChange = { soTienInput = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = {
+                            soTienInput = it.filter { ch -> ch.isDigit() }.take(11)
+                            errTamThu = null
+                        },
+                        visualTransformation = com.kitsoft.quanlysan.ui.components.MoneyThousandVisualTransformation,
                         label = { Text("Số tiền tạm thu (*)") },
                         suffix = { Text("đ", fontWeight = FontWeight.Bold) },
+                        supportingText = if (parsedTamThu > 0L) {
+                            {
+                                Text(
+                                    text = if (overLimitNonHourly) {
+                                        "Vượt quá số tiền còn phải thu (${formatMoney(conPhaiThu)})!"
+                                    } else {
+                                        "Còn lại sau tạm thu: ${formatMoney(projectedRemain)}"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (overLimitNonHourly) PosColors.Rose else PosColors.EmeraldDark
+                                )
+                            }
+                        } else null,
+                        isError = overLimitNonHourly,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -2262,7 +2395,7 @@ fun ThanhToanScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PosColors.Emerald),
-                    enabled = !isSubmittingTamThu
+                    enabled = !isSubmittingTamThu && parsedTamThu > 0L && !overLimitNonHourly
                 ) {
                     Text(if (isSubmittingTamThu) "Đang lưu..." else "Xác nhận Tạm thu", fontWeight = FontWeight.Bold)
                 }
@@ -2284,7 +2417,52 @@ fun ThanhToanScreen(
         DialogInPhieuPos58(
             receipt = receiptToPrint,
             initialCopies = printDialogCopies,
-            onDismissRequest = { showPrintDialog = false }
+            isTamTinhConfirmMode = isConfirmingTamTinhDialog,
+            hostAutoPrintsOnConfirm = true,
+            onConfirmTamTinh = if (isConfirmingTamTinhDialog) {
+                { selectedCopies, printOnHost ->
+                    isChotting = true
+                    try {
+                        val repo = repository
+                        if (repo != null) {
+                            val chotRes = repo.chotTinhTien(
+                                idBan = san.idBan,
+                                printCopiesOverride = selectedCopies,
+                                skipHostAutoPrint = !printOnHost || selectedCopies <= 0
+                            )
+                            if (chotRes.isFailure) {
+                                Result.failure(chotRes.exceptionOrNull() ?: Exception("Không thể tạm tính hóa đơn!"))
+                            } else {
+                                daChotTinhTien = true
+                                nguoiTinhTien = SessionManager.currentUser?.tenNhanVien.orEmpty()
+                                checkoutSuccessNote = if (isMayQuay && printOnHost) {
+                                    if (selectedCopies <= 0) {
+                                        "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ (không in)."
+                                    } else {
+                                        "Đã gửi lệnh Tạm tính (${formatMoney(conPhaiThu)}) về Máy chủ! Máy chủ tự in $selectedCopies phiếu."
+                                    }
+                                } else {
+                                    "Đã hoàn tất Bước 1 Tạm tính (${formatMoney(conPhaiThu)})! Tích dấu check xác nhận số tiền để thực hiện Bước 2 Thu tiền."
+                                }
+                                onInTamTinh?.invoke()
+                                Result.success(receiptToPrint)
+                            }
+                        } else {
+                            daChotTinhTien = true
+                            onInTamTinh?.invoke()
+                            Result.success(receiptToPrint)
+                        }
+                    } finally {
+                        isChotting = false
+                    }
+                }
+            } else {
+                null
+            },
+            onDismissRequest = {
+                showPrintDialog = false
+                isConfirmingTamTinhDialog = false
+            }
         )
     }
 

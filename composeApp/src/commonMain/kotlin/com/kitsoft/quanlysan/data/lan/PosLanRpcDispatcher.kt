@@ -561,7 +561,8 @@ object PosLanRpcDispatcher {
                         soLuong = a.int("soLuong", 1),
                         idBan = idBan,
                         ghiChu = a.str("ghiChu"),
-                        actorUsername = actor
+                        actorUsername = actor,
+                        soLuongDouble = a.dbl("soLuongDouble", a.int("soLuong", 1).toDouble())
                     )
                     mutatedScope = PosChangeBus.SCOPE_SAN
                     JsonPrimitive(true)
@@ -704,6 +705,8 @@ object PosLanRpcDispatcher {
                     val idBan = a.lng("idBan")
                     val actorName = a.str("actorName")
                     val skipHostPrint = a.bool("skipHostAutoPrint", false)
+                    val requestedCopies = a.int("printCopies", -1)
+                    val effectiveCopies = if (requestedCopies >= 0) requestedCopies.coerceIn(0, 5) else ShopPreferences.printCopiesTinhTien
                     val effDevCode = a.str("maThietBi").ifBlank { clientDeviceId }
                     val ok = LocalSqliteService.chotTinhTien(
                         idBan = idBan,
@@ -719,19 +722,19 @@ object PosLanRpcDispatcher {
                     if (ok) {
                         when {
                             skipHostPrint -> {
-                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Máy con đã chọn in Bluetooth tại chỗ")
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Máy con đã chọn in Bluetooth tại chỗ hoặc Không in")
                             }
                             !ShopPreferences.usePrinter -> {
                                 AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Máy chủ đang tắt máy in")
                             }
-                            ShopPreferences.printCopiesTinhTien <= 0 -> {
-                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Số phiếu khi Tính tiền trên Máy chủ = 0")
+                            effectiveCopies <= 0 -> {
+                                AppDiagnosticLogger.info("HOST_AUTO_PRINT", "Bỏ qua tự in khi Tính tiền bàn #$idBan: Số phiếu tạm tính = 0")
                             }
                             else -> {
                                 triggerHostAutoPrintOnTinhTien(
                                     idBan = idBan,
                                     cashierName = actorName.ifBlank { actor },
-                                    copies = ShopPreferences.printCopiesTinhTien,
+                                    copies = effectiveCopies,
                                     deviceCode = effDevCode
                                 )
                             }
@@ -760,6 +763,7 @@ object PosLanRpcDispatcher {
                         giamGia = a.lng("giamGia", 0L),
                         tenKhuyenMai = a.str("tenKhuyenMai"),
                         idKm = a.lng("idKm", 0L),
+                        tienKhachDua = a.lng("tienKhachDua", 0L),
                         maThietBi = effDevCode,
                         tenThietBi = a.str("tenThietBi").ifBlank { clientDeviceName },
                         clientIp = clientIp,
@@ -978,9 +982,16 @@ object PosLanRpcDispatcher {
 
                 "apKhuyenMaiChoBan" -> {
                     requireAnyStaffPermission(actor, StaffPermission.MO_BAN_GOI_MON, StaffPermission.TINH_TIEN, StaffPermission.THU_TIEN)
-                    val detail = LocalSqliteService.apKhuyenMaiChoBan(
+                    val idKmsList = (a["idKms"] as? JsonArray)
+                        ?.mapNotNull { it.jsonPrimitive.longOrNull }
+                        ?.filter { it > 0L }
+                        ?.distinct()
+                        .orEmpty()
+                    val fallbackId = a.lng("idKm")
+                    val resolvedIds = idKmsList.ifEmpty { if (fallbackId > 0L) listOf(fallbackId) else emptyList() }
+                    val detail = LocalSqliteService.apNhieuKhuyenMaiChoBan(
                         idBan = a.lng("idBan"),
-                        idKm = a.lng("idKm"),
+                        idKms = resolvedIds,
                         actorUsername = actor
                     )
                     mutatedScope = PosChangeBus.SCOPE_SAN
@@ -1317,8 +1328,8 @@ object PosLanRpcDispatcher {
                 }
 
                 "getSystemLogs" -> {
-                    if (AppConfig.IS_PRODUCTION_MODE) {
-                        throw IllegalStateException("Chế độ Production đã tắt truy cập nhật ký hệ thống!")
+                    if (AppConfig.HIDE_DEV_DIAGNOSTICS_UI) {
+                        throw IllegalStateException("Chế độ phát hành đã tắt truy cập nhật ký hệ thống!")
                     }
                     LocalSqliteService.requireStaffPermission(actor, StaffPermission.QUAN_LY_NHAN_SU)
                     val logs = LocalSqliteService.getSystemLogs(

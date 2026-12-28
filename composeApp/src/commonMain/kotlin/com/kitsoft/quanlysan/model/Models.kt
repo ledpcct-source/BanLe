@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -510,11 +511,21 @@ data class D_FOOD_MON(
 
     fun donGiaGioHienTai(): Long = resolveCaHienTai()?.donGiaGio ?: donGia
     val coQuanLyTon: Boolean get() = quanLyTon != 0
+    val isMuaBanTrucTiep: Boolean get() = quanLyTon == QUAN_LY_TON_MUA_BAN_TRUC_TIEP
     val coBaoHanh: Boolean get() = baoHanhThang > 0
     val quanLyHsd: Boolean get() = coHsd != 0
     val hetHangShop: Boolean get() = coQuanLyTon && slTon <= 0.0
     val sapHetShop: Boolean get() = coQuanLyTon && slTon > 0.0 && slToiThieu > 0.0 && slTon <= slToiThieu
     val laiGopDonVi: Long get() = donGia - giaVon
+
+    companion object {
+        /** Không quản lý tồn trực tiếp trên món (dùng công thức định lượng NVL hoặc là dịch vụ) */
+        const val QUAN_LY_TON_KHONG = 0
+        /** Quản lý tồn kho 1-1 kiểu Shop / legacy (ở chế độ F&B chỉ trừ khi có tồn hoặc đã từng nhập kho) */
+        const val QUAN_LY_TON_MAC_DINH = 1
+        /** Đánh dấu rõ là món "Mua về bán luôn (Trừ tồn 1-1)" — luôn hiện trong tab Món bán sẵn & trừ tồn kể cả khi bắt đầu từ 0 */
+        const val QUAN_LY_TON_MUA_BAN_TRUC_TIEP = 2
+    }
 
     val icon: String get() = when {
         tenFood.contains("Cà phê", ignoreCase = true) || tenFood.contains("Bạc xỉu", ignoreCase = true) -> "☕"
@@ -1206,12 +1217,15 @@ data class LastPaidReceiptInfo(
     val tongTien: Long = 0L,
     val giamGia: Long = 0L,
     val idKmai: Long = 0L,
+    val appliedKmIds: List<Long> = emptyList(),
     val tenKhuyenMai: String = "",
     val hinhThucTt: String = "TIEN_MAT",
     val nguoiThuTien: String = "",
     val taiKhoanThu: String = "",
     val gioKetThuc: String = "",
     val ngayDat: String = "",
+    val tienKhachDua: Long = 0L,
+    val tienThoi: Long = 0L,
     val items: List<LastPaidReceiptItem> = emptyList()
 )
 
@@ -1289,10 +1303,22 @@ data class D_KHUYEN_MAI(
     val loaiGiam: String = "PHAN_TRAM",
     val giaTri: Double = 0.0,
     val phamVi: String = "THEO_MON",
-    val dsIdMon: String = ""
+    val dsIdMon: String = "",
+    /** 0 = Không cộng dồn (mặc định an toàn), 1 = Cho phép cộng dồn 2 tầng (Tầng 1 Theo món + Tầng 2 Toàn đơn/Voucher) */
+    val choPhepCongDon: Int = 0
 ) {
     val dangBat: Boolean get() = trangThai != 0
     val isPhanTram: Boolean get() = !loaiGiam.equals("SO_TIEN", ignoreCase = true)
+    val isChoPhepCongDon: Boolean get() = choPhepCongDon != 0
+    /**
+     * Phân tầng khuyến mãi 2 tầng (Waterfall):
+     *  - Tầng 1 (`1`): Khuyến mãi cấp Món (`THEO_MON` - giảm % theo từng món/nhóm món).
+     *  - Tầng 2 (`2`): Khuyến mãi cấp Hóa đơn (`TOAN_DON` / Phiếu giảm tiền mặt `SO_TIEN` / % toàn đơn).
+     */
+    val tangKhuyenMai: Int get() = if (isGiamTienHoaDon || !isTheoMon) 2 else 1
+    val isTangMon: Boolean get() = tangKhuyenMai == 1
+    val isTangHoaDon: Boolean get() = tangKhuyenMai == 2
+    val nhanTangKhuyenMai: String get() = if (isTangMon) "Tầng 1 • Theo món" else "Tầng 2 • Toàn đơn"
     val isKhongThoiHan: Boolean get() = khongThoiHan != 0 || (ngayBatDau.isBlank() && ngayKetThuc.isBlank())
     val isGioiHanLuot: Boolean get() = soLuotToiDa > 0
     val soLuotConLai: Int get() = if (soLuotToiDa <= 0) -1 else (soLuotToiDa - soLuotDaDung).coerceAtLeast(0)
@@ -1555,6 +1581,174 @@ data class D_KHUYEN_MAI(
         val lines = tachDongKhuyenMaiTuOrder(items, tienGio = tienGioInferred)
         return lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
     }
+
+    /**
+     * Tính dòng khuyến mãi Tầng 2 (Toàn hóa đơn / Voucher) trên số tiền còn lại sau Tầng 1 (Waterfall).
+     */
+    fun tachDongKhuyenMaiTang2(
+        conLaiSauTang1: Long,
+        idHdon: Long = 0L,
+        isStackedAfterTier1: Boolean = false
+    ): List<D_FOOD_HDON_CTIET> {
+        if (!dangBat || !conLuotApDung || conLaiSauTang1 <= 0L || conLaiSauTang1 < donToiThieu) return emptyList()
+        if (!isPhanTram) {
+            val giamTien = giaTri.roundToLong().coerceIn(0L, conLaiSauTang1)
+            if (giamTien <= 0L) return emptyList()
+            return listOf(
+                D_FOOD_HDON_CTIET(
+                    idHdct = -idKm.coerceAtLeast(1L),
+                    idHdon = idHdon,
+                    idFood = 0L,
+                    tenFood = "🎟️ Giảm HĐ: $tenKm",
+                    dviTinh = "Phiếu",
+                    donGia = -giamTien,
+                    soLuong = 1.0,
+                    thanhTienDb = -giamTien,
+                    ghiChu = tenKm,
+                    isKmai = 1,
+                    idKmai = idKm,
+                    ptramKmai = 0.0
+                )
+            )
+        }
+        val pt = effectiveDefaultPercent.coerceIn(0.0, 100.0)
+        if (pt <= 0.0) return emptyList()
+        val giamTien = ((conLaiSauTang1 * pt) / 100.0).roundToLong().coerceIn(0L, conLaiSauTang1)
+        if (giamTien <= 0L) return emptyList()
+        val suffix = if (isStackedAfterTier1) " (-${formatPhanTramKm(pt)}% sau KM món)" else " (-${formatPhanTramKm(pt)}%)"
+        return listOf(
+            D_FOOD_HDON_CTIET(
+                idHdct = -idKm.coerceAtLeast(1L),
+                idHdon = idHdon,
+                idFood = 0L,
+                tenFood = "🏷️ Giảm HĐ: $tenKm$suffix",
+                dviTinh = "HĐ",
+                donGia = -giamTien,
+                soLuong = 1.0,
+                thanhTienDb = -giamTien,
+                ghiChu = tenKm,
+                isKmai = 1,
+                idKmai = idKm,
+                ptramKmai = pt
+            )
+        )
+    }
+
+    fun tinhTienGiamTang2TrenNen(conLaiSauTang1: Long): Long {
+        if (!dangBat || !conLuotApDung || conLaiSauTang1 <= 0L || conLaiSauTang1 < donToiThieu) return 0L
+        return if (!isPhanTram) {
+            giaTri.roundToLong().coerceIn(0L, conLaiSauTang1)
+        } else {
+            val pt = effectiveDefaultPercent.coerceIn(0.0, 100.0)
+            ((conLaiSauTang1 * pt) / 100.0).roundToLong().coerceIn(0L, conLaiSauTang1)
+        }
+    }
+}
+
+/**
+ * Kết quả tính khuyến mãi cộng dồn 2 tầng (Waterfall):
+ *  - Tầng 1: Khuyến mãi theo món tính trên giá gốc từng món.
+ *  - Tầng 2: Khuyến mãi toàn hóa đơn / Voucher tính trên số tiền còn lại sau Tầng 1.
+ */
+data class StackedPromoCalculation(
+    val tier1Km: D_KHUYEN_MAI? = null,
+    val tier2Km: D_KHUYEN_MAI? = null,
+    val tier1Lines: List<D_FOOD_HDON_CTIET> = emptyList(),
+    val tier2Lines: List<D_FOOD_HDON_CTIET> = emptyList(),
+    val giamTang1: Long = 0L,
+    val giamTang2: Long = 0L
+) {
+    val allLines: List<D_FOOD_HDON_CTIET> get() = tier1Lines + tier2Lines
+    val tongGiam: Long get() = (giamTang1 + giamTang2).coerceAtLeast(0L)
+    val appliedIds: List<Long>
+        get() = listOfNotNull(
+            tier1Km?.takeIf { giamTang1 > 0L }?.idKm,
+            tier2Km?.takeIf { giamTang2 > 0L }?.idKm
+        )
+    val combinedLabel: String
+        get() = listOfNotNull(
+            tier1Km?.takeIf { giamTang1 > 0L }?.tenKm,
+            tier2Km?.takeIf { giamTang2 > 0L }?.tenKm
+        ).joinToString(" + ")
+}
+
+fun canStackTwoPromos(kmA: D_KHUYEN_MAI, kmB: D_KHUYEN_MAI): Boolean {
+    if (kmA.idKm == kmB.idKm) return false
+    if (kmA.tangKhuyenMai == kmB.tangKhuyenMai) return false
+    return kmA.isChoPhepCongDon && kmB.isChoPhepCongDon
+}
+
+fun computeStackedPromosFromMonChon(
+    selectedPromos: List<D_KHUYEN_MAI>,
+    items: List<Pair<D_FOOD_MON, Int>>,
+    tongTruocGiam: Long,
+    idHdon: Long = 0L
+): StackedPromoCalculation {
+    val cleanPromos = selectedPromos.distinctBy { it.idKm }
+    if (cleanPromos.isEmpty() || tongTruocGiam <= 0L) return StackedPromoCalculation()
+    val rawTier1 = cleanPromos.firstOrNull { it.isTangMon }
+    val rawTier2 = cleanPromos.firstOrNull { it.isTangHoaDon }
+    val allowBoth = rawTier1 != null && rawTier2 != null && canStackTwoPromos(rawTier1, rawTier2)
+    val effTier1 = if (allowBoth || rawTier2 == null) rawTier1 else null
+    val effTier2 = if (allowBoth || rawTier1 == null) rawTier2 else rawTier2
+
+    val tongMon = items.sumOf { (m, qty) -> if (qty > 0) m.donGia * qty else 0L }
+    val tienGio = (tongTruocGiam - tongMon).coerceAtLeast(0L)
+
+    val t1Lines = if (effTier1 != null) effTier1.tachDongKhuyenMaiTuMonChon(items, idHdon = idHdon, tienGio = tienGio) else emptyList()
+    val giam1 = t1Lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
+    val conSauT1 = (tongTruocGiam - giam1).coerceAtLeast(0L)
+
+    val t2Lines = if (effTier2 != null && conSauT1 > 0L) {
+        effTier2.tachDongKhuyenMaiTang2(conLaiSauTang1 = conSauT1, idHdon = idHdon, isStackedAfterTier1 = giam1 > 0L)
+    } else emptyList()
+    val giam2 = t2Lines.sumOf { -it.thanhTien }.coerceIn(0L, conSauT1)
+
+    return StackedPromoCalculation(
+        tier1Km = effTier1,
+        tier2Km = effTier2,
+        tier1Lines = t1Lines,
+        tier2Lines = t2Lines,
+        giamTang1 = giam1,
+        giamTang2 = giam2
+    )
+}
+
+fun computeStackedPromosFromOrder(
+    selectedPromos: List<D_KHUYEN_MAI>,
+    items: List<D_FOOD_HDON_CTIET>,
+    tongTruocGiam: Long,
+    idHdon: Long = 0L
+): StackedPromoCalculation {
+    val cleanPromos = selectedPromos.distinctBy { it.idKm }
+    if (cleanPromos.isEmpty() || tongTruocGiam <= 0L) return StackedPromoCalculation()
+    val rawTier1 = cleanPromos.firstOrNull { it.isTangMon }
+    val rawTier2 = cleanPromos.firstOrNull { it.isTangHoaDon }
+    val allowBoth = rawTier1 != null && rawTier2 != null && canStackTwoPromos(rawTier1, rawTier2)
+    val effTier1 = if (allowBoth || rawTier2 == null) rawTier1 else null
+    val effTier2 = if (allowBoth || rawTier1 == null) rawTier2 else rawTier2
+
+    val regularItems = items.filter { !it.isKhuyenMaiLine && it.soLuong > 0.0 && it.donGia > 0L }
+    val tongMon = regularItems.sumOf { it.thanhTien }
+    val tienGio = (tongTruocGiam - tongMon).coerceAtLeast(0L)
+
+    val t1Lines = if (effTier1 != null) effTier1.tachDongKhuyenMaiTuOrder(regularItems, idHdonOverride = idHdon, tienGio = tienGio) else emptyList()
+    val giam1 = t1Lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
+    val conSauT1 = (tongTruocGiam - giam1).coerceAtLeast(0L)
+
+    val t2Lines = if (effTier2 != null && conSauT1 > 0L) {
+        effTier2.tachDongKhuyenMaiTang2(conLaiSauTang1 = conSauT1, idHdon = idHdon, isStackedAfterTier1 = giam1 > 0L)
+    } else emptyList()
+    val giam2 = t2Lines.sumOf { -it.thanhTien }.coerceIn(0L, conSauT1)
+
+    return StackedPromoCalculation(
+        tier1Km = effTier1,
+        tier2Km = effTier2,
+        tier1Lines = t1Lines,
+        tier2Lines = t2Lines,
+        giamTang1 = giam1,
+        giamTang2 = giam2
+    )
 }
 
 /**
@@ -1599,6 +1793,7 @@ data class PaidInvoiceReportRow(
     val giamGia: Long = 0L,
     val tongTien: Long = 0L,
     val idKmai: Long = 0L,
+    val appliedKmIds: List<Long> = emptyList(),
     val tenKhuyenMai: String = "",
     val hinhThucTt: String = "TIEN_MAT",
     val nguoiThuTien: String = "",
@@ -1606,6 +1801,11 @@ data class PaidInvoiceReportRow(
     val daThuTien: Boolean = true,
     val daChotTinhTien: Boolean = true,
     val nguoiTinhTien: String = "",
+    val daTamThu: Long = 0L,
+    val tienMatDaThu: Long = 0L,
+    val chuyenKhoanDaThu: Long = 0L,
+    val tienKhachDua: Long = 0L,
+    val tienThoi: Long = 0L,
     val soLanIn: Int = 0,
     val lanInCuoiLuc: String = "",
     val maThietBi: String = "",
@@ -1849,6 +2049,7 @@ data class ChiTietSanResponse(
     val nguoiTinhTien: String = "",
     val danhSachTamThu: List<D_PHIEU_THU> = emptyList(),
     val idKmai: Long = 0L,
+    val appliedKmIds: List<Long> = emptyList(),
     val tenKhuyenMai: String = "",
     val tienDichVuGoc: Long = 0L,
     val giamGiaKm: Long = 0L,
@@ -1902,6 +2103,11 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
         val daChotTinhTien = jo["daChotTinhTien"]?.asInt() ?: 0
         val nguoiTinhTien = jo["nguoiTinhTien"]?.asString() ?: ""
         val idKmai = findLong("idKmai", "id_kmai", "ID_KMAI")
+        val appliedKmIds = jo["appliedKmIds"]?.let { elem ->
+            if (elem is JsonArray) elem.mapNotNull { it.asLong().takeIf { id -> id > 0L } }.distinct()
+            else emptyList()
+        }?.ifEmpty { if (idKmai > 0L) listOf(idKmai) else emptyList() }
+            ?: (if (idKmai > 0L) listOf(idKmai) else emptyList())
         val tenKhuyenMai = jo["tenKhuyenMai"]?.asString() ?: ""
         val tienDichVuGoc = findLong("tienDichVuGoc", "tien_dich_vu_goc")
         val giamGiaKm = findLong("giamGiaKm", "giam_gia_km")
@@ -1923,6 +2129,7 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
             nguoiTinhTien = nguoiTinhTien,
             danhSachTamThu = danhSachTamThu,
             idKmai = idKmai,
+            appliedKmIds = appliedKmIds,
             tenKhuyenMai = tenKhuyenMai,
             tienDichVuGoc = tienDichVuGoc,
             giamGiaKm = giamGiaKm,
@@ -1949,6 +2156,10 @@ object ChiTietSanResponseSerializer : KSerializer<ChiTietSanResponse> {
             put("daChotTinhTien", value.daChotTinhTien)
             put("nguoiTinhTien", value.nguoiTinhTien)
             put("idKmai", value.idKmai)
+            put("appliedKmIds", buildJsonArray {
+                val ids = value.appliedKmIds.ifEmpty { if (value.idKmai > 0L) listOf(value.idKmai) else emptyList() }
+                ids.forEach { add(JsonPrimitive(it)) }
+            })
             put("tenKhuyenMai", value.tenKhuyenMai)
             put("tienDichVuGoc", value.tienDichVuGoc)
             put("giamGiaKm", value.giamGiaKm)

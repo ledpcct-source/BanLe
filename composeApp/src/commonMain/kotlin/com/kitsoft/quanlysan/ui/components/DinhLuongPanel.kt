@@ -22,7 +22,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kitsoft.quanlysan.config.OperatingMode
 import com.kitsoft.quanlysan.data.KhoRepository
+import com.kitsoft.quanlysan.data.SanRepository
+import com.kitsoft.quanlysan.data.SessionManager
 import com.kitsoft.quanlysan.model.*
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.ui.design.*
@@ -46,12 +49,22 @@ fun DinhLuongPanel(
     menuList: List<D_FOOD_MON>,
     onShowFlash: (title: String, sub: String) -> Unit,
     modifier: Modifier = Modifier,
+    repository: SanRepository? = null,
+    onEditMon: ((D_FOOD_MON) -> Unit)? = null,
+    onNavigateToKho: (() -> Unit)? = null,
     onChanged: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val vatTuAll by KhoRepository.vatTuList.collectAsState()
+    val phieuAll by KhoRepository.phieuKho.collectAsState()
     val summary by KhoRepository.dinhLuongSummary.collectAsState()
     val version by KhoRepository.version.collectAsState()
+    val canManageCatalog = SessionManager.hasPermission(StaffPermission.QUAN_LY_DANH_MUC)
+    val canSwitchStockMode = repository != null &&
+        canManageCatalog &&
+        OperatingMode.demTon &&
+        OperatingMode.dinhLuong &&
+        !mon.isTinhGio
 
     var thanhPhan by remember(mon.idFood) { mutableStateOf<List<D_FOOD_THANHPHAN_MON>>(emptyList()) }
     var loading by remember(mon.idFood) { mutableStateOf(true) }
@@ -68,6 +81,86 @@ fun DinhLuongPanel(
     var showThemNvl by remember { mutableStateOf(false) }
     var vatTuDangSuaGia by remember { mutableStateOf<D_VATTU?>(null) }
     var showCopy by remember { mutableStateOf(false) }
+    var pendingStockModeSwitch by remember(mon.idFood) { mutableStateOf<Int?>(null) } // 1 = bán sẵn, 2 = dịch vụ
+    var switchingStockMode by remember { mutableStateOf(false) }
+
+    val hasDirectPhieu = remember(mon.idFood, phieuAll) { phieuAll.any { it.idFood == mon.idFood } }
+    val inferredMode = when {
+        thanhPhan.isNotEmpty() -> 0
+        mon.isMuaBanTrucTiep || (mon.coQuanLyTon && (mon.slTon != 0.0 || hasDirectPhieu)) -> 1
+        mon.isTinhGio -> 2
+        else -> 0
+    }
+    var selectedStockMode by remember(mon.idFood, mon.quanLyTon, thanhPhan.isNotEmpty(), hasDirectPhieu) {
+        mutableStateOf(inferredMode)
+    }
+
+    suspend fun applyMonStockMode(targetMode: Int, clearExistingRecipe: Boolean) {
+        val repo = repository ?: return
+        switchingStockMode = true
+        try {
+            if (clearExistingRecipe && thanhPhan.isNotEmpty()) {
+                for (tp in thanhPhan) {
+                    KhoRepository.deleteThanhPhan(tp.idTpm, mon.idFood)
+                }
+            }
+            val newQlt = if (targetMode == 1) {
+                D_FOOD_MON.QUAN_LY_TON_MUA_BAN_TRUC_TIEP
+            } else {
+                D_FOOD_MON.QUAN_LY_TON_KHONG
+            }
+            val res = repo.suaMonDichVu(
+                idFood = mon.idFood,
+                maFood = mon.maFood,
+                tenFood = mon.tenFood,
+                dviTinh = mon.dviTinh,
+                donGia = mon.donGia,
+                loai = mon.loai,
+                ghiChu = mon.ghiChu,
+                khungGio = mon.khungGio == 1,
+                giaVon = mon.giaVon,
+                slToiThieu = mon.slToiThieu,
+                tenNcc = mon.tenNcc,
+                quanLyTon = newQlt,
+                giaDong = mon.isGiaDong,
+                hinhAnh = mon.hinhAnh,
+                danhSachCa = mon.danhSachCa
+            )
+            res.onSuccess {
+                selectedStockMode = targetMode
+                addVatTu = null
+                editTp = null
+                dlText = ""
+                KhoRepository.refreshAll()
+                onChanged()
+                onShowFlash(
+                    when (targetMode) {
+                        1 -> "ĐÃ BẬT BÁN SẴN (TRỪ 1-1)"
+                        2 -> "ĐÃ CHUYỂN SANG DỊCH VỤ"
+                        else -> "ĐÃ CHUYỂN VỀ PHA CHẾ (ĐL)"
+                    },
+                    when (targetMode) {
+                        1 -> "'${mon.tenFood}' sẽ trừ tồn trực tiếp 1-1 và hiện trong Tồn kho → Món bán sẵn."
+                        2 -> "'${mon.tenFood}' sẽ không trừ kho khi bán."
+                        else -> "Thiết lập công thức định lượng cho '${mon.tenFood}' ở bên dưới."
+                    }
+                )
+            }.onFailure { err ->
+                onShowFlash("LỖI CẬP NHẬT", err.message ?: "Không thể đổi chế độ quản lý tồn kho!")
+            }
+        } finally {
+            switchingStockMode = false
+        }
+    }
+
+    fun requestStockMode(targetMode: Int) {
+        if (targetMode == selectedStockMode || switchingStockMode) return
+        if ((targetMode == 1 || targetMode == 2) && thanhPhan.isNotEmpty()) {
+            pendingStockModeSwitch = targetMode
+            return
+        }
+        scope.launch { applyMonStockMode(targetMode, clearExistingRecipe = false) }
+    }
 
     LaunchedEffect(mon.idFood, version) {
         thanhPhan = KhoRepository.getThanhPhanMon(mon.idFood)
@@ -103,7 +196,7 @@ fun DinhLuongPanel(
         dlText = formatSo(tp.dinhLuong).replace(",", "")
     }
 
-    val tongVon = thanhPhan.sumOf { it.thanhTien }
+    val tongVon = if (selectedStockMode == 1 && thanhPhan.isEmpty()) mon.giaVon.toDouble() else thanhPhan.sumOf { it.thanhTien }
     val giaBan = mon.donGia.toDouble()
     val laiGop = giaBan - tongVon
     val tyLeVon = if (giaBan > 0) tongVon / giaBan * 100 else 0.0
@@ -153,7 +246,11 @@ fun DinhLuongPanel(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 EntityNameBanner(
                     entityName = mon.tenFood,
-                    subtitle = "${mon.loai} • ĐVT bán: ${mon.dviTinh.ifBlank { "Phần" }} • ${thanhPhan.size} nguyên liệu",
+                    subtitle = when (selectedStockMode) {
+                        1 -> "${mon.loai} • ĐVT bán: ${mon.dviTinh.ifBlank { "Phần" }} • Mua về bán luôn (Trừ tồn 1-1)"
+                        2 -> "${mon.loai} • ĐVT bán: ${mon.dviTinh.ifBlank { "Phần" }} • Dịch vụ / Không trừ kho"
+                        else -> "${mon.loai} • ĐVT bán: ${mon.dviTinh.ifBlank { "Phần" }} • ${thanhPhan.size} nguyên liệu"
+                    },
                     emoji = mon.icon
                 )
                 Row(
@@ -161,18 +258,164 @@ fun DinhLuongPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatusPill("Giá bán: ${formatTien(giaBan)}", ColorGiaBan, fontSize = 12f)
-                    StatusPill("Giá vốn: ${formatTien(tongVon)} (${round(tyLeVon).toLong()}%)", ColorGiaVon, fontSize = 12f)
-                    StatusPill(
-                        text = if (giaBan > 0) "Lãi gộp: ${formatTien(laiGop)} (${round(tyLeLai).toLong()}%)" else "Chưa đặt giá bán",
-                        color = if (laiGop < 0) PosColors.Rose else ColorLai,
-                        fontSize = 12f
-                    )
+                    if (selectedStockMode != 2 || tongVon > 0.0) {
+                        StatusPill("Giá vốn: ${formatTien(tongVon)} (${round(tyLeVon).toLong()}%)", ColorGiaVon, fontSize = 12f)
+                        StatusPill(
+                            text = if (giaBan > 0) "Lãi gộp: ${formatTien(laiGop)} (${round(tyLeLai).toLong()}%)" else "Chưa đặt giá bán",
+                            color = if (laiGop < 0) PosColors.Rose else ColorLai,
+                            fontSize = 12f
+                        )
+                    }
+                    if (selectedStockMode == 1) {
+                        val tonCol = when {
+                            mon.slTon <= 0.0 -> PosColors.Rose
+                            mon.sapHetShop -> PosColors.Amber
+                            else -> PosColors.EmeraldDark
+                        }
+                        StatusPill("Tồn: ${formatSo(mon.slTon)} ${mon.dviTinh}", tonCol, filled = true, fontSize = 12f)
+                    }
+                }
+                if (canSwitchStockMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterPill(
+                            label = "🧪 Pha chế (ĐL)",
+                            selected = selectedStockMode == 0,
+                            color = PosColors.Blue,
+                            onClick = { requestStockMode(0) }
+                        )
+                        FilterPill(
+                            label = "📦 Mua bán luôn (1-1)",
+                            selected = selectedStockMode == 1,
+                            color = PosColors.EmeraldDark,
+                            onClick = { requestStockMode(1) }
+                        )
+                        FilterPill(
+                            label = "🏷️ Dịch vụ (Ko trừ)",
+                            selected = selectedStockMode == 2,
+                            color = PosColors.Slate,
+                            onClick = { requestStockMode(2) }
+                        )
+                    }
                 }
             }
         }
 
         // ================= BODY THÍCH ỨNG =================
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        if (selectedStockMode == 1 && thanhPhan.isEmpty()) {
+            PosCard(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StatusPill("📦 TRỪ TỒN TRỰC TIẾP 1-1", PosColors.EmeraldDark, filled = true, fontSize = 11.5f)
+                        Text(
+                            text = "Không cần tạo công thức định lượng",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PosColors.TextSecondary
+                        )
+                    }
+
+                    Text(
+                        text = "Phù hợp cho món mua về bán luôn như bánh bao, bánh tráng bịch, nước suối đóng chai, ống cầu... Khi bán 1 ${mon.dviTinh.ifBlank { "cái" }}, hệ thống tự động trừ thẳng 1 ${mon.dviTinh.ifBlank { "cái" }} từ tồn kho của món này.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val tonAccent = when {
+                            mon.slTon <= 0.0 -> PosColors.Rose
+                            mon.sapHetShop -> PosColors.Amber
+                            else -> PosColors.EmeraldDark
+                        }
+                        KpiMetricCard(
+                            title = "Tồn hiện tại",
+                            value = "${formatSo(mon.slTon)} ${mon.dviTinh}",
+                            accentColor = tonAccent,
+                            icon = Icons.Default.Inventory2,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiMetricCard(
+                            title = "Cảnh báo ≤",
+                            value = if (mon.slToiThieu > 0.0) "${formatSo(mon.slToiThieu)} ${mon.dviTinh}" else "Chưa đặt",
+                            accentColor = PosColors.Amber,
+                            icon = Icons.Default.WarningAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        KpiMetricCard(
+                            title = "Giá trị tồn",
+                            value = formatTien((mon.slTon.coerceAtLeast(0.0) * mon.giaVon)),
+                            accentColor = PosColors.Blue,
+                            icon = Icons.Default.AccountBalanceWallet,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().smartphoneHorizontalScroll(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onNavigateToKho != null) {
+                            Button(
+                                onClick = onNavigateToKho,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = PosColors.EmeraldDark)
+                            ) {
+                                Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Mở Tồn kho → Món bán sẵn", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (onEditMon != null && canManageCatalog) {
+                            OutlinedButton(
+                                onClick = { onEditMon(mon) },
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Sửa giá vốn / Tối thiểu", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (canSwitchStockMode) {
+                            TextButton(onClick = { requestStockMode(0) }) {
+                                Text("Cần kèm bao bì / công thức?", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PosColors.Blue, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (selectedStockMode == 2 && thanhPhan.isEmpty()) {
+            PosCard(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("🏷️", fontSize = 36.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Mục dịch vụ / Không trừ kho", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Bán mục này sẽ không trừ nguyên vật liệu và không trừ tồn kho trực tiếp.",
+                        fontSize = 12.5.sp,
+                        color = PosColors.TextMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 640.dp
 
             val recipeList: @Composable (Modifier) -> Unit = { m ->
@@ -265,25 +508,51 @@ fun DinhLuongPanel(
         }
 
         // ================= FOOTER TỔNG KẾT =================
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = ColorGiaVon.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, ColorGiaVon.copy(alpha = 0.25f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "💰 Tổng vốn định lượng: ${formatTien(tongVon)}" +
-                    if (giaBan > 0) "  •  Giá bán: ${formatTien(giaBan)}  •  Lãi gộp: ${formatTien(laiGop)} (${round(tyLeLai).toLong()}%)" else "",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = ColorGiaVon,
-                maxLines = 2,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-            )
+        if (selectedStockMode == 0 || thanhPhan.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ColorGiaVon.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, ColorGiaVon.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "💰 Tổng vốn định lượng: ${formatTien(tongVon)}" +
+                        if (giaBan > 0) "  •  Giá bán: ${formatTien(giaBan)}  •  Lãi gộp: ${formatTien(laiGop)} (${round(tyLeLai).toLong()}%)" else "",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ColorGiaVon,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
         }
     }
 
     // ================= DIALOGS =================
+    pendingStockModeSwitch?.let { targetMode ->
+        val modeLabel = if (targetMode == 1) "Mua về bán luôn (Trừ 1-1)" else "Dịch vụ (Không trừ kho)"
+        PosConfirmDialog(
+            title = "Chuyển sang $modeLabel?",
+            subtitle = "Món '${mon.tenFood}' đang có ${thanhPhan.size} dòng định lượng",
+            message = "Khi chuyển khỏi chế độ Pha chế, hệ thống sẽ xóa ${thanhPhan.size} dòng công thức nguyên vật liệu hiện tại để đồng nhất cách trừ tồn kho.",
+            icon = Icons.Default.Inventory2,
+            confirmIcon = Icons.Default.Check,
+            accentColor = PosColors.Orange,
+            highlights = listOf(
+                if (targetMode == 1) "Từ lần bán tiếp theo sẽ trừ thẳng 1-1 theo tồn kho của món."
+                else "Từ lần bán tiếp theo sẽ không trừ kho.",
+                "Lịch sử các hóa đơn đã thu tiền trước đó vẫn giữ nguyên."
+            ),
+            dismissText = "Giữ định lượng",
+            confirmText = "Chuyển chế độ",
+            isBusy = switchingStockMode,
+            onDismiss = { pendingStockModeSwitch = null },
+            onConfirm = {
+                pendingStockModeSwitch = null
+                scope.launch { applyMonStockMode(targetMode, clearExistingRecipe = true) }
+            }
+        )
+    }
     if (tpDangXoa != null) {
         val tp = tpDangXoa!!
         AlertDialog(

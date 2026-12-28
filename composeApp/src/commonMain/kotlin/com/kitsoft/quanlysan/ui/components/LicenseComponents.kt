@@ -171,7 +171,7 @@ fun LicenseActivationDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 580.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogH)
         ) {
@@ -310,9 +310,10 @@ fun LicenseManagementSection(
                 }
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val accountLabel = loggedInAccount?.displayIdentifier?.ifBlank { null }
+                    val rawAccountLabel = loggedInAccount?.displayIdentifier?.ifBlank { null }
                         ?: SessionManager.currentUser?.tenDangNhap?.ifBlank { null }
                         ?: "Tài khoản nội bộ"
+                    val accountLabel = AppConfig.maskSensitivePhoneForDisplay(rawAccountLabel)
                     Text(
                         text = accountLabel,
                         fontSize = 15.5.sp,
@@ -364,9 +365,11 @@ fun LicenseManagementSection(
                     )
                 }
                 if (loggedInAccount != null) {
+                    val maxQuota = loggedInAccount!!.maxTransfersPerMonth.takeIf { it > 0 }
+                        ?: LicenseManager.MAX_DEVICE_TRANSFERS_PER_MONTH
                     AccountMetricChip(
                         label = "Đổi máy tháng này",
-                        value = "${loggedInAccount!!.transferCountThisMonth}/${LicenseManager.MAX_DEVICE_TRANSFERS_PER_MONTH}",
+                        value = "${loggedInAccount!!.transferCountThisMonth}/$maxQuota",
                         modifier = Modifier.weight(0.9f)
                     )
                 }
@@ -393,6 +396,14 @@ fun LicenseManagementSection(
                             fontSize = 12.sp,
                             color = PosColors.TextSecondary
                         )
+                        if (remain <= 0) {
+                            Text(
+                                text = "Tài khoản đã hết lượt đổi thiết bị tháng này. Vui lòng liên hệ Quản trị viên để đặt lại hoặc tăng thêm lượt.",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PosColors.Rose
+                            )
+                        }
                         Button(
                             onClick = {
                                 if (isSyncing) return@Button
@@ -599,8 +610,100 @@ fun LicenseManagementSection(
         }
     }
 
-    // 3. Cấu hình tệp Offline dành riêng cho kỹ thuật viên ở môi trường Test / không mạng (ẩn hoàn toàn khi IS_PRODUCTION_MODE = true)
-    if (!AppConfig.IS_PRODUCTION_MODE) {
+    // 2b. Chính sách Quyền riêng tư & Quản lý dữ liệu tài khoản trên thiết bị (tuân thủ Apple App Store 5.1.1)
+    var showDataAndPrivacyDialog by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TextButton(
+            onClick = {
+                com.kitsoft.quanlysan.update.AppUpdatePlatform.openExternalUrl(
+                    "https://ledpcct-source.github.io/BanLe/privacy/"
+                )
+            },
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Chính sách Quyền riêng tư",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TextButton(
+            onClick = { showDataAndPrivacyDialog = true },
+            colors = ButtonDefaults.textButtonColors(contentColor = PosColors.TextSecondary),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "Dữ liệu & Hủy tài khoản",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (showDataAndPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showDataAndPrivacyDialog = false },
+            title = {
+                Text("Quản lý dữ liệu & Hủy tài khoản", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "• Toàn bộ hóa đơn, thực đơn và tồn kho của cửa hàng được lưu cục bộ (SQLite Offline) ngay trên thiết bị này.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        text = "• Bạn có thể bấm 'Đăng xuất & Gỡ phiên trên máy này' để xóa ngay phiên đăng nhập tài khoản khỏi thiết bị.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        text = "• Đối với tài khoản doanh nghiệp (B2B) đã cấp phát, nếu muốn hủy vĩnh viễn hồ sơ tài khoản trên đám mây xác thực, vui lòng gửi yêu cầu tới Quản trị viên hệ thống hoặc email hỗ trợ: support@kitsoft.vn (xử lý trong tối đa 72 giờ làm việc).",
+                        fontSize = 12.sp,
+                        color = PosColors.TextSecondary,
+                        lineHeight = 17.5.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDataAndPrivacyDialog = false
+                        LicenseCloudService.logoutCloudAccount()
+                        SessionManager.logout()
+                        onLoggedOut?.invoke()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PosColors.Rose)
+                ) {
+                    Text("Đăng xuất & Gỡ phiên", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showDataAndPrivacyDialog = false }) {
+                    Text("Đóng", maxLines = 1, softWrap = false)
+                }
+            }
+        )
+    }
+
+    // 3. Cấu hình tệp Offline dành riêng cho kỹ thuật viên ở môi trường Dev/Test (ẩn hoàn toàn trên iOS & Production)
+    if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI) {
         var showOfflineTechBox by remember { mutableStateOf(false) }
         var offlineKeyInput by remember { mutableStateOf("") }
         var offlineMsg by remember { mutableStateOf<String?>(null) }
@@ -764,7 +867,7 @@ private fun AccountChangePasswordDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
             modifier = Modifier
-                .widthIn(max = 420.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogH)
         ) {

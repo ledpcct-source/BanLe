@@ -376,7 +376,7 @@ fun DialogChotTonDauKyKho(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(0.94f).heightIn(max = 680.dp)
+            modifier = Modifier.widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.WIDE.desktopMaxWidth).fillMaxWidth(0.95f).heightIn(max = 680.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(

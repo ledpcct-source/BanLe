@@ -1373,7 +1373,11 @@ private fun ShopXntTableRow(
                 )
                 val meta = listOfNotNull(
                     row.loai.takeIf { it.isNotBlank() },
-                    row.tenNcc.takeIf { it.isNotBlank() }
+                    row.tenNcc.takeIf { it.isNotBlank() },
+                    if (isTrackStock && row.slBanHoaDon > row.slXuatBan + 1e-6) {
+                        val suffix = if (row.isTheoDoiDinhLuong) " (trừ NVL)" else " (chưa trừ tồn SP)"
+                        "Bán HĐ: ${formatSo(row.slBanHoaDon)}$suffix"
+                    } else null
                 ).joinToString(" • ")
                 if (meta.isNotEmpty()) {
                     Text(meta, fontSize = 10.5.sp, color = PosColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)

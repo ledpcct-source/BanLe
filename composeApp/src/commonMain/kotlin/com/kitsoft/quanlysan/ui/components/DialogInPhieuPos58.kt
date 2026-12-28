@@ -74,6 +74,9 @@ private val PaperMuted = Color(0xFF4B5563)
 fun DialogInPhieuPos58(
     receipt: ReceiptData,
     initialCopies: Int = if (receipt.daThuTien) ShopPreferences.printCopiesThuTien else ShopPreferences.printCopiesTinhTien,
+    isTamTinhConfirmMode: Boolean = false,
+    hostAutoPrintsOnConfirm: Boolean = true,
+    onConfirmTamTinh: (suspend (selectedCopies: Int, printOnHost: Boolean) -> Result<ReceiptData?>)? = null,
     onDismissRequest: () -> Unit,
     onPrintSuccess: () -> Unit = {}
 ) {
@@ -123,6 +126,15 @@ fun DialogInPhieuPos58(
     var isPrinting by remember { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
     var isSharingImage by remember { mutableStateOf(false) }
+    var isConfirmingTamTinh by remember { mutableStateOf(false) }
+    var hasConfirmedTamTinh by remember(receipt.idHdon, receipt.idBan, isTamTinhConfirmMode) {
+        mutableStateOf(false)
+    }
+    var confirmedReceiptOverride by remember(receipt.idHdon, receipt.idBan, isTamTinhConfirmMode) {
+        mutableStateOf<ReceiptData?>(null)
+    }
+    val isBusy = isPrinting || isExportingPdf || isConfirmingTamTinh
+    val showTamTinhPrimary = isTamTinhConfirmMode && onConfirmTamTinh != null && !hasConfirmedTamTinh
     var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var hasPermission by remember { mutableStateOf(PosPrinterService.hasBluetoothPermission()) }
     var isBtEnabled by remember { mutableStateOf(PosPrinterService.isBluetoothEnabled()) }
@@ -183,16 +195,25 @@ fun DialogInPhieuPos58(
         }
     }
 
-    fun handleExportPdf(copiesToExport: Int = selectedCopies.coerceAtLeast(1)) {
+    fun handleExportPdf(
+        copiesToExport: Int = selectedCopies.coerceAtLeast(1),
+        targetReceipt: ReceiptData = confirmedReceiptOverride ?: activeReceipt
+    ) {
         // Đóng hộp thoại Compose trước khi mở hộp thoại In/PDF gốc của hệ điều hành để tránh xung đột modal
-        val targetReceipt = activeReceipt
+        val tagged = targetReceipt.copy(
+            paperFormatCode = selectedPaperFormat.code,
+            isTabularInvoiceLayout = (selectedTemplateStyle == ReceiptTemplateStyle.INVOICE_TABLE)
+        )
         onDismissRequest()
         osPrintExportScope.launch {
-            PosPrinterService.printOrExportPdf(targetReceipt, copies = copiesToExport)
+            PosPrinterService.printOrExportPdf(tagged, copies = copiesToExport)
         }
     }
 
-    fun handlePrint(receiptToPrint: ReceiptData = activeReceipt, mode: PrintMode = selectedPrintMode) {
+    fun handlePrint(
+        receiptToPrint: ReceiptData = confirmedReceiptOverride ?: activeReceipt,
+        mode: PrintMode = selectedPrintMode
+    ) {
         if (selectedCopies <= 0) {
             onDismissRequest()
             return
@@ -204,7 +225,7 @@ fun DialogInPhieuPos58(
                 isPrinting = true
                 statusMessage = null
                 coroutineScope.launch {
-                    val res = PosLanClient.sendTinhTienCommandToHost(receiptToPrint.idBan)
+                    val res = PosLanClient.sendTinhTienCommandToHost(receiptToPrint.idBan, copies = copiesToPrint)
                     isPrinting = false
                     res.onSuccess {
                         onPrintSuccess()
@@ -328,12 +349,112 @@ fun DialogInPhieuPos58(
         }
     }
 
+    fun handleConfirmTamTinh() {
+        val confirmAction = onConfirmTamTinh ?: return
+        if (isBusy) return
+        val copiesToUse = selectedCopies.coerceIn(0, 5)
+
+        // Nếu chọn in nhiệt cục bộ nhưng chưa chọn máy in -> báo trước để tránh chốt tạm tính mà không in được
+        if (copiesToUse > 0 && !useRemoteHostPrint && selectedPaperFormat.isThermalRoll && selectedMac.isNullOrBlank()) {
+            showPos58Section = true
+            statusMessage = false to "Vui lòng chọn máy in ${selectedPaperFormat.shortLabel} bên dưới, hoặc chỉnh số phiếu về 0 (Không in) để Tạm tính!"
+            return
+        }
+
+        ShopPreferences.savePrintCopiesTinhTien(copiesToUse)
+        if (isClientMode) {
+            ShopPreferences.saveClientPrintTarget(clientPrintTarget, markChosen = true)
+        }
+
+        isConfirmingTamTinh = true
+        statusMessage = null
+        coroutineScope.launch {
+            val res = confirmAction(copiesToUse, useRemoteHostPrint)
+            if (res.isFailure) {
+                isConfirmingTamTinh = false
+                statusMessage = false to (res.exceptionOrNull()?.message ?: "Không thể tạm tính hóa đơn!")
+                return@launch
+            }
+            hasConfirmedTamTinh = true
+            val finalReceipt = (res.getOrNull() ?: activeReceipt).copy(
+                paperFormatCode = selectedPaperFormat.code,
+                isTabularInvoiceLayout = (selectedTemplateStyle == ReceiptTemplateStyle.INVOICE_TABLE)
+            )
+            confirmedReceiptOverride = finalReceipt
+            isConfirmingTamTinh = false
+
+            if (copiesToUse <= 0) {
+                onPrintSuccess()
+                onDismissRequest()
+                return@launch
+            }
+
+            if (useRemoteHostPrint) {
+                if (hostAutoPrintsOnConfirm) {
+                    onPrintSuccess()
+                    onDismissRequest()
+                } else {
+                    isPrinting = true
+                    val tagged = finalReceipt.copy(
+                        isTabularInvoiceLayout = !selectedPaperFormat.isThermalRoll || ShopPreferences.isTabularLayoutPreferred()
+                    )
+                    val printRes = PosLanClient.reprintReceiptOnHost(
+                        receipt = tagged,
+                        copies = copiesToUse,
+                        paperFormatCode = selectedPaperFormat.code
+                    )
+                    isPrinting = false
+                    printRes.onSuccess {
+                        onPrintSuccess()
+                        onDismissRequest()
+                    }.onFailure { err ->
+                        statusMessage = false to "Đã tạm tính xong, nhưng chưa gửi được lệnh in về Máy chủ: ${err.message ?: "Lỗi kết nối"}"
+                    }
+                }
+                return@launch
+            }
+
+            if (!selectedPaperFormat.isThermalRoll) {
+                onPrintSuccess()
+                handleExportPdf(copiesToExport = copiesToUse, targetReceipt = finalReceipt)
+                return@launch
+            }
+
+            val mac = selectedMac
+            if (mac.isNullOrBlank()) {
+                statusMessage = false to "Đã tạm tính xong! Vui lòng chọn máy in để in phiếu."
+                return@launch
+            }
+            isPrinting = true
+            debugLogs.clear()
+            val printRes = PosPrinterService.printReceipt(
+                deviceAddress = mac,
+                receipt = finalReceipt,
+                printMode = selectedPrintMode,
+                copies = copiesToUse,
+                onLog = { logLine ->
+                    coroutineScope.launch(Dispatchers.Main) {
+                        debugLogs.add(logLine)
+                    }
+                }
+            )
+            isPrinting = false
+            if (printRes.isSuccess) {
+                onPrintSuccess()
+                onDismissRequest()
+            } else {
+                val err = printRes.exceptionOrNull()?.message ?: "Lỗi in phiếu không xác định!"
+                statusMessage = false to "Đã tạm tính xong, nhưng lỗi in: $err"
+            }
+        }
+    }
+
     val accentColor = if (receipt.daThuTien) EmeraldPrimary else AmberPrimary
     val accentBg = if (receipt.daThuTien) EmeraldLight else AmberLight
     val selectedPrinterName = pairedPrinters.firstOrNull { it.address == selectedMac }?.name
 
     Dialog(
-        onDismissRequest = { if (!isPrinting && !isExportingPdf) onDismissRequest() },
+        onDismissRequest = { if (!isBusy) onDismissRequest() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Card(
@@ -372,7 +493,11 @@ fun DialogInPhieuPos58(
                             }
                         }
                         Text(
-                            text = if (receipt.daThuTien) "PHIẾU IN • ĐÃ THU TIỀN" else "XEM & IN PHIẾU TẠM TÍNH",
+                            text = when {
+                                receipt.daThuTien -> "PHIẾU IN • ĐÃ THU TIỀN"
+                                isTamTinhConfirmMode -> "XEM TRƯỚC & TẠM TÍNH"
+                                else -> "XEM & IN PHIẾU TẠM TÍNH"
+                            },
                             fontSize = (14.5 * fontScale).sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = accentColor,
@@ -383,7 +508,7 @@ fun DialogInPhieuPos58(
 
                     IconButton(
                         onClick = onDismissRequest,
-                        enabled = !isPrinting && !isExportingPdf,
+                        enabled = !isBusy,
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
@@ -607,7 +732,7 @@ fun DialogInPhieuPos58(
                     }
 
                     // 2. NƠI NHẬN LỆNH IN (TRÊN MÁY CON: CHỌN IN TRÊN MÁY CHỦ HOẶC BLUETOOTH MÁY NÀY & TỰ GHI NHỚ)
-                    if (isClientMode) {
+                    if (isClientMode && (!showTamTinhPrimary || selectedCopies > 0)) {
                         Surface(
                             shape = RoundedCornerShape(11.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f),
@@ -676,7 +801,7 @@ fun DialogInPhieuPos58(
                     }
 
                     // 3. KẾT NỐI MÁY IN TRỰC TIẾP THEO KHỔ GIẤY ĐANG CHỌN
-                    if (!useRemoteHostPrint && selectedPaperFormat.isThermalRoll) {
+                    if (!useRemoteHostPrint && selectedPaperFormat.isThermalRoll && (!showTamTinhPrimary || selectedCopies > 0)) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
@@ -961,8 +1086,8 @@ fun DialogInPhieuPos58(
                                         }
                                     }
 
-                                    // Log truyền Bluetooth chỉ hiển thị ngoài chế độ Production
-                                    if (!AppConfig.IS_PRODUCTION_MODE && debugLogs.isNotEmpty()) {
+                                    // Log truyền Bluetooth chỉ hiển thị ở môi trường Dev/Debug ngoài iOS & Production
+                                    if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI && debugLogs.isNotEmpty()) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = Color(0xFF1E293B),
@@ -988,7 +1113,7 @@ fun DialogInPhieuPos58(
                             }
                         }
                     }
-                    } else if (!useRemoteHostPrint) {
+                    } else if (!useRemoteHostPrint && (!showTamTinhPrimary || selectedCopies > 0)) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
@@ -1028,112 +1153,125 @@ fun DialogInPhieuPos58(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { handleShareImage() },
-                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.2.dp, Color(0xFF2563EB)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF2563EB)),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                    if (showTamTinhPrimary) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isSharingImage) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color(0xFF2563EB),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Chia sẻ ảnh",
-                                fontSize = (12.5 * fontScale).sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Button(
-                            onClick = { handlePrint(activeReceipt) },
-                            enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (selectedCopies > 0) EmeraldPrimary else MaterialTheme.colorScheme.secondary,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1.08f).height(42.dp)
-                        ) {
-                            if (isPrinting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(5.dp))
+                            OutlinedButton(
+                                onClick = onDismissRequest,
+                                enabled = !isBusy && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.56f).height(44.dp)
+                            ) {
                                 Text(
-                                    text = "Đang in...",
+                                    text = "Hủy",
                                     fontSize = (12.5 * fontScale).sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = if (selectedCopies > 0) Icons.Default.Print else Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
+                            }
+
+                            Button(
+                                onClick = { handleConfirmTamTinh() },
+                                enabled = !isBusy && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1.44f).height(44.dp)
+                            ) {
+                                if (isConfirmingTamTinh || isPrinting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isConfirmingTamTinh) "Đang tạm tính..." else "Đang in...",
+                                        fontSize = (12.8 * fontScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (selectedCopies > 0) Icons.Default.Print else Icons.Default.ReceiptLong,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            selectedCopies <= 0 -> "Tạm tính (Không in)"
+                                            useRemoteHostPrint && selectedCopies == 1 -> "Tạm tính & In máy chủ"
+                                            useRemoteHostPrint -> "Tạm tính & In máy chủ (${selectedCopies}p)"
+                                            selectedCopies == 1 -> "Tạm tính & In (${selectedPaperFormat.shortLabel})"
+                                            else -> "Tạm tính & In $selectedCopies phiếu"
+                                        },
+                                        fontSize = (12.8 * fontScale).sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { handleShareImage() },
+                                enabled = !isBusy && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f).height(38.dp)
+                            ) {
+                                if (isSharingImage) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                }
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = when {
-                                        selectedCopies <= 0 -> "Không in (Đóng)"
-                                        useRemoteHostPrint -> "Chuyển Máy chủ tự in"
-                                        selectedCopies == 1 -> "In ${selectedPaperFormat.badgeLabel}"
-                                        else -> "In $selectedCopies phiếu (${selectedPaperFormat.shortLabel})"
-                                    },
-                                    fontSize = (12.5 * fontScale).sp,
+                                    text = "Chia sẻ ảnh",
+                                    fontSize = (11.8 * fontScale).sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                    }
-
-                    val showSecondaryPdf = supportsPdf && (selectedPaperFormat.isThermalRoll || useRemoteHostPrint || selectedCopies <= 0)
-                    val showQuickTest = selectedPaperFormat.isThermalRoll && !selectedMac.isNullOrBlank()
-                    if (showSecondaryPdf || showQuickTest) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (showSecondaryPdf) {
+                            if (supportsPdf) {
                                 OutlinedButton(
                                     onClick = { handleExportPdf() },
-                                    enabled = !isPrinting && !isExportingPdf && !isSharingImage,
+                                    enabled = !isBusy && !isSharingImage,
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1.05f).height(40.dp)
+                                    modifier = Modifier.weight(1f).height(38.dp)
                                 ) {
                                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "Xuất PDF",
-                                        fontSize = (12 * fontScale).sp,
+                                        fontSize = (11.8 * fontScale).sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false,
@@ -1141,24 +1279,140 @@ fun DialogInPhieuPos58(
                                     )
                                 }
                             }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { handleShareImage() },
+                                enabled = !isBusy && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.2.dp, Color(0xFF2563EB)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF2563EB)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                if (isSharingImage) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color(0xFF2563EB),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Chia sẻ ảnh",
+                                    fontSize = (12.5 * fontScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
-                            if (showQuickTest) {
-                                OutlinedButton(
-                                    onClick = { handleQuickTest() },
-                                    enabled = !isPrinting && !isExportingPdf && !isSharingImage,
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF047857)),
-                                    border = BorderStroke(1.dp, Color(0xFF10B981)),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(0.95f).height(40.dp)
-                                ) {
+                            Button(
+                                onClick = { handlePrint() },
+                                enabled = !isBusy && !isSharingImage,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selectedCopies > 0) EmeraldPrimary else MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1.08f).height(42.dp)
+                            ) {
+                                if (isPrinting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "⚡ In Test",
-                                        fontSize = (12 * fontScale).sp,
+                                        text = "Đang in...",
+                                        fontSize = (12.5 * fontScale).sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
+                                } else {
+                                    Icon(
+                                        imageVector = if (selectedCopies > 0) Icons.Default.Print else Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = when {
+                                            selectedCopies <= 0 -> "Không in (Đóng)"
+                                            useRemoteHostPrint -> "Chuyển Máy chủ tự in"
+                                            selectedCopies == 1 -> "In ${selectedPaperFormat.badgeLabel}"
+                                            else -> "In $selectedCopies phiếu (${selectedPaperFormat.shortLabel})"
+                                        },
+                                        fontSize = (12.5 * fontScale).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        val showSecondaryPdf = supportsPdf && (selectedPaperFormat.isThermalRoll || useRemoteHostPrint || selectedCopies <= 0)
+                        val showQuickTest = selectedPaperFormat.isThermalRoll && !selectedMac.isNullOrBlank()
+                        if (showSecondaryPdf || showQuickTest) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (showSecondaryPdf) {
+                                    OutlinedButton(
+                                        onClick = { handleExportPdf() },
+                                        enabled = !isBusy && !isSharingImage,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1.05f).height(40.dp)
+                                    ) {
+                                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "Xuất PDF",
+                                            fontSize = (12 * fontScale).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (showQuickTest) {
+                                    OutlinedButton(
+                                        onClick = { handleQuickTest() },
+                                        enabled = !isBusy && !isSharingImage,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF047857)),
+                                        border = BorderStroke(1.dp, Color(0xFF10B981)),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(0.95f).height(40.dp)
+                                    ) {
+                                        Text(
+                                            text = "⚡ In Test",
+                                            fontSize = (12 * fontScale).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1607,16 +1861,26 @@ private fun ReceiptPaperPreviewCard(
                 )
             } else if (receipt.daTamThu > 0L) {
                 ReceiptSummaryAmountRow(
-                    label = "Đã tạm thu",
+                    label = "Đã đặt cọc / tạm thu",
                     value = "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}",
                     fontScale = fontScale
                 )
-                ReceiptSummaryAmountRow(
-                    label = "Còn phải thu",
-                    value = ReceiptFormatHelper.formatComma(receipt.conPhaiThu),
-                    fontScale = fontScale,
-                    emphasize = true
-                )
+                val overpaidDeposit = (receipt.daTamThu - receipt.tongCong).coerceAtLeast(0L)
+                if (overpaidDeposit > 0L) {
+                    ReceiptSummaryAmountRow(
+                        label = "Trả lại khách (dư cọc)",
+                        value = ReceiptFormatHelper.formatComma(overpaidDeposit),
+                        fontScale = fontScale,
+                        emphasize = true
+                    )
+                } else {
+                    ReceiptSummaryAmountRow(
+                        label = "Còn phải thu",
+                        value = ReceiptFormatHelper.formatComma(receipt.conPhaiThu),
+                        fontScale = fontScale,
+                        emphasize = true
+                    )
+                }
             }
 
             // 6. Chân trang căn giữa với đường đứt nét ngắn

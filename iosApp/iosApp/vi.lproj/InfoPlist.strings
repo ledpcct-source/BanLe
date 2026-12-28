@@ -1,0 +1,8 @@
+"CFBundleDisplayName" = "Bán Lẹ";
+"NSLocalNetworkUsageDescription" = "Ứng dụng cần kết nối mạng Wi-Fi nội bộ để đồng bộ đơn bán hàng với Máy tính thu ngân và gửi lệnh in tới máy in mạng LAN tại cửa hàng.";
+"NSBluetoothAlwaysUsageDescription" = "Ứng dụng cần quyền Bluetooth để tìm, kết nối và in hóa đơn trực tiếp qua máy in nhiệt không dây tại cửa hàng.";
+"NSBluetoothPeripheralUsageDescription" = "Ứng dụng cần quyền Bluetooth để giao tiếp với máy in hóa đơn nhiệt không dây tại cửa hàng.";
+"NSMicrophoneUsageDescription" = "Ứng dụng cần quyền Micro khi bạn bấm nút đọc giọng nói để nhập tên món và số lượng nhanh vào hóa đơn bán hàng.";
+"NSSpeechRecognitionUsageDescription" = "Ứng dụng cần quyền Nhận diện giọng nói để chuyển lời đọc tên món và số lượng thành các dòng hàng trên hóa đơn.";
+"NSPhotoLibraryUsageDescription" = "Ứng dụng cần quyền Thư viện ảnh khi bạn chủ động chọn hình minh họa cho sản phẩm hoặc logo cửa hàng.";
+"NSPhotoLibraryAddUsageDescription" = "Ứng dụng cần quyền lưu hình ảnh hóa đơn hoặc mã QR thanh toán vào Thư viện ảnh khi bạn bấm Lưu.";

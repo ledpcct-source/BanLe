@@ -341,7 +341,7 @@ object PosLocalAiService {
                     }
 
                     conn.prepare(
-                        "SELECT id_food, ten_food, dvi_tinh, COALESCE(sl_ton, 0), COALESCE(sl_toi_thieu, 0), COALESCE(gia_von, 0), COALESCE(ten_ncc, ''), COALESCE(quan_ly_ton, 1) FROM mon_dich_vu WHERE COALESCE(quan_ly_ton, 1) = 1"
+                        "SELECT id_food, ten_food, dvi_tinh, COALESCE(sl_ton, 0), COALESCE(sl_toi_thieu, 0), COALESCE(gia_von, 0), COALESCE(ten_ncc, ''), COALESCE(quan_ly_ton, 1) FROM mon_dich_vu WHERE COALESCE(quan_ly_ton, 1) != 0"
                     ).use { st ->
                         while (st.step()) {
                             val fid = st.getLong(0)
@@ -769,7 +769,7 @@ object PosLocalAiService {
 
                 // 3C. Âm tồn kho vật tư / mặt hàng
                 if (AppConfig.isShopMode) {
-                    conn.prepare("SELECT COUNT(*) FROM mon_dich_vu WHERE COALESCE(quan_ly_ton, 1) = 1 AND sl_ton < -0.001").use { st ->
+                    conn.prepare("SELECT COUNT(*) FROM mon_dich_vu WHERE COALESCE(quan_ly_ton, 1) != 0 AND sl_ton < -0.001").use { st ->
                         if (st.step() && st.getLong(0) > 0) {
                             val cnt = st.getLong(0)
                             anomalies.add(
@@ -1047,10 +1047,32 @@ object PosLocalAiService {
     ): AiChatResponse {
         AppUpdateService.ensureLoaded()
         val activePlat = AppUpdateService.activePlatform
+        val isIosRuntime = activePlat == com.kitsoft.quanlysan.AppDistributionPlatform.IOS
         val winUrl = AppUpdateService.getDownloadWebUrl(com.kitsoft.quanlysan.AppDistributionPlatform.WINDOWS)
         val androidUrl = AppUpdateService.getDownloadWebUrl(com.kitsoft.quanlysan.AppDistributionPlatform.ANDROID)
         val iosUrl = AppUpdateService.getDownloadWebUrl(com.kitsoft.quanlysan.AppDistributionPlatform.IOS)
         val currentUrl = AppUpdateService.getDownloadWebUrl(activePlat)
+
+        if (isIosRuntime) {
+            val iosMd = buildString {
+                appendLine("🍎 **Sử dụng & Cập nhật Bán Lẹ POS trên iPhone / iPad:**")
+                appendLine("• Thiết bị hiện tại: **iOS • v${AppUpdateService.currentVersion}**")
+                appendLine("• Bạn luôn có thể kiểm tra và cập nhật phiên bản mới nhất trực tiếp trên **Apple App Store**.")
+                append("💡 *Kết nối với Máy tính thu ngân tại quầy:* Bắt cùng mạng Wi-Fi nội bộ tại cửa hàng -> chọn **`Kết nối Máy quầy (Wi-Fi)`** -> nhập IP & Mã PIN từ máy quầy để đồng bộ bán hàng và gọi món theo thời gian thực.")
+            }
+            return AiChatResponse(
+                answerMarkdown = iosMd,
+                quickActions = listOf(
+                    AiQuickAction("OPEN_DOWNLOAD_IOS", "🍎 Mở trên App Store", ""),
+                    AiQuickAction("DIALOG_APP_UPDATE", "🔄 Kiểm tra phiên bản", "")
+                ),
+                suggestedFollowUps = listOf(
+                    "📡 Kết nối với Máy quầy Wi-Fi như thế nào?",
+                    "🖨️ Cài máy in hóa đơn Bluetooth như thế nào?",
+                    "🧾 Hôm nay bán được bao nhiêu hóa đơn?"
+                )
+            )
+        }
 
         val asksAndroid = containsAny(fullNorm, "android", "dien thoai android", "may tinh bang", "apk", "ch play", "google play")
         val asksIos = containsAny(fullNorm, "ios", "iphone", "ipad", "apple")

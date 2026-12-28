@@ -443,6 +443,8 @@ object LocalSqliteService {
         ensureColumn(conn, "hoa_don", "ma_thiet_bi", "TEXT NOT NULL DEFAULT ''")
         ensureColumn(conn, "hoa_don", "ten_thiet_bi", "TEXT NOT NULL DEFAULT ''")
         ensureColumn(conn, "hoa_don", "canh_bao_tb", "TEXT NOT NULL DEFAULT ''")
+        ensureColumn(conn, "hoa_don", "tien_khach_dua", "INTEGER NOT NULL DEFAULT 0")
+        ensureColumn(conn, "hoa_don", "tien_thoi", "INTEGER NOT NULL DEFAULT 0")
 
         conn.execSQL(
             """
@@ -462,6 +464,7 @@ object LocalSqliteService {
                 phan_tram_mac_dinh REAL NOT NULL DEFAULT 10,
                 so_luot_toi_da INTEGER NOT NULL DEFAULT 0,
                 so_luot_da_dung INTEGER NOT NULL DEFAULT 0,
+                cho_phep_cong_don INTEGER NOT NULL DEFAULT 0,
                 trang_thai INTEGER NOT NULL DEFAULT 1,
                 ghi_chu TEXT NOT NULL DEFAULT ''
             );
@@ -472,6 +475,21 @@ object LocalSqliteService {
         ensureColumn(conn, "khuyen_mai", "phan_tram_mac_dinh", "REAL NOT NULL DEFAULT 10")
         ensureColumn(conn, "khuyen_mai", "so_luot_toi_da", "INTEGER NOT NULL DEFAULT 0")
         ensureColumn(conn, "khuyen_mai", "so_luot_da_dung", "INTEGER NOT NULL DEFAULT 0")
+        ensureColumn(conn, "khuyen_mai", "cho_phep_cong_don", "INTEGER NOT NULL DEFAULT 0")
+
+        conn.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS hoa_don_khuyen_mai (
+                id_hdon INTEGER NOT NULL,
+                id_km INTEGER NOT NULL,
+                tang INTEGER NOT NULL DEFAULT 1,
+                ten_km TEXT NOT NULL DEFAULT '',
+                so_tien_giam INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (id_hdon, id_km)
+            );
+            """.trimIndent()
+        )
+        conn.execSQL("CREATE INDEX IF NOT EXISTS idx_hdon_km_km ON hoa_don_khuyen_mai(id_km);")
 
         conn.execSQL(
             """
@@ -2411,7 +2429,7 @@ object LocalSqliteService {
     suspend fun getLastPaidReceipt(idBan: Long = 0L): LastPaidReceiptInfo? = withDbIo {
         val conn = getOrOpenConnection()
         var info: LastPaidReceiptInfo? = null
-        val cols = "id_hdon, id_ban, ten_ban, tong_tien, giam_gia, ten_khuyen_mai, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, gio_ket_thuc, ngay_dat, COALESCE(id_kmai, 0)"
+        val cols = "id_hdon, id_ban, ten_ban, tong_tien, giam_gia, ten_khuyen_mai, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, gio_ket_thuc, ngay_dat, COALESCE(id_kmai, 0), COALESCE(tien_khach_dua, 0), COALESCE(tien_thoi, 0)"
         val sqlPreferred = if (idBan > 0L) {
             """
             SELECT $cols
@@ -2445,7 +2463,9 @@ object LocalSqliteService {
                     taiKhoanThu = st.getText(8),
                     gioKetThuc = st.getText(9),
                     ngayDat = st.getText(10),
-                    idKmai = st.getLong(11)
+                    idKmai = st.getLong(11),
+                    tienKhachDua = st.getLong(12),
+                    tienThoi = st.getLong(13)
                 )
             }
         }
@@ -2474,7 +2494,9 @@ object LocalSqliteService {
                         taiKhoanThu = st.getText(8),
                         gioKetThuc = st.getText(9),
                         ngayDat = st.getText(10),
-                        idKmai = st.getLong(11)
+                        idKmai = st.getLong(11),
+                        tienKhachDua = st.getLong(12),
+                        tienThoi = st.getLong(13)
                     )
                 }
             }
@@ -2802,13 +2824,15 @@ object LocalSqliteService {
         soLuong: Int,
         idBan: Long = 0L,
         ghiChu: String = "",
-        actorUsername: String = ""
+        actorUsername: String = "",
+        soLuongDouble: Double = soLuong.toDouble()
     ): Boolean = dbMutex.withLock {
         val conn = getOrOpenConnection()
         if (actorUsername.isNotBlank()) {
             requirePermissionInternal(conn, actorUsername, StaffPermission.MO_BAN_GOI_MON)
         }
-        if (soLuong <= 0) {
+        val effectiveQty = if (soLuongDouble > 0.0) soLuongDouble else soLuong.toDouble()
+        if (effectiveQty <= 0.0) {
             throw Exception("Số lượng món phải lớn hơn 0!")
         }
         if (donGia < 0L) {
@@ -2834,8 +2858,8 @@ object LocalSqliteService {
             }
         }
 
-        val targetQty = existingQty + soLuong
-        val giaVonLucBan = verifyShopStockAvailableInternal(conn, idFood, totalFoodQtyOnHdon + soLuong, realHdon)
+        val targetQty = existingQty + effectiveQty
+        val giaVonLucBan = verifyShopStockAvailableInternal(conn, idFood, totalFoodQtyOnHdon + effectiveQty, realHdon)
 
         if (existingIdHdct > 0L) {
             val newThanhTien = (targetQty * donGia).roundToLong()
@@ -2849,7 +2873,7 @@ object LocalSqliteService {
             }
         } else {
             val idHdct = nextHdctIdInternal(conn)
-            val thanhTien = soLuong.toLong() * donGia
+            val thanhTien = (effectiveQty * donGia).roundToLong()
             conn.prepare(
                 """
                 INSERT OR REPLACE INTO chi_tiet_mon (
@@ -2864,7 +2888,7 @@ object LocalSqliteService {
                 stmt.bindText(5, tenFood)
                 stmt.bindText(6, dviTinh)
                 stmt.bindLong(7, donGia)
-                stmt.bindDouble(8, soLuong.toDouble())
+                stmt.bindDouble(8, effectiveQty)
                 stmt.bindLong(9, thanhTien)
                 stmt.bindText(10, ghiChu)
                 stmt.bindLong(11, giaVonLucBan)
@@ -2872,8 +2896,8 @@ object LocalSqliteService {
             }
         }
 
-        if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, realBan, activeKmId, strictValidate = false)
+        if (realHdon > 0L) {
+            rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, realBan, strictValidate = false)
         }
 
         if (realBan > 0L) {
@@ -3029,8 +3053,12 @@ object LocalSqliteService {
         val tongTien = (tongTruocGiam - giamGiaKm).coerceAtLeast(0L)
         val daTamThu = tamThuList.sumOf { it.soTien }
         val conPhaiThu = (tongTien - daTamThu).coerceAtLeast(0L)
-        val resolvedIdKm = if (idKmaiDb > 0L) idKmaiDb else (items.firstOrNull { it.isKhuyenMaiLine }?.idKmai ?: 0L)
-        val resolvedTenKm = tenKmDb.ifBlank { items.firstOrNull { it.isKhuyenMaiLine }?.ghiChu.orEmpty() }
+        val resolvedKmIds = if (idHdon > 0L) getActiveKmIdsOnHdonInternal(conn, idHdon) else emptyList()
+        val resolvedIdKm = resolvedKmIds.firstOrNull()
+            ?: if (idKmaiDb > 0L) idKmaiDb else (items.firstOrNull { it.isKhuyenMaiLine }?.idKmai ?: 0L)
+        val resolvedTenKm = tenKmDb.ifBlank {
+            items.filter { it.isKhuyenMaiLine }.mapNotNull { it.ghiChu.takeIf { s -> s.isNotBlank() } }.distinct().joinToString(" + ")
+        }
 
         return ChiTietSanResponse(
             san = currentSan.copy(daTamThu = daTamThu, daChotTinhTien = daChot),
@@ -3045,6 +3073,7 @@ object LocalSqliteService {
             nguoiTinhTien = nguoiTinhTien,
             danhSachTamThu = tamThuList,
             idKmai = resolvedIdKm,
+            appliedKmIds = resolvedKmIds.ifEmpty { if (resolvedIdKm > 0L) listOf(resolvedIdKm) else emptyList() },
             tenKhuyenMai = resolvedTenKm,
             tienDichVuGoc = tienDichVuGoc,
             giamGiaKm = giamGiaKm,
@@ -3144,8 +3173,8 @@ object LocalSqliteService {
             }
         }
 
-        if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, resolvedBan, activeKmId, strictValidate = false)
+        if (realHdon > 0L) {
+            rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, resolvedBan, strictValidate = false)
         }
 
         if (resolvedBan > 0L) {
@@ -3220,8 +3249,8 @@ object LocalSqliteService {
         }
 
         val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
-        if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, resolvedBan, activeKmId, strictValidate = false)
+        if (realHdon > 0L) {
+            rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, resolvedBan, strictValidate = false)
         }
         if (resolvedBan > 0L) {
             conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
@@ -3272,8 +3301,8 @@ object LocalSqliteService {
                 stmt.bindLong(2, idFood)
                 stmt.step()
             }
-            if (activeKmId > 0L) {
-                rebuildKhuyenMaiLinesInternal(conn, realHdon, idBan, activeKmId, strictValidate = false)
+            if (realHdon > 0L) {
+                rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, idBan, strictValidate = false)
             }
         } else {
             conn.prepare("DELETE FROM chi_tiet_mon WHERE id_hdct = ? AND COALESCE(id_nvien_huy, 0) = 0").use { stmt ->
@@ -3281,25 +3310,63 @@ object LocalSqliteService {
                 stmt.step()
             }
             if (deletedWasKmLine && realHdon > 0L) {
-                var remainGiam = 0L
-                conn.prepare("SELECT COALESCE(SUM(-thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
+                val remainByKm = linkedMapOf<Long, Pair<String, Long>>()
+                conn.prepare(
+                    """
+                    SELECT COALESCE(id_kmai, 0), COALESCE(ghi_chu, ''), COALESCE(SUM(-thanh_tien), 0)
+                    FROM chi_tiet_mon
+                    WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0
+                    GROUP BY COALESCE(id_kmai, 0), COALESCE(ghi_chu, '')
+                    """.trimIndent()
+                ).use { st ->
                     st.bindLong(1, realHdon)
-                    if (st.step()) remainGiam = st.getLong(0)
+                    while (st.step()) {
+                        val kId = st.getLong(0)
+                        val kName = st.getText(1)
+                        val kSum = st.getLong(2).coerceAtLeast(0L)
+                        if (kSum > 0L) {
+                            val prev = remainByKm[kId]
+                            remainByKm[kId] = (prev?.first?.ifBlank { kName } ?: kName) to ((prev?.second ?: 0L) + kSum)
+                        }
+                    }
                 }
+                conn.prepare("DELETE FROM hoa_don_khuyen_mai WHERE id_hdon = ?").use { st ->
+                    st.bindLong(1, realHdon)
+                    st.step()
+                }
+                val remainGiam = remainByKm.values.sumOf { it.second }
                 if (remainGiam <= 0L) {
                     conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
                         st.bindLong(1, realHdon)
                         st.step()
                     }
                 } else {
-                    conn.prepare("UPDATE hoa_don SET giam_gia = ? WHERE id_hdon = ?").use { st ->
-                        st.bindLong(1, remainGiam)
-                        st.bindLong(2, realHdon)
+                    remainByKm.entries.forEachIndexed { idx, (kId, pair) ->
+                        if (kId > 0L) {
+                            conn.prepare(
+                                "INSERT OR REPLACE INTO hoa_don_khuyen_mai (id_hdon, id_km, tang, ten_km, so_tien_giam) VALUES (?, ?, ?, ?, ?)"
+                            ).use { st ->
+                                st.bindLong(1, realHdon)
+                                st.bindLong(2, kId)
+                                st.bindLong(3, (idx + 1).toLong())
+                                st.bindText(4, pair.first)
+                                st.bindLong(5, pair.second)
+                                st.step()
+                            }
+                        }
+                    }
+                    val firstId = remainByKm.keys.firstOrNull { it > 0L } ?: 0L
+                    val combinedNames = remainByKm.values.map { it.first }.filter { it.isNotBlank() }.distinct().joinToString(" + ")
+                    conn.prepare("UPDATE hoa_don SET id_kmai = ?, giam_gia = ?, ten_khuyen_mai = ? WHERE id_hdon = ?").use { st ->
+                        st.bindLong(1, firstId)
+                        st.bindLong(2, remainGiam)
+                        st.bindText(3, combinedNames)
+                        st.bindLong(4, realHdon)
                         st.step()
                     }
                 }
-            } else if (activeKmId > 0L && realHdon > 0L) {
-                rebuildKhuyenMaiLinesInternal(conn, realHdon, idBan, activeKmId, strictValidate = false)
+            } else if (realHdon > 0L) {
+                rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, idBan, strictValidate = false)
             }
         }
 
@@ -3484,9 +3551,8 @@ object LocalSqliteService {
             }
         }
 
-        val activeKmId = getActiveKmIdOnHdonInternal(conn, realHdon)
-        if (activeKmId > 0L && realHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, realHdon, rowBan, activeKmId, strictValidate = false)
+        if (realHdon > 0L) {
+            rebuildCurrentKhuyenMaiOnHdonInternal(conn, realHdon, rowBan, strictValidate = false)
         }
         if (rowBan > 0L) {
             // Giữ nguyên da_chot_tinh_tien = 1 vì đang xử lý hủy món tại bước sau khi Tính tiền
@@ -3631,18 +3697,16 @@ object LocalSqliteService {
             enforceStrictBlock = !isHostDevice
         )
         if (!com.kitsoft.quanlysan.config.OperatingMode.tamThu) {
-            throw Exception("Chức năng Tạm thu đang tắt (Chế độ Đơn giản). Vui lòng bấm Thu tiền trực tiếp!")
+            throw Exception("Chức năng Tạm thu / Đặt cọc đang tắt ở chế độ ${com.kitsoft.quanlysan.config.OperatingMode.cheDo.shortTitle}. Vui lòng bấm Thu tiền trực tiếp!")
         }
-
-        if (soTien <= 0L) throw Exception("Số tiền tạm thu phải lớn hơn 0 đ!")
+        if (soTien <= 0L) throw Exception("Số tiền đặt cọc / tạm thu phải lớn hơn 0 đ!")
 
         var idHdon = 0L
         var tenBan = ""
         var tinhTrang = ""
         var donGiaGio = 0L
         var idMonMdinh = 0L
-        var tenMonMdinh = ""
-        conn.prepare("SELECT id_hdon_hien_tai, ten_ban, tinh_trang, don_gia_gio, COALESCE(id_mon_mdinh, 0), COALESCE(ten_mon_mdinh, '') FROM danh_sach_san WHERE id_ban = ?").use { st ->
+        conn.prepare("SELECT id_hdon_hien_tai, ten_ban, tinh_trang, COALESCE(don_gia_gio, 0), COALESCE(id_mon_mdinh, 0) FROM danh_sach_san WHERE id_ban = ?").use { st ->
             st.bindLong(1, idBan)
             if (st.step()) {
                 idHdon = st.getLong(0)
@@ -3650,32 +3714,34 @@ object LocalSqliteService {
                 tinhTrang = st.getText(2)
                 donGiaGio = st.getLong(3)
                 idMonMdinh = st.getLong(4)
-                tenMonMdinh = st.getText(5)
             }
         }
         if (tinhTrang != "DANG_THUE" || idHdon <= 0L) {
-            throw Exception("Bàn/đơn chưa được mở, không thể tạm thu!")
+            throw Exception("Bàn/đơn chưa được mở, không thể đặt cọc / tạm thu!")
         }
-
-        val isHourlyTable = donGiaGio > 0L || (resolveDefaultMonInternal(conn, idMonMdinh, tenMonMdinh)?.isTinhGio == true)
-        // Với Bàn ăn / Cà phê / Đơn Shop (không tính tiền giờ theo phút), chặn Tạm thu vượt số tiền còn phải thu của đơn
+        val isHourlyTable = donGiaGio > 0L || idMonMdinh > 0L
         if (!isHourlyTable) {
-            var tongTienMon = 0L
-            conn.prepare("SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
+            var tongDichVuGoc = 0L
+            var giamGiaKm = 0L
+            var existingTamThu = 0L
+            conn.prepare("SELECT COALESCE(SUM(thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 0 AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
                 st.bindLong(1, idHdon)
-                if (st.step()) tongTienMon = st.getLong(0)
+                if (st.step()) tongDichVuGoc = st.getLong(0).coerceAtLeast(0L)
             }
-            if (tongTienMon <= 0L) {
-                throw Exception("Bàn/đơn chưa có món nào, vui lòng gọi món trước khi Tạm thu!")
+            conn.prepare("SELECT COALESCE(SUM(-thanh_tien), 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
+                st.bindLong(1, idHdon)
+                if (st.step()) giamGiaKm = st.getLong(0).coerceAtLeast(0L)
             }
-            var daThuTruoc = 0L
             conn.prepare("SELECT COALESCE(SUM(so_tien), 0) FROM phieu_thu WHERE id_hdon = ? AND loai_thu = 'TAM_THU'").use { st ->
                 st.bindLong(1, idHdon)
-                if (st.step()) daThuTruoc = st.getLong(0)
+                if (st.step()) existingTamThu = st.getLong(0).coerceAtLeast(0L)
             }
-            val conPhaiThu = (tongTienMon - daThuTruoc).coerceAtLeast(0L)
-            if (soTien > conPhaiThu) {
-                throw Exception("Số tiền tạm thu vượt quá số tiền còn phải thu của đơn ($conPhaiThu đ)!")
+            if (tongDichVuGoc > 0L) {
+                val tongSauKm = (tongDichVuGoc - giamGiaKm).coerceAtLeast(0L)
+                val conPhaiThu = (tongSauKm - existingTamThu).coerceAtLeast(0L)
+                if (soTien > conPhaiThu) {
+                    throw Exception("Số tiền tạm thu vượt quá số tiền còn phải thu của đơn (${groupThousands(conPhaiThu)} đ)!")
+                }
             }
         }
 
@@ -3839,6 +3905,7 @@ object LocalSqliteService {
         giamGia: Long = 0L,
         tenKhuyenMai: String = "",
         idKm: Long = 0L,
+        tienKhachDua: Long = 0L,
         maThietBi: String = "",
         tenThietBi: String = "",
         clientIp: String = "",
@@ -3953,14 +4020,22 @@ object LocalSqliteService {
         conn.execSQL("BEGIN IMMEDIATE TRANSACTION;")
         try {
 
-        // Nếu hóa đơn có chọn CTKM (idKm > 0 hoặc đã áp KM trước đó trên bàn):
-        // Chạy vòng lặp for tách dòng khuyến mãi từng món vào chi_tiet_mon và kiểm tra lượt còn lại
-        var resolvedIdKm = if (idKm > 0L) idKm else if (idHdon > 0L) getActiveKmIdOnHdonInternal(conn, idHdon) else 0L
+        // Nếu hóa đơn có chọn CTKM (1 tầng hoặc cộng dồn 2 tầng đã áp trên bàn):
+        // Chạy tính toán 2 tầng Waterfall tách dòng khuyến mãi vào chi_tiet_mon và kiểm tra lượt còn lại
+        val activeIdsOnHdon = if (idHdon > 0L) getActiveKmIdsOnHdonInternal(conn, idHdon) else emptyList()
+        val targetKmIdsForCheckout = when {
+            activeIdsOnHdon.isNotEmpty() && (idKm <= 0L || idKm in activeIdsOnHdon) -> activeIdsOnHdon
+            idKm > 0L -> listOf(idKm)
+            else -> emptyList()
+        }
+        var appliedKmIdsForCheckout = emptyList<Long>()
+        var resolvedIdKm = targetKmIdsForCheckout.firstOrNull() ?: 0L
         var kmAutoTen = ""
-        if (idHdon > 0L && resolvedIdKm > 0L) {
-            val (_, tKm) = rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, resolvedIdKm, strictValidate = true)
+        if (idHdon > 0L && targetKmIdsForCheckout.isNotEmpty()) {
+            val (_, tKm, appliedIds) = rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, targetKmIdsForCheckout, strictValidate = true)
             kmAutoTen = tKm
-            if (tKm.isBlank()) resolvedIdKm = 0L
+            appliedKmIdsForCheckout = appliedIds
+            resolvedIdKm = appliedIds.firstOrNull() ?: 0L
         }
 
         var tienDichVuGoc = 0L
@@ -3989,7 +4064,13 @@ object LocalSqliteService {
         val tongTien = (tongTruocGiam - cleanGiam).coerceAtLeast(0L)
         val cleanTenKm = kmAutoTen.ifBlank { tenKhuyenMai.trim() }
         val conPhaiThu = (tongTien - daTamThu).coerceAtLeast(0L)
+        val tienHoanCoc = (daTamThu - tongTien).coerceAtLeast(0L)
         val cleanHt = if (hinhThuc == "CHUYEN_KHOAN") "CHUYEN_KHOAN" else "TIEN_MAT"
+        if (cleanHt == "TIEN_MAT" && tienKhachDua > 0L && conPhaiThu > 0L && tienKhachDua < conPhaiThu) {
+            throw Exception("Tiền khách đưa (${groupThousands(tienKhachDua)} đ) chưa đủ số tiền cần thu (${groupThousands(conPhaiThu)} đ)!")
+        }
+        val savedKhachDua = if (cleanHt == "TIEN_MAT" && tienKhachDua > 0L && conPhaiThu > 0L) tienKhachDua else 0L
+        val savedTienThoi = if (savedKhachDua > conPhaiThu) savedKhachDua - conPhaiThu else 0L
 
         if (idHdon > 0L) {
             val updatedRows = run {
@@ -4006,7 +4087,8 @@ object LocalSqliteService {
                         giam_gia = ?, ten_khuyen_mai = ?, id_kmai = ?,
                         tinh_trang = 'DA_THANH_TOAN', paid_at = ?, ngay_dat = ?,
                         da_tam_thu = ?, hinh_thuc_tt = ?, nguoi_thu_tien = ?, tai_khoan_thu = ?,
-                        id_mon_gio = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ?
+                        id_mon_gio = ?, ma_thiet_bi = ?, ten_thiet_bi = ?, canh_bao_tb = ?,
+                        tien_khach_dua = ?, tien_thoi = ?
                     WHERE id_hdon = ?
                     """.trimIndent()
                 ).use { stmt ->
@@ -4027,7 +4109,9 @@ object LocalSqliteService {
                     stmt.bindText(15, deviceAudit.maThietBi)
                     stmt.bindText(16, deviceAudit.tenThietBi)
                     stmt.bindText(17, deviceAudit.canhBaoTb)
-                    stmt.bindLong(18, idHdon)
+                    stmt.bindLong(18, savedKhachDua)
+                    stmt.bindLong(19, savedTienThoi)
+                    stmt.bindLong(20, idHdon)
                     stmt.step()
                 }
             } else {
@@ -4038,8 +4122,8 @@ object LocalSqliteService {
                         ten_khach, sdt, tien_gio, tien_dich_vu, tong_tien, giam_gia, ten_khuyen_mai, id_kmai,
                         ghi_chu, tinh_trang, created_at, paid_at,
                         da_tam_thu, hinh_thuc_tt, nguoi_thu_tien, tai_khoan_thu, id_mon_gio,
-                        ma_thiet_bi, ten_thiet_bi, canh_bao_tb
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ma_thiet_bi, ten_thiet_bi, canh_bao_tb, tien_khach_dua, tien_thoi
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Thanh toán SQLite', 'DA_THANH_TOAN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent()
                 ).use { stmt ->
                     stmt.bindLong(1, idHdon)
@@ -4066,21 +4150,26 @@ object LocalSqliteService {
                     stmt.bindText(22, deviceAudit.maThietBi)
                     stmt.bindText(23, deviceAudit.tenThietBi)
                     stmt.bindText(24, deviceAudit.canhBaoTb)
+                    stmt.bindLong(25, savedKhachDua)
+                    stmt.bindLong(26, savedTienThoi)
                     stmt.step()
                 }
             }
 
-            // Cộng +1 lượt đã sử dụng cho chương trình khuyến mãi khi chốt thanh toán thành công
-            if (resolvedIdKm > 0L && cleanGiam > 0L) {
-                conn.prepare(
-                    "UPDATE khuyen_mai SET so_luot_da_dung = COALESCE(so_luot_da_dung, 0) + 1 WHERE id_km = ?"
-                ).use { st ->
-                    st.bindLong(1, resolvedIdKm)
-                    st.step()
+            // Cộng +1 lượt đã sử dụng cho TẤT CẢ các chương trình khuyến mãi (1 tầng hoặc 2 tầng) khi chốt thanh toán thành công
+            val kmIdsToIncrement = appliedKmIdsForCheckout.ifEmpty { if (resolvedIdKm > 0L) listOf(resolvedIdKm) else emptyList() }.distinct()
+            if (kmIdsToIncrement.isNotEmpty() && cleanGiam > 0L) {
+                for (kmIdUsed in kmIdsToIncrement) {
+                    conn.prepare(
+                        "UPDATE khuyen_mai SET so_luot_da_dung = COALESCE(so_luot_da_dung, 0) + 1 WHERE id_km = ?"
+                    ).use { st ->
+                        st.bindLong(1, kmIdUsed)
+                        st.step()
+                    }
                 }
             }
 
-            // Ghi nhận phiếu thu thanh toán đợt cuối gắn cho đúng nhân viên bấm thu
+            // Ghi nhận phiếu thu thanh toán đợt cuối (hoặc phiếu hoàn cọc dư âm để cân đối Sổ thu NV = Doanh thu)
             if (conPhaiThu > 0L) {
                 conn.prepare(
                     """
@@ -4103,6 +4192,32 @@ object LocalSqliteService {
                         if (daTamThu > 0L) "Thu phần còn lại tại $tenBan (Đã tạm thu: ${groupThousands(daTamThu)} đ)"
                         else "Thu thanh toán tại $tenBan"
                     })
+                    st.bindText(10, currentDateTimeDisplay())
+                    st.bindLong(11, nowMs)
+                    st.bindText(12, deviceAudit.maThietBi)
+                    st.bindText(13, deviceAudit.tenThietBi)
+                    st.bindText(14, deviceAudit.canhBaoTb)
+                    st.step()
+                }
+            } else if (tienHoanCoc > 0L) {
+                conn.prepare(
+                    """
+                    INSERT INTO phieu_thu (
+                        id_hdon, id_ban, ten_ban, loai_thu, so_tien, hinh_thuc,
+                        id_nhanvien, tai_khoan_nv, ten_nhanvien, ghi_chu, ngay, created_at, da_ban_giao, id_ban_giao,
+                        ma_thiet_bi, ten_thiet_bi, canh_bao_tb
+                    ) VALUES (?, ?, ?, 'HOAN_COC', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+                    """.trimIndent()
+                ).use { st ->
+                    st.bindLong(1, idHdon)
+                    st.bindLong(2, idBan)
+                    st.bindText(3, tenBan)
+                    st.bindLong(4, -tienHoanCoc)
+                    st.bindText(5, cleanHt)
+                    st.bindLong(6, nvId)
+                    st.bindText(7, nvTk)
+                    st.bindText(8, nvTen)
+                    st.bindText(9, "Hoàn tiền cọc dư tại $tenBan (Đã cọc: ${groupThousands(daTamThu)} đ • Hóa đơn: ${groupThousands(tongTien)} đ)")
                     st.bindText(10, currentDateTimeDisplay())
                     st.bindLong(11, nowMs)
                     st.bindText(12, deviceAudit.maThietBi)
@@ -4265,13 +4380,18 @@ object LocalSqliteService {
             // 1. Hoàn lại tồn kho đã trừ theo hóa đơn
             LocalKhoService.hoanKhoTheoHoaDonInternal(conn, idHdon, tenBan.ifBlank { "Đơn #$idHdon" }, resolvedTen)
 
-            // 2. Hoàn lại lượt dùng chương trình khuyến mãi (nếu có)
-            if (idKmai > 0L && giamGia > 0L) {
-                conn.prepare(
-                    "UPDATE khuyen_mai SET so_luot_da_dung = MAX(0, COALESCE(so_luot_da_dung, 0) - 1) WHERE id_km = ?"
-                ).use { st ->
-                    st.bindLong(1, idKmai)
-                    st.step()
+            // 2. Hoàn lại lượt dùng cho tất cả chương trình khuyến mãi đã áp trên hóa đơn (1 tầng hoặc 2 tầng)
+            val kmIdsToRefund = getActiveKmIdsOnHdonInternal(conn, idHdon)
+                .ifEmpty { if (idKmai > 0L) listOf(idKmai) else emptyList() }
+                .distinct()
+            if (kmIdsToRefund.isNotEmpty() && giamGia > 0L) {
+                for (refundKmId in kmIdsToRefund) {
+                    conn.prepare(
+                        "UPDATE khuyen_mai SET so_luot_da_dung = MAX(0, COALESCE(so_luot_da_dung, 0) - 1) WHERE id_km = ?"
+                    ).use { st ->
+                        st.bindLong(1, refundKmId)
+                        st.step()
+                    }
                 }
             }
 
@@ -4279,7 +4399,7 @@ object LocalSqliteService {
             data class HandedPt(val soTien: Long, val hinhThuc: String)
             val handedList = mutableListOf<HandedPt>()
             conn.prepare(
-                "SELECT so_tien, hinh_thuc FROM phieu_thu WHERE id_hdon = ? AND COALESCE(da_ban_giao, 0) != 0 AND so_tien > 0"
+                "SELECT so_tien, hinh_thuc FROM phieu_thu WHERE id_hdon = ? AND COALESCE(da_ban_giao, 0) != 0 AND so_tien != 0"
             ).use { st ->
                 st.bindLong(1, idHdon)
                 while (st.step()) {
@@ -5076,21 +5196,41 @@ object LocalSqliteService {
         return maxOf(now, maxId + 1L)
     }
 
-    private fun getActiveKmIdOnHdonInternal(conn: SQLiteConnection, idHdon: Long): Long {
-        if (idHdon <= 0L) return 0L
-        var kmId = 0L
-        conn.prepare("SELECT COALESCE(id_kmai, 0) FROM hoa_don WHERE id_hdon = ?").use { st ->
+    private fun getActiveKmIdsOnHdonInternal(conn: SQLiteConnection, idHdon: Long): List<Long> {
+        if (idHdon <= 0L) return emptyList()
+        val ids = mutableListOf<Long>()
+        conn.prepare("SELECT id_km FROM hoa_don_khuyen_mai WHERE id_hdon = ? ORDER BY tang ASC, id_km ASC").use { st ->
             st.bindLong(1, idHdon)
-            if (st.step()) kmId = st.getLong(0)
-        }
-        if (kmId <= 0L) {
-            conn.prepare("SELECT COALESCE(id_kmai, 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0 LIMIT 1").use { st ->
-                st.bindLong(1, idHdon)
-                if (st.step()) kmId = st.getLong(0)
+            while (st.step()) {
+                val id = st.getLong(0)
+                if (id > 0L && id !in ids) ids.add(id)
             }
         }
-        return kmId
+        if (ids.isEmpty()) {
+            conn.prepare("SELECT COALESCE(id_kmai, 0) FROM hoa_don WHERE id_hdon = ?").use { st ->
+                st.bindLong(1, idHdon)
+                if (st.step()) {
+                    val id = st.getLong(0)
+                    if (id > 0L) ids.add(id)
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            conn.prepare(
+                "SELECT DISTINCT COALESCE(id_kmai, 0) FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0"
+            ).use { st ->
+                st.bindLong(1, idHdon)
+                while (st.step()) {
+                    val id = st.getLong(0)
+                    if (id > 0L && id !in ids) ids.add(id)
+                }
+            }
+        }
+        return ids
     }
+
+    private fun getActiveKmIdOnHdonInternal(conn: SQLiteConnection, idHdon: Long): Long =
+        getActiveKmIdsOnHdonInternal(conn, idHdon).firstOrNull() ?: 0L
 
     private fun migrateLegacyKmDishesIfNeededInternal(conn: SQLiteConnection) {
         val pending = mutableListOf<Triple<Long, Double, String>>()
@@ -5161,7 +5301,7 @@ object LocalSqliteService {
                    don_toi_thieu, ngay_bat_dau, ngay_ket_thuc,
                    COALESCE(khong_thoi_han, 1), COALESCE(thu_ap_dung, 'ALL'),
                    COALESCE(phan_tram_mac_dinh, 10), COALESCE(so_luot_toi_da, 0), COALESCE(so_luot_da_dung, 0),
-                   trang_thai, ghi_chu
+                   trang_thai, ghi_chu, COALESCE(cho_phep_cong_don, 0)
             FROM khuyen_mai
             ORDER BY trang_thai DESC, id_km DESC
             """.trimIndent()
@@ -5197,7 +5337,8 @@ object LocalSqliteService {
                         loaiGiam = if (isCashVoucher) "SO_TIEN" else "PHAN_TRAM",
                         giaTri = if (isCashVoucher) rawGiaTri.coerceAtLeast(0.0) else (if (rawGiaTri > 0.0) rawGiaTri else ptDefault),
                         phamVi = if (isCashVoucher) "TOAN_DON" else (if (ctList.isNotEmpty()) "THEO_MON" else st.getText(5).ifBlank { "TOAN_DON" }),
-                        dsIdMon = st.getText(6)
+                        dsIdMon = st.getText(6),
+                        choPhepCongDon = st.getLong(17).toInt()
                     )
                 )
             }
@@ -5210,65 +5351,90 @@ object LocalSqliteService {
         return loadAllKhuyenMaiInternal(conn).firstOrNull { it.idKm == idKm }
     }
 
+    private fun rebuildCurrentKhuyenMaiOnHdonInternal(
+        conn: SQLiteConnection,
+        idHdon: Long,
+        idBan: Long,
+        strictValidate: Boolean
+    ): Triple<Long, String, List<Long>> {
+        val currentIds = getActiveKmIdsOnHdonInternal(conn, idHdon)
+        if (currentIds.isEmpty()) return Triple(0L, "", emptyList())
+        return rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, currentIds, strictValidate)
+    }
+
     /**
-     * Chạy vòng lặp for tách dòng khuyến mãi riêng từng món đưa vào chi_tiet_mon (tương đồng IoData_SanTheThao_Hdon).
+     * Tính và tách dòng khuyến mãi 2 tầng (Waterfall) đưa vào chi_tiet_mon + bảng hoa_don_khuyen_mai:
+     *  - Tầng 1 (`THEO_MON`): giảm % riêng từng món trên giá gốc.
+     *  - Tầng 2 (`TOAN_DON` / `SO_TIEN`): tính trên số tiền còn lại sau Tầng 1 (chỉ cộng dồn khi cả 2 đều bật `choPhepCongDon`).
      */
     private fun rebuildKhuyenMaiLinesInternal(
         conn: SQLiteConnection,
         idHdon: Long,
         idBan: Long,
-        idKm: Long,
+        kmIds: List<Long>,
         strictValidate: Boolean
-    ): Pair<Long, String> {
-        if (idHdon <= 0L) return 0L to ""
+    ): Triple<Long, String, List<Long>> {
+        if (idHdon <= 0L) return Triple(0L, "", emptyList())
         conn.prepare("DELETE FROM chi_tiet_mon WHERE id_hdon = ? AND COALESCE(is_kmai, 0) = 1 AND COALESCE(id_nvien_huy, 0) = 0").use { st ->
             st.bindLong(1, idHdon)
             st.step()
         }
-        if (idKm <= 0L) {
+        conn.prepare("DELETE FROM hoa_don_khuyen_mai WHERE id_hdon = ?").use { st ->
+            st.bindLong(1, idHdon)
+            st.step()
+        }
+        val cleanIds = kmIds.filter { it > 0L }.distinct()
+        if (cleanIds.isEmpty()) {
             conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
                 st.bindLong(1, idHdon)
                 st.step()
             }
-            return 0L to ""
+            return Triple(0L, "", emptyList())
         }
 
-        val km = loadKhuyenMaiByIdInternal(conn, idKm)
-        if (km == null) {
-            if (strictValidate) throw Exception("Không tìm thấy chương trình khuyến mãi (ID=$idKm)!")
+        val allKmMap = loadAllKhuyenMaiInternal(conn).associateBy { it.idKm }
+        val loadedKms = mutableListOf<D_KHUYEN_MAI>()
+        for (reqId in cleanIds) {
+            val km = allKmMap[reqId]
+            if (km == null) {
+                if (strictValidate) throw Exception("Không tìm thấy chương trình khuyến mãi (ID=$reqId)!")
+                continue
+            }
+            if (!km.dangBat) {
+                if (strictValidate) throw Exception("Chương trình '${km.tenKm}' đang tạm ngưng hoạt động!")
+                continue
+            }
+            if (!km.conLuotApDung) {
+                if (strictValidate) {
+                    throw Exception("Chương trình '${km.tenKm}' đã hết lượt áp dụng (${km.soLuotDaDung}/${km.soLuotToiDa} lượt)!")
+                }
+                continue
+            }
+            if (!km.isApDungHomNay()) {
+                if (strictValidate) {
+                    throw Exception("Chương trình '${km.tenKm}' không áp dụng hôm nay (Lịch: ${km.moTaThuApDung} • ${km.moTaThoiHan})!")
+                }
+                continue
+            }
+            loadedKms.add(km)
+        }
+
+        if (loadedKms.isEmpty()) {
             conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
                 st.bindLong(1, idHdon)
                 st.step()
             }
-            return 0L to ""
+            return Triple(0L, "", emptyList())
         }
-        if (!km.dangBat) {
-            if (strictValidate) throw Exception("Chương trình '${km.tenKm}' đang tạm ngưng hoạt động!")
-            conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
-                st.bindLong(1, idHdon)
-                st.step()
-            }
-            return 0L to ""
-        }
-        if (!km.conLuotApDung) {
+
+        var tier1Km = loadedKms.lastOrNull { it.isTangMon }
+        var tier2Km = loadedKms.lastOrNull { it.isTangHoaDon }
+        if (tier1Km != null && tier2Km != null && !canStackTwoPromos(tier1Km, tier2Km)) {
             if (strictValidate) {
-                throw Exception("Chương trình '${km.tenKm}' đã hết lượt áp dụng (${km.soLuotDaDung}/${km.soLuotToiDa} lượt)!")
+                val blockedName = if (!tier1Km.isChoPhepCongDon) tier1Km.tenKm else tier2Km.tenKm
+                throw Exception("Chương trình '$blockedName' chưa bật 'Cho phép cộng dồn 2 tầng', không thể áp cùng lúc với khuyến mãi khác!")
             }
-            conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
-                st.bindLong(1, idHdon)
-                st.step()
-            }
-            return 0L to ""
-        }
-        if (!km.isApDungHomNay()) {
-            if (strictValidate) {
-                throw Exception("Chương trình '${km.tenKm}' không áp dụng hôm nay (Lịch: ${km.moTaThuApDung} • ${km.moTaThoiHan})!")
-            }
-            conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
-                st.bindLong(1, idHdon)
-                st.step()
-            }
-            return 0L to ""
+            if (loadedKms.last().isTangHoaDon) tier1Km = null else tier2Km = null
         }
 
         val regularItems = mutableListOf<D_FOOD_HDON_CTIET>()
@@ -5324,46 +5490,83 @@ object LocalSqliteService {
             } else 0L
         }
 
-        if (regularItems.isEmpty() && !(km.isGiamTienHoaDon && tienGioHienTai > 0L)) {
+        val tongTruocGiam = tienGioHienTai + regularItems.sumOf { it.thanhTien }
+        if (tongTruocGiam <= 0L) {
             if (strictValidate) throw Exception("Hóa đơn chưa có món hoặc tiền giờ nào để áp dụng khuyến mãi!")
             conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
                 st.bindLong(1, idHdon)
                 st.step()
             }
-            return 0L to ""
+            return Triple(0L, "", emptyList())
         }
 
-        val tongTruocGiam = tienGioHienTai + regularItems.sumOf { it.thanhTien }
-        if (tongTruocGiam < km.donToiThieu) {
-            if (strictValidate) {
-                throw Exception("Đơn hàng chưa đạt mức tối thiểu ${groupThousands(km.donToiThieu)} đ của chương trình '${km.tenKm}'!")
+        // TẦNG 1: Khuyến mãi theo món trên giá gốc
+        var tier1Lines = emptyList<D_FOOD_HDON_CTIET>()
+        var giamTang1 = 0L
+        if (tier1Km != null) {
+            if (tongTruocGiam < tier1Km.donToiThieu) {
+                if (strictValidate) {
+                    throw Exception("Đơn hàng chưa đạt mức tối thiểu ${groupThousands(tier1Km.donToiThieu)} đ của chương trình '${tier1Km.tenKm}'!")
+                }
+            } else {
+                tier1Lines = tier1Km.tachDongKhuyenMaiTuOrder(regularItems, idHdonOverride = idHdon, tienGio = tienGioHienTai)
+                if (tier1Lines.isEmpty() && strictValidate && tier2Km == null) {
+                    throw Exception("Chưa có món nào trong hóa đơn thuộc danh sách được giảm của '${tier1Km.tenKm}'!")
+                }
+                giamTang1 = tier1Lines.sumOf { -it.thanhTien }.coerceIn(0L, tongTruocGiam)
             }
-            // Giữ lại id_kmai khi chỉ tạm tụt dưới đơn tối thiểu để tăng lại món tự động áp tiếp
-            conn.prepare("UPDATE hoa_don SET giam_gia = 0, ten_khuyen_mai = ? WHERE id_hdon = ?").use { st ->
-                st.bindText(1, km.tenKm)
-                st.bindLong(2, idHdon)
-                st.step()
-            }
-            return 0L to ""
         }
 
-        val promoLines = km.tachDongKhuyenMaiTuOrder(regularItems, idHdon, tienGio = tienGioHienTai)
-        if (promoLines.isEmpty()) {
-            if (strictValidate) {
-                throw Exception("Chưa có món nào trong hóa đơn thuộc danh sách được giảm của '${km.tenKm}'!")
+        // TẦNG 2: Khuyến mãi toàn đơn / Voucher tính trên số tiền còn lại sau Tầng 1 (Waterfall)
+        val conSauTang1 = (tongTruocGiam - giamTang1).coerceAtLeast(0L)
+        var tier2Lines = emptyList<D_FOOD_HDON_CTIET>()
+        var giamTang2 = 0L
+        if (tier2Km != null) {
+            if (conSauTang1 < tier2Km.donToiThieu) {
+                if (strictValidate) {
+                    val baseDesc = if (giamTang1 > 0L) "sau KM món (${groupThousands(conSauTang1)} đ)" else "(${groupThousands(conSauTang1)} đ)"
+                    throw Exception("Giá trị đơn $baseDesc chưa đạt mức tối thiểu ${groupThousands(tier2Km.donToiThieu)} đ của '${tier2Km.tenKm}'!")
+                }
+            } else if (conSauTang1 > 0L) {
+                tier2Lines = tier2Km.tachDongKhuyenMaiTang2(
+                    conLaiSauTang1 = conSauTang1,
+                    idHdon = idHdon,
+                    isStackedAfterTier1 = giamTang1 > 0L
+                )
+                giamTang2 = tier2Lines.sumOf { -it.thanhTien }.coerceIn(0L, conSauTang1)
             }
-            conn.prepare("UPDATE hoa_don SET id_kmai = 0, giam_gia = 0, ten_khuyen_mai = '' WHERE id_hdon = ?").use { st ->
-                st.bindLong(1, idHdon)
+        }
+
+        val allPromoLines = tier1Lines + tier2Lines
+        if (allPromoLines.isEmpty()) {
+            if (strictValidate) {
+                val names = listOfNotNull(tier1Km?.tenKm, tier2Km?.tenKm).joinToString(" + ")
+                throw Exception("Hóa đơn hiện chưa phát sinh mức giảm nào cho '$names'!")
+            }
+            val keptKms = listOfNotNull(tier1Km, tier2Km)
+            keptKms.forEach { k ->
+                conn.prepare(
+                    "INSERT OR REPLACE INTO hoa_don_khuyen_mai (id_hdon, id_km, tang, ten_km, so_tien_giam) VALUES (?, ?, ?, ?, 0)"
+                ).use { st ->
+                    st.bindLong(1, idHdon)
+                    st.bindLong(2, k.idKm)
+                    st.bindLong(3, k.tangKhuyenMai.toLong())
+                    st.bindText(4, k.tenKm)
+                    st.step()
+                }
+            }
+            conn.prepare("UPDATE hoa_don SET id_kmai = ?, giam_gia = 0, ten_khuyen_mai = ? WHERE id_hdon = ?").use { st ->
+                st.bindLong(1, keptKms.firstOrNull()?.idKm ?: 0L)
+                st.bindText(2, keptKms.joinToString(" + ") { it.tenKm })
+                st.bindLong(3, idHdon)
                 st.step()
             }
-            return 0L to ""
+            return Triple(0L, "", keptKms.map { it.idKm })
         }
 
         var baseHdctId = nextHdctIdInternal(conn)
-        var tongGiam = 0L
-        for (pLine in promoLines) {
+        for (pLine in allPromoLines) {
             val pk = baseHdctId++
-            tongGiam += (-pLine.thanhTien)
             conn.prepare(
                 """
                 INSERT INTO chi_tiet_mon (
@@ -5382,26 +5585,58 @@ object LocalSqliteService {
                 st.bindLong(7, pLine.donGia)
                 st.bindDouble(8, pLine.soLuong)
                 st.bindLong(9, pLine.thanhTien)
-                st.bindText(10, km.tenKm)
-                st.bindLong(11, km.idKm)
+                st.bindText(10, pLine.ghiChu)
+                st.bindLong(11, pLine.idKmai)
                 st.bindDouble(12, pLine.ptramKmai)
                 st.step()
             }
         }
 
+        val appliedEntries = mutableListOf<Triple<D_KHUYEN_MAI, Int, Long>>()
+        if (tier1Km != null && giamTang1 > 0L) appliedEntries.add(Triple(tier1Km, 1, giamTang1))
+        if (tier2Km != null && giamTang2 > 0L) appliedEntries.add(Triple(tier2Km, 2, giamTang2))
+
+        for ((kmObj, tang, amt) in appliedEntries) {
+            conn.prepare(
+                "INSERT OR REPLACE INTO hoa_don_khuyen_mai (id_hdon, id_km, tang, ten_km, so_tien_giam) VALUES (?, ?, ?, ?, ?)"
+            ).use { st ->
+                st.bindLong(1, idHdon)
+                st.bindLong(2, kmObj.idKm)
+                st.bindLong(3, tang.toLong())
+                st.bindText(4, kmObj.tenKm)
+                st.bindLong(5, amt)
+                st.step()
+            }
+        }
+
+        val tongGiam = (giamTang1 + giamTang2).coerceIn(0L, tongTruocGiam)
+        val combinedName = appliedEntries.joinToString(" + ") { it.first.tenKm }
+        val primaryKmId = appliedEntries.firstOrNull()?.first?.idKm ?: 0L
+        val appliedIds = appliedEntries.map { it.first.idKm }
+
         conn.prepare("UPDATE hoa_don SET id_kmai = ?, giam_gia = ?, ten_khuyen_mai = ? WHERE id_hdon = ?").use { st ->
-            st.bindLong(1, km.idKm)
+            st.bindLong(1, primaryKmId)
             st.bindLong(2, tongGiam)
-            st.bindText(3, km.tenKm)
+            st.bindText(3, combinedName)
             st.bindLong(4, idHdon)
             st.step()
         }
-        return tongGiam to km.tenKm
+        return Triple(tongGiam, combinedName, appliedIds)
     }
 
     suspend fun apKhuyenMaiChoBan(
         idBan: Long,
         idKm: Long,
+        actorUsername: String = ""
+    ): ChiTietSanResponse = apNhieuKhuyenMaiChoBan(
+        idBan = idBan,
+        idKms = if (idKm > 0L) listOf(idKm) else emptyList(),
+        actorUsername = actorUsername
+    )
+
+    suspend fun apNhieuKhuyenMaiChoBan(
+        idBan: Long,
+        idKms: List<Long>,
         actorUsername: String = ""
     ): ChiTietSanResponse = dbMutex.withLock {
         val conn = getOrOpenConnection()
@@ -5417,7 +5652,8 @@ object LocalSqliteService {
         if (tinhTrang != "DANG_THUE" || idHdon <= 0L) {
             throw Exception("Bàn/đơn chưa được mở hoặc chưa có món để áp dụng khuyến mãi!")
         }
-        rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, idKm, strictValidate = true)
+        val cleanIds = idKms.filter { it > 0L }.distinct()
+        rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, cleanIds, strictValidate = cleanIds.isNotEmpty())
         conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
             s.bindLong(1, idBan)
             s.step()
@@ -5441,7 +5677,7 @@ object LocalSqliteService {
             if (st.step()) idHdon = st.getLong(0)
         }
         if (idHdon > 0L) {
-            rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, 0L, strictValidate = false)
+            rebuildKhuyenMaiLinesInternal(conn, idHdon, idBan, emptyList(), strictValidate = false)
             conn.prepare("UPDATE danh_sach_san SET da_chot_tinh_tien = 0 WHERE id_ban = ?").use { s ->
                 s.bindLong(1, idBan)
                 s.step()
@@ -5517,8 +5753,8 @@ object LocalSqliteService {
                 id_km, ma_km, ten_km, loai_giam, gia_tri, pham_vi, ds_id_mon,
                 don_toi_thieu, ngay_bat_dau, ngay_ket_thuc,
                 khong_thoi_han, thu_ap_dung, phan_tram_mac_dinh,
-                so_luot_toi_da, so_luot_da_dung, trang_thai, ghi_chu
-            ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                so_luot_toi_da, so_luot_da_dung, cho_phep_cong_don, trang_thai, ghi_chu
+            ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { st ->
             st.bindLong(1, resolvedId)
@@ -5535,8 +5771,9 @@ object LocalSqliteService {
             st.bindDouble(12, resolvedPtDefault)
             st.bindLong(13, cleanMaxLuot.toLong())
             st.bindLong(14, existingDaDung.toLong())
-            st.bindLong(15, if (km.trangThai != 0) 1L else 0L)
-            st.bindText(16, km.ghiChu.trim())
+            st.bindLong(15, if (km.choPhepCongDon != 0) 1L else 0L)
+            st.bindLong(16, if (km.trangThai != 0) 1L else 0L)
+            st.bindText(17, km.ghiChu.trim())
             st.step()
         }
 
@@ -5726,18 +5963,40 @@ object LocalSqliteService {
         val conn = getOrOpenConnection()
         val allKm = loadAllKhuyenMaiInternal(conn)
 
-        // Lũy kế tổng tiền giảm toàn thời gian theo từng CTKM
+        // Lũy kế tổng tiền giảm toàn thời gian theo từng CTKM (hỗ trợ cả hóa đơn cộng dồn 2 tầng từ hoa_don_khuyen_mai và hóa đơn cũ)
         val lifetimeDiscountByKm = mutableMapOf<Long, Long>()
+        val hdonKmEntriesByHdon = mutableMapOf<Long, MutableList<Triple<Long, String, Long>>>()
         conn.prepare(
             """
-            SELECT COALESCE(id_kmai, 0), COALESCE(SUM(giam_gia), 0)
-            FROM hoa_don
-            WHERE tinh_trang = 'DA_THANH_TOAN' AND COALESCE(id_kmai, 0) > 0
-            GROUP BY COALESCE(id_kmai, 0)
+            SELECT hk.id_hdon, hk.id_km, hk.ten_km, hk.so_tien_giam
+            FROM hoa_don_khuyen_mai hk
+            INNER JOIN hoa_don h ON h.id_hdon = hk.id_hdon
+            WHERE h.tinh_trang = 'DA_THANH_TOAN' AND hk.so_tien_giam > 0
+            ORDER BY hk.tang ASC
             """.trimIndent()
         ).use { st ->
             while (st.step()) {
-                lifetimeDiscountByKm[st.getLong(0)] = st.getLong(1)
+                val idHd = st.getLong(0)
+                val idKm = st.getLong(1)
+                val ten = st.getText(2)
+                val amt = st.getLong(3)
+                hdonKmEntriesByHdon.getOrPut(idHd) { mutableListOf() }.add(Triple(idKm, ten, amt))
+                lifetimeDiscountByKm[idKm] = (lifetimeDiscountByKm[idKm] ?: 0L) + amt
+            }
+        }
+        conn.prepare(
+            """
+            SELECT COALESCE(h.id_kmai, 0), COALESCE(SUM(h.giam_gia), 0)
+            FROM hoa_don h
+            WHERE h.tinh_trang = 'DA_THANH_TOAN'
+              AND COALESCE(h.id_kmai, 0) > 0
+              AND NOT EXISTS (SELECT 1 FROM hoa_don_khuyen_mai hk WHERE hk.id_hdon = h.id_hdon)
+            GROUP BY COALESCE(h.id_kmai, 0)
+            """.trimIndent()
+        ).use { st ->
+            while (st.step()) {
+                val kId = st.getLong(0)
+                lifetimeDiscountByKm[kId] = (lifetimeDiscountByKm[kId] ?: 0L) + st.getLong(1)
             }
         }
 
@@ -5761,7 +6020,10 @@ object LocalSqliteService {
             val tkThu: String,
             val maThietBi: String,
             val tenThietBi: String,
-            val canhBaoTb: String
+            val canhBaoTb: String,
+            val daTamThu: Long,
+            val tienKhachDua: Long,
+            val tienThoi: Long
         )
 
         val rawInvoices = mutableListOf<RawInv>()
@@ -5772,7 +6034,8 @@ object LocalSqliteService {
                    COALESCE(tien_gio, 0), COALESCE(tien_dich_vu, 0), COALESCE(tong_tien, 0),
                    COALESCE(giam_gia, 0), COALESCE(id_kmai, 0), COALESCE(ten_khuyen_mai, ''),
                    COALESCE(hinh_thuc_tt, 'TIEN_MAT'), COALESCE(nguoi_thu_tien, ''), COALESCE(tai_khoan_thu, ''),
-                   COALESCE(ma_thiet_bi, ''), COALESCE(ten_thiet_bi, ''), COALESCE(canh_bao_tb, '')
+                   COALESCE(ma_thiet_bi, ''), COALESCE(ten_thiet_bi, ''), COALESCE(canh_bao_tb, ''),
+                   COALESCE(da_tam_thu, 0), COALESCE(tien_khach_dua, 0), COALESCE(tien_thoi, 0)
             FROM hoa_don
             WHERE tinh_trang = 'DA_THANH_TOAN'
               AND COALESCE(NULLIF(paid_at, 0), created_at) >= ?
@@ -5804,7 +6067,10 @@ object LocalSqliteService {
                         tkThu = st.getText(16),
                         maThietBi = st.getText(17),
                         tenThietBi = st.getText(18),
-                        canhBaoTb = st.getText(19)
+                        canhBaoTb = st.getText(19),
+                        daTamThu = st.getLong(20),
+                        tienKhachDua = st.getLong(21),
+                        tienThoi = st.getLong(22)
                     )
                 )
             }
@@ -5954,6 +6220,25 @@ object LocalSqliteService {
             }
         }
 
+        val ptSplitByHdon = mutableMapOf<Long, Pair<Long, Long>>()
+        if (rawInvoices.isNotEmpty()) {
+            val paidIdSql = rawInvoices.joinToString(",") { it.idHdon.toString() }
+            conn.prepare(
+                """
+                SELECT id_hdon,
+                       COALESCE(SUM(CASE WHEN hinh_thuc = 'CHUYEN_KHOAN' THEN 0 ELSE so_tien END), 0),
+                       COALESCE(SUM(CASE WHEN hinh_thuc = 'CHUYEN_KHOAN' THEN so_tien ELSE 0 END), 0)
+                FROM phieu_thu
+                WHERE id_hdon IN ($paidIdSql)
+                GROUP BY id_hdon
+                """.trimIndent()
+            ).use { st ->
+                while (st.step()) {
+                    ptSplitByHdon[st.getLong(0)] = st.getLong(1) to st.getLong(2)
+                }
+            }
+        }
+
         val invoiceRows = rawInvoices.map { inv ->
             val items = itemsByHdon[inv.idHdon] ?: emptyList()
             val kmSumFromLines = items.filter { it.isKhuyenMaiLine }.sumOf { -it.thanhTien }.coerceAtLeast(0L)
@@ -5964,20 +6249,45 @@ object LocalSqliteService {
                 if (it > 0L) it else (tienTruocKm - inv.tienGio).coerceAtLeast(0L)
             }
 
+            // Tổng hợp chính xác Tiền mặt / Chuyển khoản từ phieu_thu (khớp cọc CK + trả nốt TM & hoàn cọc dư).
+            // Chỉ fallback về hoa_don.hinh_thuc_tt cho hóa đơn cũ thiếu / lệch phiếu thu.
+            val ptPair = ptSplitByHdon[inv.idHdon]
+            val (invTm, invCk) = if (ptPair != null && (ptPair.first + ptPair.second) == inv.tongTien) {
+                ptPair
+            } else if (inv.hinhThucTt == "CHUYEN_KHOAN") {
+                0L to inv.tongTien
+            } else {
+                inv.tongTien to 0L
+            }
+
             tongGoc += tienTruocKm
             tongDaKm += resolvedGiam
             tongThucThu += inv.tongTien
-            if (inv.hinhThucTt == "CHUYEN_KHOAN") chuyenKhoan += inv.tongTien else tienMat += inv.tongTien
+            tienMat += invTm
+            chuyenKhoan += invCk
 
             if (resolvedGiam > 0L || resolvedIdKm > 0L) {
                 soHoaDonCoKm++
-                val acc = kmAccMap.getOrPut(resolvedIdKm) {
-                    KmPeriodAcc(fallbackName = inv.tenKm.ifBlank { "Giảm giá trực tiếp" })
+                val splitEntries = hdonKmEntriesByHdon[inv.idHdon]
+                if (!splitEntries.isNullOrEmpty()) {
+                    for ((kId, kName, kAmt) in splitEntries) {
+                        val acc = kmAccMap.getOrPut(kId) {
+                            KmPeriodAcc(fallbackName = kName.ifBlank { inv.tenKm.ifBlank { "Khuyến mãi" } })
+                        }
+                        acc.soDon++
+                        acc.dtGoc += tienTruocKm
+                        acc.tienGiam += kAmt
+                        acc.dtThuc += inv.tongTien
+                    }
+                } else {
+                    val acc = kmAccMap.getOrPut(resolvedIdKm) {
+                        KmPeriodAcc(fallbackName = inv.tenKm.ifBlank { "Giảm giá trực tiếp" })
+                    }
+                    acc.soDon++
+                    acc.dtGoc += tienTruocKm
+                    acc.tienGiam += resolvedGiam
+                    acc.dtThuc += inv.tongTien
                 }
-                acc.soDon++
-                acc.dtGoc += tienTruocKm
-                acc.tienGiam += resolvedGiam
-                acc.dtThuc += inv.tongTien
             }
 
             val printMeta = printSummaryByHdon[inv.idHdon]
@@ -6000,6 +6310,11 @@ object LocalSqliteService {
                 hinhThucTt = inv.hinhThucTt,
                 nguoiThuTien = inv.nguoiThu,
                 taiKhoanThu = inv.tkThu,
+                daTamThu = inv.daTamThu,
+                tienMatDaThu = invTm,
+                chuyenKhoanDaThu = invCk,
+                tienKhachDua = inv.tienKhachDua,
+                tienThoi = inv.tienThoi,
                 soLanIn = printMeta?.first ?: 0,
                 lanInCuoiLuc = printMeta?.second.orEmpty(),
                 maThietBi = inv.maThietBi,
@@ -6566,8 +6881,8 @@ object LocalSqliteService {
                             id_km, ma_km, ten_km, loai_giam, gia_tri, pham_vi, ds_id_mon,
                             don_toi_thieu, ngay_bat_dau, ngay_ket_thuc,
                             khong_thoi_han, thu_ap_dung, phan_tram_mac_dinh,
-                            so_luot_toi_da, so_luot_da_dung, trang_thai, ghi_chu
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            so_luot_toi_da, so_luot_da_dung, cho_phep_cong_don, trang_thai, ghi_chu
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """.trimIndent()
                     ).use { st ->
                         st.bindLong(1, km.idKm)
@@ -6585,8 +6900,9 @@ object LocalSqliteService {
                         st.bindDouble(13, km.phanTramMacDinh)
                         st.bindLong(14, km.soLuotToiDa.toLong())
                         st.bindLong(15, km.soLuotDaDung.toLong())
-                        st.bindLong(16, km.trangThai.toLong())
-                        st.bindText(17, km.ghiChu)
+                        st.bindLong(16, km.choPhepCongDon.toLong())
+                        st.bindLong(17, km.trangThai.toLong())
+                        st.bindText(18, km.ghiChu)
                         st.step()
                     }
                     km.chiTietMon.forEach { ct ->

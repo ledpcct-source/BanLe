@@ -53,7 +53,7 @@ enum class FloorDecorType(
     val canOverlapSameType: Boolean = false
 ) {
     TREE("TREE", "Cây", "🌳", 64f, 64f),
-    PLANTER_ROW("PLANTER_ROW", "Dải cây", "🌿", 48f, 240f, isStretchableLinear = true, canOverlapSameType = true),
+    PLANTER_ROW("PLANTER_ROW", "Dải cây", "🌿", 240f, 52f, isStretchableLinear = true, canOverlapSameType = true),
     FENCE("FENCE", "Hàng rào", "🚧", 280f, 20f, isStretchableLinear = true, canOverlapSameType = true),
     WALL("WALL", "Vách tường", "🧱", 280f, 18f, isStretchableLinear = true, canOverlapSameType = true),
     WALKWAY("WALKWAY", "Lối đi", "🛤️", 320f, 52f, isStretchableLinear = true, canOverlapSameType = true),
@@ -82,6 +82,27 @@ data class FloorPlanTablePos(
     val resolvedShape: FloorTableShape get() = FloorTableShape.fromCode(shape)
 }
 
+/**
+ * Mẫu icon cây cảnh đồng bộ 100% giữa nút chọn trên thanh công cụ, Cây đơn (`TREE`) và Dải n cây (`PLANTER_ROW`).
+ */
+enum class FloorTreeStyle(
+    val code: String,
+    val label: String
+) {
+    CANOPY("CANOPY", "Cây tán tròn"),
+    PINE("PINE", "Cây tùng / thông"),
+    PALM("PALM", "Cây dừa / cọ"),
+    POTTED("POTTED", "Chậu cây cảnh"),
+    BAMBOO("BAMBOO", "Khóm trúc xanh"),
+    BUSH("BUSH", "Bụi cây cảnh"),
+    BLOSSOM("BLOSSOM", "Cây hoa đào");
+
+    companion object {
+        fun fromCode(code: String): FloorTreeStyle =
+            entries.firstOrNull { it.code.equals(code.trim(), ignoreCase = true) } ?: CANOPY
+    }
+}
+
 @Serializable
 data class FloorPlanDecorItem(
     val id: String,
@@ -91,12 +112,20 @@ data class FloorPlanDecorItem(
     val y: Float = 40f,
     val w: Float = 64f,
     val h: Float = 64f,
-    val rotationDeg: Int = 0
+    val rotationDeg: Int = 0,
+    val style: String = ""
 ) {
     val resolvedType: FloorDecorType get() = FloorDecorType.fromCode(type)
+    val resolvedTreeStyle: FloorTreeStyle get() = FloorTreeStyle.fromCode(style)
 
     companion object {
-        fun create(type: FloorDecorType, customLabel: String = "", x: Float = 420f, y: Float = 260f): FloorPlanDecorItem {
+        fun create(
+            type: FloorDecorType,
+            customLabel: String = "",
+            x: Float = 420f,
+            y: Float = 260f,
+            style: String = ""
+        ): FloorPlanDecorItem {
             val uid = Clock.System.now().toEpochMilliseconds()
             val rnd = (100..999).random()
             return FloorPlanDecorItem(
@@ -107,7 +136,8 @@ data class FloorPlanDecorItem(
                 y = y,
                 w = type.defaultW,
                 h = type.defaultH,
-                rotationDeg = 0
+                rotationDeg = 0,
+                style = style
             )
         }
     }
@@ -390,10 +420,18 @@ data class ZoneFloorPlan2D(
             zoneKey: String,
             currentTables: List<SanModel>,
             saved: ZoneFloorPlan2D?,
-            forceAutoArrange: Boolean = false
+            forceAutoArrange: Boolean = false,
+            targetCanvasW: Float? = null,
+            targetCanvasH: Float? = null
         ): ZoneFloorPlan2D {
-            val canvasW = saved?.canvasW?.takeIf { it >= 600f } ?: DEFAULT_CANVAS_W
-            val canvasH = saved?.canvasH?.takeIf { it >= 400f } ?: DEFAULT_CANVAS_H
+            val canvasW = maxOf(
+                targetCanvasW ?: 0f,
+                saved?.canvasW?.takeIf { it >= 600f } ?: DEFAULT_CANVAS_W
+            )
+            val canvasH = maxOf(
+                targetCanvasH ?: 0f,
+                saved?.canvasH?.takeIf { it >= 400f } ?: DEFAULT_CANVAS_H
+            )
             val decors = saved?.decors ?: emptyList()
             val existingById = if (forceAutoArrange) emptyMap() else (saved?.tables?.associateBy { it.idBan } ?: emptyMap())
 
@@ -402,17 +440,17 @@ data class ZoneFloorPlan2D(
                 .filter { !it.resolvedType.isOverlayNonBlocking }
                 .map { FloorRect(it.x, it.y, it.w, it.h) }
 
-            val marginX = 40f
-            val marginY = 40f
+            val marginX = 32f
+            val marginY = 32f
             val gapX = 24f
             val gapY = 26f
+            val maxFitCols = (((canvasW - marginX * 2 + gapX) / (154f + gapX)).toInt()).coerceIn(3, 10)
             val autoCols = when {
-                currentTables.size <= 4 -> currentTables.size.coerceAtLeast(1)
-                currentTables.size <= 9 -> 3
-                currentTables.size <= 16 -> 4
-                else -> 5
+                currentTables.isEmpty() -> 1
+                currentTables.size <= maxFitCols -> currentTables.size
+                else -> maxFitCols
             }
-            val cellW = ((canvasW - marginX * 2 - gapX * (autoCols - 1)) / autoCols).coerceIn(92f, 180f)
+            val cellW = ((canvasW - marginX * 2 - gapX * (autoCols - 1)) / autoCols).coerceIn(92f, 190f)
 
             var cursorX = marginX
             var cursorY = marginY

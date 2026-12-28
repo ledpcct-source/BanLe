@@ -90,7 +90,8 @@ fun ChiPhiVaLoiNhuanTabContent(
     repository: SanRepository,
     onSelectRange: (Int) -> Unit,
     onReload: () -> Unit,
-    onShowFlash: (String, String) -> Unit
+    onShowFlash: (String, String) -> Unit,
+    showRangeFilter: Boolean = true
 ) {
     val windowInfo = LocalWindowSizeInfo.current
     val scope = rememberCoroutineScope()
@@ -129,17 +130,29 @@ fun ChiPhiVaLoiNhuanTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f).smartphoneHorizontalScroll(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        rangeLabels.forEach { (idx, label) ->
-                            FilterPill(
-                                label = label,
-                                selected = rangeIndex == idx,
-                                onClick = { onSelectRange(idx) }
-                            )
+                    if (showRangeFilter) {
+                        Row(
+                            modifier = Modifier.weight(1f).smartphoneHorizontalScroll(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rangeLabels.forEach { (idx, label) ->
+                                FilterPill(
+                                    label = label,
+                                    selected = rangeIndex == idx,
+                                    onClick = { onSelectRange(idx) }
+                                )
+                            }
                         }
+                    } else {
+                        Text(
+                            text = "Ghi nhận chi phí vận hành & tính lợi nhuận ròng",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
                     }
 
                     Button(

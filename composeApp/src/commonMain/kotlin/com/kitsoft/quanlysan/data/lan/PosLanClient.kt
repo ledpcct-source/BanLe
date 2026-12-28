@@ -159,19 +159,27 @@ object PosLanClient {
     }
 
     /** Gửi lệnh chốt Tính tiền từ Máy con về Máy chủ (Máy chủ tự động in nếu số lượng phiếu > 0) */
-    suspend fun sendTinhTienCommandToHost(idBan: Long): Result<String> = runCatching {
+    suspend fun sendTinhTienCommandToHost(idBan: Long, copies: Int? = null): Result<String> = runCatching {
         require(idBan > 0L) { "Đã lưu lựa chọn In trên Máy chủ cho các đơn tiếp theo!" }
         val actor = SessionManager.currentUser
+        val safeCopies = copies?.coerceIn(0, 5)
         call(
             method = "chotTinhTien",
             args = kotlinx.serialization.json.buildJsonObject {
                 put("idBan", kotlinx.serialization.json.JsonPrimitive(idBan))
                 put("actorUsername", kotlinx.serialization.json.JsonPrimitive(actor?.tenDangNhap.orEmpty()))
                 put("actorName", kotlinx.serialization.json.JsonPrimitive(actor?.tenNhanVien.orEmpty()))
-                put("skipHostAutoPrint", kotlinx.serialization.json.JsonPrimitive(false))
+                put("skipHostAutoPrint", kotlinx.serialization.json.JsonPrimitive(safeCopies == 0))
+                if (safeCopies != null) {
+                    put("printCopies", kotlinx.serialization.json.JsonPrimitive(safeCopies))
+                }
             }
         )
-        "Đã gửi lệnh Tính tiền về Máy chủ (Máy chủ tự in khi số lượng phiếu > 0)!"
+        if (safeCopies != null && safeCopies > 0) {
+            "Đã gửi lệnh Tạm tính về Máy chủ (tự in $safeCopies phiếu)!"
+        } else {
+            "Đã gửi lệnh Tạm tính về Máy chủ (Máy chủ tự in khi số lượng phiếu > 0)!"
+        }
     }
 
     /** Gửi lệnh in lại hóa đơn đã thanh toán về Máy chủ (khi Máy con chọn In trên Máy chủ) */

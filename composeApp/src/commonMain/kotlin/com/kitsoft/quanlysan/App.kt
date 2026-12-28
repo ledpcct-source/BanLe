@@ -85,16 +85,16 @@ fun App() {
             ModeSwitchErrorDialog(
                 errorMessage = modeSwitchError,
                 onDismiss = { ServerConfigSync.dismissSwitchError() },
-                onOpenLogViewer = if (!AppConfig.IS_PRODUCTION_MODE) ({ showGlobalLogDialog = true }) else null
+                onOpenLogViewer = if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI) ({ showGlobalLogDialog = true }) else null
             )
 
             RecoverableErrorDialog(
                 entry = criticalError,
                 onDismiss = { AppDiagnosticLogger.dismissCriticalErrorBanner() },
-                onOpenLogViewer = if (!AppConfig.IS_PRODUCTION_MODE) ({ showGlobalLogDialog = true }) else null
+                onOpenLogViewer = if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI) ({ showGlobalLogDialog = true }) else null
             )
 
-            if (!AppConfig.IS_PRODUCTION_MODE && showGlobalLogDialog) {
+            if (!AppConfig.HIDE_DEV_DIAGNOSTICS_UI && showGlobalLogDialog) {
                 SystemLogViewerDialog(
                     onDismissRequest = { showGlobalLogDialog = false }
                 )

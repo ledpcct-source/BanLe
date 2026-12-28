@@ -66,6 +66,8 @@ data class CloudAccountLeaseNode(
     val leaseGeneration: Int = 1,
     val transferMonthYm: Int = 0,
     val transferCountInMonth: Int = 0,
+    /** Hạn mức lượt đổi máy tối đa trong tháng do Admin cấu hình (0 = mặc định 3 lượt/tháng) */
+    val maxTransfersPerMonth: Int = 0,
     val adminResetQuotaGen: Int = 0,
     val updatedAt: Long = 0L,
     val ownerProofHex: String = ""
@@ -105,6 +107,7 @@ data class LocalLoggedInAccountState(
     val preferredPlan: String = "YEARLY",
     val activeRemoteDeviceLabel: String = "",
     val transferCountThisMonth: Int = 0,
+    val maxTransfersPerMonth: Int = LicenseManager.MAX_DEVICE_TRANSFERS_PER_MONTH,
     val loggedInAt: Long = 0L
 )
 
@@ -266,6 +269,11 @@ object LicenseCloudService {
     private fun currentYearMonth(): Int {
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         return now.year * 100 + now.monthNumber
+    }
+
+    private fun resolveEffectiveMaxTransfers(lease: CloudAccountLeaseNode?): Int {
+        val custom = lease?.maxTransfersPerMonth ?: 0
+        return if (custom > 0) custom else LicenseManager.MAX_DEVICE_TRANSFERS_PER_MONTH
     }
 
     private fun computeLeaseOwnerProofHex(
@@ -674,6 +682,8 @@ object LicenseCloudService {
         val myLabel = LicensePlatform.deviceDisplayLabel
         val ym = currentYearMonth()
         val nowMs = Clock.System.now().toEpochMilliseconds()
+        val customMaxToPersist = existingLease?.maxTransfersPerMonth?.coerceAtLeast(0) ?: 0
+        val effectiveMaxPerMonth = resolveEffectiveMaxTransfers(existingLease)
 
         if (existingLease == null || existingLease.activeInstallCode.isBlank() || existingLease.activeInstallCode == myInstallCode) {
             // Chưa có máy nào giữ hoặc chính là máy này -> Cấp / Gia hạn 7 ngày Offline Lease
@@ -687,6 +697,7 @@ object LicenseCloudService {
                 leaseGeneration = nextGen,
                 transferMonthYm = ym,
                 transferCountInMonth = monthCount,
+                maxTransfersPerMonth = customMaxToPersist,
                 adminResetQuotaGen = existingLease?.adminResetQuotaGen ?: 0,
                 updatedAt = nowMs,
                 ownerProofHex = proof
@@ -702,7 +713,8 @@ object LicenseCloudService {
                 acc.copy(
                     assignedBusinessCode = licModelCode.ifBlank { acc.assignedBusinessCode },
                     activeRemoteDeviceLabel = myLabel,
-                    transferCountThisMonth = monthCount
+                    transferCountThisMonth = monthCount,
+                    maxTransfersPerMonth = effectiveMaxPerMonth
                 )
             )
             return AccountAuthSyncOutcome.ActivatedProOnThisDevice(LicensePlan.fromCode(payload.plan).title)
@@ -710,7 +722,7 @@ object LicenseCloudService {
 
         // Đang có thiết bị khác giữ Slot của tài khoản này!
         val usedInMonth = if (existingLease.transferMonthYm == ym) existingLease.transferCountInMonth else 0
-        val maxPerMonth = LicenseManager.MAX_DEVICE_TRANSFERS_PER_MONTH
+        val maxPerMonth = effectiveMaxPerMonth
 
         if (!allowAutoTransferIfOccupied) {
             // Máy hiện tại chưa giữ slot -> thu hồi nếu máy này là máy cũ vừa bị chuyển đi
@@ -720,7 +732,8 @@ object LicenseCloudService {
             saveLocalAccountState(
                 acc.copy(
                     activeRemoteDeviceLabel = existingLease.activeDeviceLabel.ifBlank { "Thiết bị khác" },
-                    transferCountThisMonth = usedInMonth
+                    transferCountThisMonth = usedInMonth,
+                    maxTransfersPerMonth = maxPerMonth
                 )
             )
             return AccountAuthSyncOutcome.NeedsDeviceTransferConfirmation(
@@ -731,7 +744,7 @@ object LicenseCloudService {
             )
         }
 
-        // Thực hiện chuyển bản quyền sang máy hiện tại (kiểm tra giới hạn 3 lượt/tháng)
+        // Thực hiện chuyển bản quyền sang máy hiện tại (kiểm tra giới hạn lượt đổi/tháng)
         if (usedInMonth >= maxPerMonth) {
             throw IllegalStateException(
                 "Tài khoản '${acc.displayIdentifier}' đã dùng hết $usedInMonth/$maxPerMonth lượt tự chuyển thiết bị trong tháng này! " +
@@ -749,6 +762,7 @@ object LicenseCloudService {
             leaseGeneration = nextGen,
             transferMonthYm = ym,
             transferCountInMonth = nextCount,
+            maxTransfersPerMonth = customMaxToPersist,
             adminResetQuotaGen = existingLease.adminResetQuotaGen,
             updatedAt = nowMs,
             ownerProofHex = proof
@@ -767,7 +781,8 @@ object LicenseCloudService {
             acc.copy(
                 assignedBusinessCode = licModelCode.ifBlank { acc.assignedBusinessCode },
                 activeRemoteDeviceLabel = myLabel,
-                transferCountThisMonth = nextCount
+                transferCountThisMonth = nextCount,
+                maxTransfersPerMonth = maxPerMonth
             )
         )
         return AccountAuthSyncOutcome.ActivatedProOnThisDevice(LicensePlan.fromCode(payload.plan).title)

@@ -164,7 +164,7 @@ fun ServerConfigDialog(
                     onClick = {
                         if (isLockedByFree) {
                             selectedType = ServerType.SQLITE_LOCAL
-                            testResult = false to "Chức năng chọn Máy chủ (${type.shortLabel}) chỉ mở khi dùng Phiên bản Pro!"
+                            testResult = false to "Vui lòng đăng nhập Tài khoản Cửa hàng đã cấp để kết nối Máy chủ (${type.shortLabel})."
                         } else {
                             selectedType = type
                             testResult = null

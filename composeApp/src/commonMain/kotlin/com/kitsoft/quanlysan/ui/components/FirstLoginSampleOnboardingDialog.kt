@@ -173,7 +173,7 @@ fun FirstLoginSampleOnboardingDialog(
     ) {
         Card(
             modifier = Modifier
-                .widthIn(max = 540.dp)
+                .widthIn(max = com.kitsoft.quanlysan.ui.design.PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.94f)
                 .heightIn(max = maxDialogH),
             shape = RoundedCornerShape(18.dp),

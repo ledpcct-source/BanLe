@@ -179,7 +179,7 @@ fun DialogPhieuNhapShop(
     ) {
         Surface(
             modifier = Modifier
-                .then(if (windowInfo.isPhone) Modifier.fillMaxSize() else Modifier.widthIn(max = 860.dp).fillMaxWidth(0.96f).fillMaxHeight(0.94f))
+                .then(if (windowInfo.isPhone) Modifier.fillMaxSize() else Modifier.widthIn(max = PosDialogSize.WIDE.desktopMaxWidth).fillMaxWidth(0.95f).fillMaxHeight(0.94f))
                 .systemBarsPadding()
                 .imePadding(),
             shape = if (windowInfo.isPhone) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp),
@@ -650,7 +650,7 @@ fun DialogTaoNhanhMatHangShop(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 520.dp)
+                .widthIn(max = PosDialogSize.STANDARD.desktopMaxWidth)
                 .fillMaxWidth(0.95f)
                 .padding(vertical = 10.dp),
             shape = RoundedCornerShape(16.dp),

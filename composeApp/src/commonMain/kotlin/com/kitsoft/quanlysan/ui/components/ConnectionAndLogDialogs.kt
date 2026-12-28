@@ -30,6 +30,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.ui.design.FilterPill
+import com.kitsoft.quanlysan.ui.design.PosDialogSize
 import com.kitsoft.quanlysan.ui.design.StatusPill
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
 import com.kitsoft.quanlysan.utils.LogFilePlatform
@@ -73,7 +74,7 @@ fun ConnectionLoadingDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
             modifier = Modifier
-                .widthIn(min = 290.dp, max = 410.dp)
+                .widthIn(min = 290.dp, max = PosDialogSize.COMPACT.desktopMaxWidth)
                 .fillMaxWidth()
         ) {
             Column(
@@ -151,7 +152,7 @@ fun ModeSwitchErrorDialog(
     onOpenLogViewer: (() -> Unit)? = null
 ) {
     if (errorMessage.isNullOrBlank()) return
-    val showDevLogAction = !com.kitsoft.quanlysan.config.AppConfig.IS_PRODUCTION_MODE && onOpenLogViewer != null
+    val showDevLogAction = !com.kitsoft.quanlysan.config.AppConfig.HIDE_DEV_DIAGNOSTICS_UI && onOpenLogViewer != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -214,7 +215,7 @@ fun RecoverableErrorDialog(
     onOpenLogViewer: (() -> Unit)? = null
 ) {
     if (entry == null) return
-    val showDevLogAction = !com.kitsoft.quanlysan.config.AppConfig.IS_PRODUCTION_MODE && onOpenLogViewer != null
+    val showDevLogAction = !com.kitsoft.quanlysan.config.AppConfig.HIDE_DEV_DIAGNOSTICS_UI && onOpenLogViewer != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -319,7 +320,7 @@ fun SystemLogViewerDialog(
             modifier = Modifier
                 .systemBarsPadding()
                 .imePadding()
-                .widthIn(max = 780.dp)
+                .widthIn(max = PosDialogSize.WIDE.desktopMaxWidth)
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.86f),
             shape = RoundedCornerShape(20.dp),

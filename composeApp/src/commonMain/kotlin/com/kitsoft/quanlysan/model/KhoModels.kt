@@ -98,6 +98,8 @@ data class ShopXntRow(
     val slNhap: Double = 0.0,
     val tienNhap: Long = 0,
     val slXuatBan: Double = 0.0,
+    val slBanHoaDon: Double = 0.0,
+    val isTheoDoiDinhLuong: Boolean = false,
     val doanhThuBan: Long = 0,
     val giaVonHangBan: Long = 0,
     val slDieuChinhHuy: Double = 0.0,

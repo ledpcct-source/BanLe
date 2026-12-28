@@ -573,6 +573,7 @@ object LocalKhoService {
             }
         }
         if (quanLyTon == 0) return false
+        if (quanLyTon == D_FOOD_MON.QUAN_LY_TON_MUA_BAN_TRUC_TIEP) return true
         if (slTon != 0.0) return true
         conn.prepare("SELECT COUNT(*) FROM phieu_kho WHERE id_food = ? LIMIT 1").use { st ->
             st.bindLong(1, idFood)
@@ -1012,7 +1013,7 @@ object LocalKhoService {
         val donGiaBanCapNhat = if (giaBanMoi > 0L) giaBanMoi else mon.donGia
 
         conn.prepare(
-            "UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, don_gia = ?, quan_ly_ton = 1 WHERE id_food = ?"
+            "UPDATE mon_dich_vu SET sl_ton = ?, gia_von = ?, don_gia = ?, quan_ly_ton = CASE WHEN quan_ly_ton = 2 THEN 2 ELSE 1 END WHERE id_food = ?"
         ).use { st ->
             st.bindDouble(1, tonSau)
             st.bindLong(2, giaVonBinhQuan)
@@ -1319,6 +1320,10 @@ object LocalKhoService {
         LocalSqliteService.dbMutex.withLock {
             val conn = LocalSqliteService.getOrOpenConnection()
             val mons = LocalSqliteService.getAllMonInternal(conn)
+            val recipeFoodIds = mutableSetOf<Long>()
+            conn.prepare("SELECT DISTINCT id_food FROM thanh_phan_mon").use { st ->
+                while (st.step()) recipeFoodIds.add(st.getLong(0))
+            }
 
             // Doanh thu & giá vốn thực tế các mặt hàng đã bán trong kỳ từ hóa đơn đã thanh toán
             data class SoldStat(var qty: Double = 0.0, var revenue: Long = 0L, var cost: Long = 0L)
@@ -1397,7 +1402,9 @@ object LocalKhoService {
             mons.map { mon ->
                 val mv = moveMap[mon.idFood] ?: MoveStat()
                 val sd = soldMap[mon.idFood]
-                val slBan = if (mon.coQuanLyTon) (mv.banKhoQty - mv.hoanDonQty).coerceAtLeast(0.0) else (sd?.qty ?: 0.0)
+                val hasRecipe = mon.idFood in recipeFoodIds
+                val slBanHoaDon = sd?.qty ?: 0.0
+                val slBan = if (mon.coQuanLyTon) (mv.banKhoQty - mv.hoanDonQty).coerceAtLeast(0.0) else slBanHoaDon
                 val doanhThu = sd?.revenue ?: 0L
                 val giaVonBan = sd?.cost ?: 0L
                 val tonCuoi = if (mon.coQuanLyTon) (mon.slTon - mv.afterPeriodDelta) else 0.0
@@ -1419,6 +1426,8 @@ object LocalKhoService {
                     slNhap = mv.nhapQty,
                     tienNhap = mv.nhapTien,
                     slXuatBan = slBan,
+                    slBanHoaDon = slBanHoaDon,
+                    isTheoDoiDinhLuong = hasRecipe,
                     doanhThuBan = doanhThu,
                     giaVonHangBan = giaVonBan,
                     slDieuChinhHuy = dieuChinhNet,

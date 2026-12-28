@@ -64,7 +64,11 @@ fun MenuScreen(
     val windowInfo = LocalWindowSizeInfo.current
     val menuList by repository.menuList.collectAsState()
     val summary by KhoRepository.dinhLuongSummary.collectAsState()
+    val phieuAll by KhoRepository.phieuKho.collectAsState()
     val scope = rememberCoroutineScope()
+    val foodIdsWithPhieu = remember(phieuAll) {
+        phieuAll.filter { it.idFood > 0L }.map { it.idFood }.toSet()
+    }
 
     var searchKey by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("TAT_CA") } // TAT_CA | FAVOURITE | CHUA_DL | SAP_HET | <loai>
@@ -93,6 +97,9 @@ fun MenuScreen(
             add("FAVOURITE" to "⭐ Bán chạy")
             if (canConfigureRecipe && com.kitsoft.quanlysan.config.OperatingMode.dinhLuong) {
                 add("CHUA_DL" to "Chưa định lượng")
+                if (com.kitsoft.quanlysan.config.OperatingMode.demTon) {
+                    add("BAN_SAN" to "📦 Bán sẵn (1-1)")
+                }
             } else if (hasKho && isDirectStockMode) {
                 add("SAP_HET" to "Sắp hết / Hết")
             }
@@ -102,7 +109,7 @@ fun MenuScreen(
         }
     }
 
-    val filteredMenu = remember(menuList, searchKey, selectedCategory, summary, isDirectStockMode, hasKho) {
+    val filteredMenu = remember(menuList, searchKey, selectedCategory, summary, foodIdsWithPhieu, isDirectStockMode, hasKho) {
         menuList
             .filter {
                 searchKey.isBlank() ||
@@ -114,10 +121,14 @@ fun MenuScreen(
                     it.tagNhom.containsVietnamese(searchKey)
             }
             .filter {
+                val soTp = summary[it.idFood]?.soThanhPhan ?: 0
+                val isDirectResale = soTp == 0 && !it.isTinhGio &&
+                    (it.isMuaBanTrucTiep || (it.coQuanLyTon && (it.slTon != 0.0 || it.idFood in foodIdsWithPhieu)))
                 when (selectedCategory) {
                     "TAT_CA" -> true
                     "FAVOURITE" -> it.favourite == 1
-                    "CHUA_DL" -> (summary[it.idFood]?.soThanhPhan ?: 0) == 0
+                    "CHUA_DL" -> soTp == 0 && !isDirectResale && !it.isTinhGio
+                    "BAN_SAN" -> isDirectResale
                     "SAP_HET" -> it.hetHangShop || it.sapHetShop
                     else -> it.loai.trim().equals(selectedCategory, ignoreCase = true)
                 }
@@ -140,6 +151,7 @@ fun MenuScreen(
             menuList = menuList,
             filteredMenu = filteredMenu,
             summary = summary,
+            foodIdsWithPhieu = foodIdsWithPhieu,
             isShopMode = isDirectStockMode,
             isRetailShop = isRetailShop,
             showDetailPanelAvailable = showDetailPanelAvailable,
@@ -208,6 +220,17 @@ fun MenuScreen(
                 DinhLuongPanel(
                     mon = mon,
                     menuList = menuList,
+                    repository = repository,
+                    onEditMon = {
+                        onCloseDialogIfPhone()
+                        monDangSua = it
+                    },
+                    onNavigateToKho = if (hasKho && onNavigateToKho != null) {
+                        {
+                            onCloseDialogIfPhone()
+                            onNavigateToKho()
+                        }
+                    } else null,
                     onShowFlash = onShowFlash,
                     onChanged = { scope.launch { repository.refreshMenu() } },
                     modifier = Modifier.weight(1f)
@@ -380,6 +403,7 @@ private fun MonListPane(
     menuList: List<D_FOOD_MON>,
     filteredMenu: List<D_FOOD_MON>,
     summary: Map<Long, DinhLuongSummary>,
+    foodIdsWithPhieu: Set<Long>,
     isShopMode: Boolean,
     isRetailShop: Boolean,
     showDetailPanelAvailable: Boolean,
@@ -406,7 +430,13 @@ private fun MonListPane(
     }
     val hasKho = com.kitsoft.quanlysan.config.OperatingMode.hienKho
     val daDinhLuong = menuList.count { (summary[it.idFood]?.soThanhPhan ?: 0) > 0 }
-    val chuaDinhLuong = (menuList.size - daDinhLuong).coerceAtLeast(0)
+    val banSanCount = menuList.count { item ->
+        val soTp = summary[item.idFood]?.soThanhPhan ?: 0
+        soTp == 0 && !item.isTinhGio &&
+            (item.isMuaBanTrucTiep || (item.coQuanLyTon && (item.slTon != 0.0 || item.idFood in foodIdsWithPhieu)))
+    }
+    val tinhGioCount = menuList.count { it.isTinhGio && (summary[it.idFood]?.soThanhPhan ?: 0) == 0 }
+    val chuaDinhLuong = (menuList.size - daDinhLuong - banSanCount - tinhGioCount).coerceAtLeast(0)
     val shopConHang = menuList.count { !it.coQuanLyTon || it.slTon > 0.0 }
     val shopHetSapHet = menuList.count { it.hetHangShop || it.sapHetShop }
     val menuListState = rememberLazyListState()
@@ -435,7 +465,11 @@ private fun MonListPane(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isShopMode) "$shopConHang còn hàng • $shopHetSapHet sắp hết / hết hàng"
-                        else "$daDinhLuong đã định lượng • $chuaDinhLuong chưa thiết lập",
+                        else buildString {
+                            append("$daDinhLuong định lượng")
+                            if (banSanCount > 0) append(" • $banSanCount bán sẵn")
+                            append(" • $chuaDinhLuong chưa thiết lập")
+                        },
                         fontSize = 11.5.sp,
                         color = PosColors.TextMuted,
                         maxLines = 1,
@@ -599,6 +633,7 @@ private fun MonListPane(
                             MonRow(
                                 item = item,
                                 summary = summary[item.idFood],
+                                hasDirectPhieu = item.idFood in foodIdsWithPhieu,
                                 isShopMode = isShopMode,
                                 canManageCatalog = canManageCatalog,
                                 selected = item.idFood == selectedId,
@@ -620,6 +655,7 @@ private fun MonListPane(
 private fun MonRow(
     item: D_FOOD_MON,
     summary: DinhLuongSummary?,
+    hasDirectPhieu: Boolean,
     isShopMode: Boolean,
     canManageCatalog: Boolean,
     selected: Boolean,
@@ -635,7 +671,9 @@ private fun MonRow(
     val showVonLai = com.kitsoft.quanlysan.config.OperatingMode.baoCaoNangCao || hasKho
     val isFav = item.favourite == 1
     val soTp = summary?.soThanhPhan ?: 0
-    val giaVon = if (isShopMode) item.giaVon else (summary?.giaVon ?: item.giaVon)
+    val isDirectResale = !isShopMode && soTp == 0 && !item.isTinhGio &&
+        (item.isMuaBanTrucTiep || (item.coQuanLyTon && (item.slTon != 0.0 || hasDirectPhieu)))
+    val giaVon = if (isShopMode || isDirectResale) item.giaVon else (summary?.giaVon ?: item.giaVon)
     val lai = item.donGia - giaVon
     val tyLeLai = if (item.donGia > 0) round(lai.toDouble() / item.donGia * 100).toLong() else 0L
 
@@ -667,7 +705,12 @@ private fun MonRow(
                     append(" • Tồn: ${formatSo(item.slTon)}")
                 }
             } else {
-                append(if (soTp > 0) " • ĐL: $soTp NVL" else " • Chưa ĐL")
+                when {
+                    soTp > 0 -> append(" • ĐL: $soTp NVL")
+                    isDirectResale -> append(" • Bán sẵn • Tồn: ${formatSo(item.slTon)}")
+                    item.isTinhGio -> Unit
+                    else -> append(" • Chưa ĐL")
+                }
             }
         }
         if (item.isTinhGio) {
@@ -677,9 +720,10 @@ private fun MonRow(
     }
 
     val subLineColor = when {
-        hasKho && isShopMode && item.hetHangShop && chanBan -> PosColors.Rose
-        hasKho && isShopMode && item.sapHetShop -> PosColors.Amber
+        hasKho && (isShopMode || isDirectResale) && item.hetHangShop && (chanBan || isDirectResale) -> PosColors.Rose
+        hasKho && (isShopMode || isDirectResale) && item.sapHetShop -> PosColors.Amber
         item.isGiaDong -> PosColors.Amber
+        isDirectResale -> PosColors.EmeraldDark
         else -> PosColors.TextMuted
     }
 

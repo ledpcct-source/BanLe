@@ -473,16 +473,7 @@ object AppUpdateService {
         defaultNative: String
     ): UpdateCheckResult {
         val now = Clock.System.now().toEpochMilliseconds()
-        if (iosManifestUrl.isNotBlank()) {
-            return checkManifestFeedUpdate(
-                client = client,
-                platform = AppDistributionPlatform.IOS,
-                curVer = curVer,
-                manifestUrl = iosManifestUrl,
-                fallbackWeb = defaultWeb,
-                fallbackNative = defaultNative
-            )
-        }
+        // Trên iOS luôn đối chiếu trực tiếp qua Apple iTunes Lookup API chính thức (tuân thủ Guideline 2.5.2)
         val lookupUrl = if (iosAppStoreId.isNotBlank()) {
             "https://itunes.apple.com/lookup?id=${iosAppStoreId.trim()}&country=vn"
         } else {

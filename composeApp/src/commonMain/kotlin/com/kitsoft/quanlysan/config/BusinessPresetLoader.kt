@@ -227,14 +227,66 @@ object BusinessPresetLoader {
         expectSuccess = false
     }
 
+    private val brandDishReplacements: List<Pair<Regex, String>> = listOf(
+        Regex("(?i)nước\\s+suối\\s+aquafina") to "Nước suối tinh khiết 500ml",
+        Regex("(?i)\\b(aquafina|lavie|la\\s*vie|dasani)\\b") to "Nước tinh khiết 500ml",
+        Regex("(?i)revive\\s+chanh\\s+muối") to "Nước điện giải Chanh muối",
+        Regex("(?i)\\brevive\\b") to "Nước điện giải",
+        Regex("(?i)(bò\\s+húc\\s+red\\s*bull|red\\s*bull|sting|monster\\s+energy)") to "Nước tăng lực lon 250ml",
+        Regex("(?i)\\b(coca\\s*-?\\s*cola|coca|pepsi|7\\s*up|mirinda)\\b") to "Nước ngọt có gas lon 330ml",
+        Regex("(?i)\\b(heineken|tiger\\s+crystal|bia\\s+tiger)\\b") to "Đồ uống lúa mạch lon 330ml",
+        Regex("(?i)chuột\\s+không\\s+dây\\s+logitech(\\s+silent)?") to "Chuột Không Dây Văn Phòng",
+        Regex("(?i)\\b(logitech|corsair|razer)\\b") to "Phụ kiện Văn phòng",
+        Regex("(?i)vợt\\s+cầu\\s+lông\\s+yonex(\\s+astrox)?") to "Vợt Cầu Lông Carbon Công Thủ Toàn Diện",
+        Regex("(?i)\\b(yonex|li-?ning|victor)\\b") to "Thể thao Tiêu chuẩn"
+    )
+
+    private val brandSupplierReplacements: List<Pair<Regex, String>> = listOf(
+        Regex("(?i)\\b(yonex\\s*vn|yonex|li-?ning|victor)\\b") to "Kho Dụng cụ Thể thao",
+        Regex("(?i)\\b(aquafina|lavie|pepsico|coca\\s*-?\\s*cola|suntory|red\\s*bull)\\b") to "Đại lý Nước giải khát",
+        Regex("(?i)\\b(logitech|asus|dell|acer|lenovo|msi|gigabyte|kingston|corsair)\\b") to "Tổng kho Linh kiện & Phụ kiện"
+    )
+
+    internal fun sanitizeNeutralPresetSample(preset: BusinessPresetJson): BusinessPresetJson {
+        fun cleanDishText(raw: String): String {
+            var s = raw.trim()
+            if (s.isEmpty()) return s
+            for ((rx, rep) in brandDishReplacements) {
+                s = rx.replace(s, rep)
+            }
+            return s.replace(Regex("\\s{2,}"), " ").trim()
+        }
+
+        fun cleanSupplierText(raw: String): String {
+            var s = raw.trim()
+            if (s.isEmpty()) return s
+            for ((rx, rep) in brandSupplierReplacements) {
+                s = rx.replace(s, rep)
+            }
+            return s.replace(Regex("\\s{2,}"), " ").trim()
+        }
+
+        return preset.copy(
+            danhSachMon = preset.danhSachMon.map { m ->
+                m.copy(
+                    tenFood = cleanDishText(m.tenFood),
+                    tenNcc = cleanSupplierText(m.tenNcc),
+                    ghiChu = cleanDishText(m.ghiChu)
+                )
+            }
+        )
+    }
+
     @OptIn(ExperimentalResourceApi::class)
     private suspend fun readBundledPreset(model: BusinessModel): BusinessPresetJson? {
         val resourcePath = "files/presets/${model.presetJsonFile}"
         return runCatching {
             val bytes = Res.readBytes(resourcePath)
-            presetJsonParser.decodeFromString(
-                BusinessPresetJson.serializer(),
-                bytes.decodeToString()
+            sanitizeNeutralPresetSample(
+                presetJsonParser.decodeFromString(
+                    BusinessPresetJson.serializer(),
+                    bytes.decodeToString()
+                )
             ).let { parsed ->
                 parsed.copy(
                     maMoHinh = parsed.maMoHinh.ifBlank { model.name },
@@ -272,7 +324,9 @@ object BusinessPresetLoader {
                             val obj = presetJsonParser.parseToJsonElement(body).jsonObject
                             for ((key, elem) in obj.entries) {
                                 runCatching {
-                                    val item = presetJsonParser.decodeFromString(BusinessPresetJson.serializer(), elem.toString())
+                                    val item = sanitizeNeutralPresetSample(
+                                        presetJsonParser.decodeFromString(BusinessPresetJson.serializer(), elem.toString())
+                                    )
                                     val normalized = if (item.maMoHinh.isBlank()) item.copy(maMoHinh = key.uppercase()) else item.copy(maMoHinh = item.maMoHinh.uppercase())
                                     if (normalized.isActive) {
                                         remoteItems.add(normalized)
@@ -326,8 +380,9 @@ object BusinessPresetLoader {
                         if (resp.status.isSuccess()) {
                             val body = resp.bodyAsText().trim()
                             if (body.isNotEmpty() && body != "null" && body.startsWith("{")) {
-                                presetJsonParser.decodeFromString(BusinessPresetJson.serializer(), body)
-                                    .let { if (it.maMoHinh.isBlank()) it.copy(maMoHinh = cleanCode) else it }
+                                sanitizeNeutralPresetSample(
+                                    presetJsonParser.decodeFromString(BusinessPresetJson.serializer(), body)
+                                ).let { if (it.maMoHinh.isBlank()) it.copy(maMoHinh = cleanCode) else it }
                             } else null
                         } else null
                     }.getOrNull()

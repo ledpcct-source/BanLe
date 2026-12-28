@@ -10,6 +10,8 @@
 		BA41E00A2D00000100000001 /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E0092D00000100000001 /* iOSApp.swift */; };
 		BA41E00C2D00000100000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA41E00B2D00000100000001 /* ContentView.swift */; };
 		BA41E00E2D00000100000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BA41E00D2D00000100000001 /* Assets.xcassets */; };
+		BA41E0202D00000100000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BA41E01F2D00000100000001 /* PrivacyInfo.xcprivacy */; };
+		BA41E0242D00000100000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BA41E0232D00000100000001 /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -19,6 +21,9 @@
 		BA41E00D2D00000100000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BA41E0122D00000100000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BA41E0132D00000100000001 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		BA41E01F2D00000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BA41E0212D00000100000001 /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		BA41E0222D00000100000001 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +61,8 @@
 				BA41E00B2D00000100000001 /* ContentView.swift */,
 				BA41E00D2D00000100000001 /* Assets.xcassets */,
 				BA41E0122D00000100000001 /* Info.plist */,
+				BA41E01F2D00000100000001 /* PrivacyInfo.xcprivacy */,
+				BA41E0232D00000100000001 /* InfoPlist.strings */,
 			);
 			path = iosApp;
 			sourceTree = "<group>";
@@ -129,6 +136,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				BA41E00E2D00000100000001 /* Assets.xcassets in Resources */,
+				BA41E0202D00000100000001 /* PrivacyInfo.xcprivacy in Resources */,
+				BA41E0242D00000100000001 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -167,6 +176,18 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		BA41E0232D00000100000001 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				BA41E0212D00000100000001 /* vi */,
+				BA41E0222D00000100000001 /* en */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		BA41E0152D00000100000001 /* Debug */ = {

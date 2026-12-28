@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.kitsoft.quanlysan.theme.PosColors
 
 data class ChartSlice(
@@ -97,9 +98,22 @@ fun DonutBreakdownCard(
                 }
             }
 
+            val percentages = if (total > 0.0) {
+                val raw = slices.map { ((it.value / total) * 100.0) }
+                val rounded = raw.map { it.roundToInt() }.toMutableList()
+                val diff = 100 - rounded.sum()
+                if (diff != 0 && rounded.isNotEmpty()) {
+                    val maxIdx = slices.indices.maxByOrNull { slices[it].value } ?: 0
+                    rounded[maxIdx] = (rounded[maxIdx] + diff).coerceAtLeast(0)
+                }
+                rounded
+            } else {
+                List(slices.size) { 0 }
+            }
+
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                slices.forEach { slice ->
-                    val pct = if (total > 0) ((slice.value / total) * 100.0).toInt() else 0
+                slices.forEachIndexed { idx, slice ->
+                    val pct = percentages.getOrElse(idx) { 0 }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(slice.color))
                         Spacer(Modifier.width(8.dp))

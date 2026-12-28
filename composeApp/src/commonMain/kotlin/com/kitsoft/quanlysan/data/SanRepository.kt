@@ -129,8 +129,11 @@ class SanRepository(
         return res
     }
 
-    suspend fun apKhuyenMaiChoBan(idBan: Long, idKm: Long): Result<ChiTietSanResponse> {
-        val res = apiClient.apKhuyenMaiChoBan(idBan, idKm)
+    suspend fun apKhuyenMaiChoBan(idBan: Long, idKm: Long): Result<ChiTietSanResponse> =
+        apNhieuKhuyenMaiChoBan(idBan, if (idKm > 0L) listOf(idKm) else emptyList())
+
+    suspend fun apNhieuKhuyenMaiChoBan(idBan: Long, idKms: List<Long>): Result<ChiTietSanResponse> {
+        val res = apiClient.apNhieuKhuyenMaiChoBan(idBan, idKms)
         if (res.isSuccess) {
             val detail = res.getOrNull()
             if (detail != null) {
@@ -1005,8 +1008,16 @@ class SanRepository(
         return res
     }
 
-    suspend fun chotTinhTien(idBan: Long): Result<Boolean> {
-        val res = apiClient.chotTinhTien(idBan)
+    suspend fun chotTinhTien(
+        idBan: Long,
+        printCopiesOverride: Int? = null,
+        skipHostAutoPrint: Boolean? = null
+    ): Result<Boolean> {
+        val res = apiClient.chotTinhTien(
+            idBan = idBan,
+            printCopiesOverride = printCopiesOverride,
+            skipHostAutoPrint = skipHostAutoPrint
+        )
         if (res.isSuccess) {
             _sanList.value = _sanList.value.map { s ->
                 if (s.idBan == idBan) s.copy(daChotTinhTien = 1) else s
@@ -1027,7 +1038,8 @@ class SanRepository(
         ghiChu: String = "",
         giamGia: Long = 0L,
         tenKhuyenMai: String = "",
-        idKm: Long = 0L
+        idKm: Long = 0L,
+        tienKhachDua: Long = 0L
     ): Result<Boolean> {
         val tenBanTra = _sanList.value.firstOrNull { it.idBan == idBan }?.tenBan ?: "Bàn $idBan"
         val chiTietTruocKhiTra = if (AppConfig.serverType != ServerType.SQLITE_LOCAL && AppConfig.serverType != ServerType.MAY_QUAY) {
@@ -1040,7 +1052,8 @@ class SanRepository(
             ghiChu = ghiChu,
             giamGia = giamGia,
             tenKhuyenMai = tenKhuyenMai,
-            idKm = idKm
+            idKm = idKm,
+            tienKhachDua = tienKhachDua
         )
         if (res.isSuccess) {
             _sanList.value = _sanList.value.map { san ->

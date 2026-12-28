@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +43,7 @@ import com.kitsoft.quanlysan.model.*
 import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.TableStatusColorScheme
 import com.kitsoft.quanlysan.theme.ThemePreferences
+import com.kitsoft.quanlysan.ui.design.PosConfirmDialog
 import com.kitsoft.quanlysan.ui.design.smartphoneHorizontalScroll
 import kotlin.math.PI
 import kotlin.math.cos
@@ -50,11 +53,11 @@ import kotlin.math.sin
 private enum class ResizeEdge { RIGHT, LEFT, BOTTOM, TOP }
 
 /**
- * Sơ đồ mặt bằng 2D tự do (tọa độ chuẩn hóa 1000 x 680) có:
+ * Sơ đồ mặt bằng 2D tự do phủ kín 100% diện tích khung nhìn (không để khoảng trống dư thừa 2 bên):
+ * - Tự động co giãn không gian tọa độ lưới theo tỉ lệ màn hình thực tế (giữ nguyên tỉ lệ vuông 1:1 của ô lưới & bàn tròn)
  * - Tự động tính toán chống chồng đè (bàn <-> bàn, bàn <-> vật cản/lối đi, vật cản <-> vật cản)
- * - Kéo trực tiếp 4 tay nắm cạnh (← → ↑ ↓) để kéo dài lối đi, hàng rào, vách tường, dải cây suốt mặt bằng
- * - Nút kéo dài 1 chạm (`↔ Dài ngang` / `↕ Dài dọc`) tự dừng sát vật cản gần nhất
- * - Hỗ trợ chạm mở bàn bình thường ở chế độ bán hàng & zoom/cuộn trên điện thoại
+ * - Kéo trực tiếp 4 tay nắm cạnh (← → ↑ ↓) để kéo dài lối đi, hàng rào, vách tường, dải cây suốt toàn bộ mặt bằng
+ * - Vẽ icon Cây & Dải n Cây đồng bộ y chang mẫu icon đang chọn trên thanh công cụ (dải cây tự nhân bản n cây theo chiều dài thực tế)
  */
 @Composable
 fun FreeformFloorPlanCanvas(
@@ -75,8 +78,16 @@ fun FreeformFloorPlanCanvas(
     var zoomFactor by remember { mutableStateOf(1f) }
     var selectedTableId by remember { mutableStateOf<Long?>(null) }
     var selectedDecorId by remember { mutableStateOf<String?>(null) }
+    var activeTreeStyle by remember { mutableStateOf(FloorTreeStyle.CANOPY) }
+    var showTreeStyleMenu by remember { mutableStateOf(false) }
     var editingDecorLabelItem by remember { mutableStateOf<FloorPlanDecorItem?>(null) }
     var showAddLabelDialog by remember { mutableStateOf(false) }
+    var showConfirmAutoArrangeDialog by remember { mutableStateOf(false) }
+    var showConfirmClearDecorsDialog by remember { mutableStateOf(false) }
+
+    // Kích thước mặt bằng thực tế đã mở rộng phủ kín 100% khung nhìn hiện tại
+    var liveCanvasW by remember(plan.zoneKey) { mutableStateOf(plan.canvasW) }
+    var liveCanvasH by remember(plan.zoneKey) { mutableStateOf(plan.canvasH) }
 
     val latestPlan by rememberUpdatedState(plan)
 
@@ -84,6 +95,9 @@ fun FreeformFloorPlanCanvas(
         if (!isDesignMode) {
             selectedTableId = null
             selectedDecorId = null
+            showTreeStyleMenu = false
+            showConfirmAutoArrangeDialog = false
+            showConfirmClearDecorsDialog = false
         }
     }
 
@@ -92,6 +106,19 @@ fun FreeformFloorPlanCanvas(
     }
     val selectedDecor = remember(selectedDecorId, plan.decors) {
         selectedDecorId?.let { id -> plan.decors.firstOrNull { it.id == id } }
+    }
+
+    LaunchedEffect(selectedDecor?.id, selectedDecor?.style) {
+        val sel = selectedDecor
+        if (sel != null && (sel.resolvedType == FloorDecorType.TREE || sel.resolvedType == FloorDecorType.PLANTER_ROW)) {
+            activeTreeStyle = sel.resolvedTreeStyle
+        }
+    }
+
+    fun effectivePlanBounds(source: ZoneFloorPlan2D = latestPlan): Pair<Float, Float> {
+        val w = maxOf(source.canvasW, liveCanvasW, ZoneFloorPlan2D.DEFAULT_CANVAS_W)
+        val h = maxOf(source.canvasH, liveCanvasH, ZoneFloorPlan2D.DEFAULT_CANVAS_H)
+        return w to h
     }
 
     fun applyTableRectSafe(
@@ -105,8 +132,12 @@ fun FreeformFloorPlanCanvas(
         newRotation: Int? = null
     ) {
         val current = latestPlan
-        val orig = current.tables.firstOrNull { it.idBan == idBan } ?: return
-        val obstacles = FloorPlanCollision.obstaclesForTable(current, excludeTableId = idBan)
+        val (boundW, boundH) = effectivePlanBounds(current)
+        val expandedPlan = if (boundW > current.canvasW || boundH > current.canvasH) {
+            current.copy(canvasW = boundW, canvasH = boundH)
+        } else current
+        val orig = expandedPlan.tables.firstOrNull { it.idBan == idBan } ?: return
+        val obstacles = FloorPlanCollision.obstaclesForTable(expandedPlan, excludeTableId = idBan)
 
         val resolved: FloorRect = if (isResizeAction) {
             FloorPlanCollision.clampResizeRect(
@@ -114,23 +145,23 @@ fun FreeformFloorPlanCanvas(
                 candidate = FloorRect(desiredX, desiredY, desiredW, desiredH),
                 minW = 58f,
                 minH = 52f,
-                maxW = 320f,
-                maxH = 240f,
-                canvasW = current.canvasW,
-                canvasH = current.canvasH,
+                maxW = 340f,
+                maxH = 260f,
+                canvasW = boundW,
+                canvasH = boundH,
                 obstacles = obstacles,
                 gap = FloorPlanCollision.TABLE_GAP
             )
         } else {
-            val cw = desiredW.coerceIn(58f, 320f)
-            val ch = desiredH.coerceIn(52f, 240f)
+            val cw = desiredW.coerceIn(58f, 340f)
+            val ch = desiredH.coerceIn(52f, 260f)
             val freePos = FloorPlanCollision.findNearestFreePosition(
                 desiredX = desiredX,
                 desiredY = desiredY,
                 w = cw,
                 h = ch,
-                canvasW = current.canvasW,
-                canvasH = current.canvasH,
+                canvasW = boundW,
+                canvasH = boundH,
                 obstacles = obstacles,
                 gap = FloorPlanCollision.TABLE_GAP,
                 snapEnabled = snapToGrid
@@ -142,7 +173,7 @@ fun FreeformFloorPlanCanvas(
             FloorRect(freePos.first, freePos.second, cw, ch)
         }
 
-        val updated = current.tables.map { pos ->
+        val updated = expandedPlan.tables.map { pos ->
             if (pos.idBan == idBan) {
                 pos.copy(
                     x = resolved.x,
@@ -154,7 +185,7 @@ fun FreeformFloorPlanCanvas(
                 )
             } else pos
         }
-        onPlanChange(current.copy(tables = updated))
+        onPlanChange(expandedPlan.copy(tables = updated))
     }
 
     fun applyDecorRectSafe(
@@ -165,24 +196,29 @@ fun FreeformFloorPlanCanvas(
         desiredH: Float,
         isResizeAction: Boolean,
         newRotation: Int? = null,
-        newLabel: String? = null
+        newLabel: String? = null,
+        newStyle: String? = null
     ) {
         val current = latestPlan
-        val orig = current.decors.firstOrNull { it.id == id } ?: return
+        val (boundW, boundH) = effectivePlanBounds(current)
+        val expandedPlan = if (boundW > current.canvasW || boundH > current.canvasH) {
+            current.copy(canvasW = boundW, canvasH = boundH)
+        } else current
+        val orig = expandedPlan.decors.firstOrNull { it.id == id } ?: return
         val dtype = orig.resolvedType
         val minW = FloorPlanCollision.minWidthFor(dtype)
         val minH = FloorPlanCollision.minHeightFor(dtype)
-        val maxW = FloorPlanCollision.maxWidthFor(dtype, current.canvasW)
-        val maxH = FloorPlanCollision.maxHeightFor(dtype, current.canvasH)
-        val obstacles = FloorPlanCollision.obstaclesForDecor(current, dtype, excludeDecorId = id)
+        val maxW = FloorPlanCollision.maxWidthFor(dtype, boundW)
+        val maxH = FloorPlanCollision.maxHeightFor(dtype, boundH)
+        val obstacles = FloorPlanCollision.obstaclesForDecor(expandedPlan, dtype, excludeDecorId = id)
 
         val resolved: FloorRect = if (isResizeAction) {
             if (dtype.isOverlayNonBlocking) {
                 val cw = desiredW.coerceIn(minW, maxW)
                 val ch = desiredH.coerceIn(minH, maxH)
                 FloorRect(
-                    x = desiredX.coerceIn(0f, (current.canvasW - cw).coerceAtLeast(0f)),
-                    y = desiredY.coerceIn(0f, (current.canvasH - ch).coerceAtLeast(0f)),
+                    x = desiredX.coerceIn(0f, (boundW - cw).coerceAtLeast(0f)),
+                    y = desiredY.coerceIn(0f, (boundH - ch).coerceAtLeast(0f)),
                     w = cw,
                     h = ch
                 )
@@ -194,8 +230,8 @@ fun FreeformFloorPlanCanvas(
                     minH = minH,
                     maxW = maxW,
                     maxH = maxH,
-                    canvasW = current.canvasW,
-                    canvasH = current.canvasH,
+                    canvasW = boundW,
+                    canvasH = boundH,
                     obstacles = obstacles,
                     gap = FloorPlanCollision.DECOR_GAP
                 )
@@ -205,8 +241,8 @@ fun FreeformFloorPlanCanvas(
             val ch = desiredH.coerceIn(minH, maxH)
             if (dtype.isOverlayNonBlocking) {
                 FloorRect(
-                    x = ZoneFloorPlan2D.snap(desiredX, snapToGrid).coerceIn(0f, (current.canvasW - cw).coerceAtLeast(0f)),
-                    y = ZoneFloorPlan2D.snap(desiredY, snapToGrid).coerceIn(0f, (current.canvasH - ch).coerceAtLeast(0f)),
+                    x = ZoneFloorPlan2D.snap(desiredX, snapToGrid).coerceIn(0f, (boundW - cw).coerceAtLeast(0f)),
+                    y = ZoneFloorPlan2D.snap(desiredY, snapToGrid).coerceIn(0f, (boundH - ch).coerceAtLeast(0f)),
                     w = cw,
                     h = ch
                 )
@@ -216,8 +252,8 @@ fun FreeformFloorPlanCanvas(
                     desiredY = desiredY,
                     w = cw,
                     h = ch,
-                    canvasW = current.canvasW,
-                    canvasH = current.canvasH,
+                    canvasW = boundW,
+                    canvasH = boundH,
                     obstacles = obstacles,
                     gap = FloorPlanCollision.DECOR_GAP,
                     snapEnabled = snapToGrid
@@ -230,7 +266,7 @@ fun FreeformFloorPlanCanvas(
             }
         }
 
-        val updated = current.decors.map { d ->
+        val updated = expandedPlan.decors.map { d ->
             if (d.id == id) {
                 d.copy(
                     x = resolved.x,
@@ -238,27 +274,29 @@ fun FreeformFloorPlanCanvas(
                     w = resolved.w,
                     h = resolved.h,
                     rotationDeg = newRotation ?: d.rotationDeg,
-                    label = newLabel ?: d.label
+                    label = newLabel ?: d.label,
+                    style = newStyle ?: d.style
                 )
             } else d
         }
-        onPlanChange(current.copy(decors = updated))
+        onPlanChange(expandedPlan.copy(decors = updated))
     }
 
-    /** Kéo dài 1 chạm theo trục ngang hoặc dọc — tự dừng sát vật cản gần nhất hoặc hết khung. */
+    /** Kéo dài 1 chạm theo trục ngang hoặc dọc — chạy hết toàn bộ diện tích mặt bằng hoặc dừng sát vật cản gần nhất. */
     fun stretchLinearDecor(decor: FloorPlanDecorItem, horizontal: Boolean) {
         val current = latestPlan
+        val (boundW, boundH) = effectivePlanBounds(current)
+        val expandedPlan = current.copy(canvasW = boundW, canvasH = boundH)
         val dtype = decor.resolvedType
-        val obstacles = FloorPlanCollision.obstaclesForDecor(current, dtype, excludeDecorId = decor.id)
+        val obstacles = FloorPlanCollision.obstaclesForDecor(expandedPlan, dtype, excludeDecorId = decor.id)
         val gap = FloorPlanCollision.DECOR_GAP
 
         if (horizontal) {
-            val thickness = minOf(decor.h, if (dtype == FloorDecorType.WALKWAY) 60f else 48f)
+            val thickness = minOf(decor.h, if (dtype == FloorDecorType.WALKWAY || dtype == FloorDecorType.PLANTER_ROW) 60f else 48f)
                 .coerceAtLeast(FloorPlanCollision.minHeightFor(dtype))
-            val cy = decor.y.coerceIn(0f, (current.canvasH - thickness).coerceAtLeast(0f))
-            // Tìm biên trái gần nhất & biên phải gần nhất trong dải Y [cy, cy + thickness]
+            val cy = decor.y.coerceIn(0f, (boundH - thickness).coerceAtLeast(0f))
             var leftBound = 0f
-            var rightBound = current.canvasW
+            var rightBound = boundW
             obstacles.forEach { ob ->
                 val yOverlap = cy < ob.bottom + gap && cy + thickness + gap > ob.y
                 if (yOverlap) {
@@ -269,11 +307,11 @@ fun FreeformFloorPlanCanvas(
             val newW = (rightBound - leftBound).coerceAtLeast(FloorPlanCollision.minWidthFor(dtype))
             applyDecorRectSafe(decor.id, leftBound, cy, newW, thickness, isResizeAction = true, newRotation = 0)
         } else {
-            val thickness = minOf(decor.w, if (dtype == FloorDecorType.WALKWAY) 60f else 48f)
+            val thickness = minOf(decor.w, if (dtype == FloorDecorType.WALKWAY || dtype == FloorDecorType.PLANTER_ROW) 60f else 48f)
                 .coerceAtLeast(FloorPlanCollision.minWidthFor(dtype))
-            val cx = decor.x.coerceIn(0f, (current.canvasW - thickness).coerceAtLeast(0f))
+            val cx = decor.x.coerceIn(0f, (boundW - thickness).coerceAtLeast(0f))
             var topBound = 0f
-            var bottomBound = current.canvasH
+            var bottomBound = boundH
             obstacles.forEach { ob ->
                 val xOverlap = cx < ob.right + gap && cx + thickness + gap > ob.x
                 if (xOverlap) {
@@ -286,24 +324,47 @@ fun FreeformFloorPlanCanvas(
         }
     }
 
+    fun selectTreeStyle(style: FloorTreeStyle) {
+        activeTreeStyle = style
+        val sel = selectedDecor
+        if (sel != null && (sel.resolvedType == FloorDecorType.TREE || sel.resolvedType == FloorDecorType.PLANTER_ROW)) {
+            applyDecorRectSafe(
+                id = sel.id,
+                desiredX = sel.x,
+                desiredY = sel.y,
+                desiredW = sel.w,
+                desiredH = sel.h,
+                isResizeAction = true,
+                newStyle = style.code
+            )
+        }
+    }
+
     fun addDecor(type: FloorDecorType, label: String = "") {
         val current = latestPlan
-        val rawItem = FloorPlanDecorItem.create(type, label)
-        val cx = (current.canvasW - rawItem.w) / 2f + ((current.decors.size % 4) * 20f)
-        val cy = (current.canvasH - rawItem.h) / 2f + ((current.decors.size % 3) * 20f)
+        val (boundW, boundH) = effectivePlanBounds(current)
+        val expandedPlan = if (boundW > current.canvasW || boundH > current.canvasH) {
+            current.copy(canvasW = boundW, canvasH = boundH)
+        } else current
+        val initialStyle = if (type == FloorDecorType.TREE || type == FloorDecorType.PLANTER_ROW) {
+            activeTreeStyle.code
+        } else ""
+        val rawItem = FloorPlanDecorItem.create(type, label, style = initialStyle)
+        val cx = (boundW - rawItem.w) / 2f + ((expandedPlan.decors.size % 5) * 20f)
+        val cy = (boundH - rawItem.h) / 2f + ((expandedPlan.decors.size % 3) * 20f)
 
         val resolved = if (type.isOverlayNonBlocking) {
-            ZoneFloorPlan2D.snap(cx, snapToGrid).coerceIn(0f, (current.canvasW - rawItem.w).coerceAtLeast(0f)) to
-                ZoneFloorPlan2D.snap(cy, snapToGrid).coerceIn(0f, (current.canvasH - rawItem.h).coerceAtLeast(0f))
+            ZoneFloorPlan2D.snap(cx, snapToGrid).coerceIn(0f, (boundW - rawItem.w).coerceAtLeast(0f)) to
+                ZoneFloorPlan2D.snap(cy, snapToGrid).coerceIn(0f, (boundH - rawItem.h).coerceAtLeast(0f))
         } else {
-            val obstacles = FloorPlanCollision.obstaclesForDecor(current, type, excludeDecorId = rawItem.id)
+            val obstacles = FloorPlanCollision.obstaclesForDecor(expandedPlan, type, excludeDecorId = rawItem.id)
             FloorPlanCollision.findNearestFreePosition(
                 desiredX = cx,
                 desiredY = cy,
                 w = rawItem.w,
                 h = rawItem.h,
-                canvasW = current.canvasW,
-                canvasH = current.canvasH,
+                canvasW = boundW,
+                canvasH = boundH,
                 obstacles = obstacles,
                 gap = FloorPlanCollision.DECOR_GAP,
                 snapEnabled = snapToGrid
@@ -315,17 +376,17 @@ fun FreeformFloorPlanCanvas(
             return
         }
         val placed = rawItem.copy(x = resolved.first, y = resolved.second)
-        onPlanChange(current.copy(decors = current.decors + placed))
+        onPlanChange(expandedPlan.copy(decors = expandedPlan.decors + placed))
         selectedDecorId = placed.id
         selectedTableId = null
     }
 
     val canvasBg = if (isDark) Color(0xFF1A2027) else Color(0xFFF5F3EC)
-    val gridLineColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF78716C).copy(alpha = 0.14f)
+    val gridLineColor = if (isDark) Color.White.copy(alpha = 0.07f) else Color(0xFF78716C).copy(alpha = 0.14f)
     val borderCol = if (isDesignMode) PosColors.Blue.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
 
     Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // 1. Thanh công cụ gọn trên đầu mặt bằng
+        // 1. Thanh công cụ thiết kế mặt bằng (icon trên nút khớp y chang hình vẽ thực tế trên sơ đồ)
         if (isDesignMode) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -352,9 +413,13 @@ fun FreeformFloorPlanCanvas(
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(dType.icon, fontSize = 12.sp)
+                                DecorToolbarMiniature(
+                                    type = dType,
+                                    treeStyle = activeTreeStyle,
+                                    isDark = isDark
+                                )
                                 Text(
                                     text = "+ ${dType.shortLabel}",
                                     fontSize = 11.sp,
@@ -363,6 +428,82 @@ fun FreeformFloorPlanCanvas(
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+                        }
+
+                        // Ngay cạnh nút "+ Dải cây": Nút chọn nhanh mẫu icon cây áp dụng chung cho Cây & Dải cây
+                        if (dType == FloorDecorType.PLANTER_ROW) {
+                            Box {
+                                Surface(
+                                    onClick = { showTreeStyleMenu = true },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PosColors.Emerald.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, PosColors.Emerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        FloorTreePreviewBox(style = activeTreeStyle, size = 17.dp)
+                                        Text(
+                                            text = "Mẫu cây",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PosColors.EmeraldDark,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            contentDescription = "Chọn mẫu cây",
+                                            tint = PosColors.EmeraldDark,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = showTreeStyleMenu,
+                                    onDismissRequest = { showTreeStyleMenu = false }
+                                ) {
+                                    FloorTreeStyle.entries.forEach { st ->
+                                        val isCurrent = st == activeTreeStyle
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    FloorTreePreviewBox(style = st, size = 24.dp)
+                                                    Text(
+                                                        text = st.label,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (isCurrent) PosColors.EmeraldDark else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    if (isCurrent) {
+                                                        Icon(
+                                                            Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = PosColors.Emerald,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                selectTreeStyle(st)
+                                                showTreeStyleMenu = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -395,7 +536,9 @@ fun FreeformFloorPlanCanvas(
 
                     Surface(
                         onClick = {
-                            onPlanChange(FloorPlanCollision.separateAllOverlaps(latestPlan, snapToGrid))
+                            val (bw, bh) = effectivePlanBounds()
+                            val expanded = latestPlan.copy(canvasW = bw, canvasH = bh)
+                            onPlanChange(FloorPlanCollision.separateAllOverlaps(expanded, snapToGrid))
                             onShowFlash("ĐÃ TÁCH ĐÈ", "Đã tự động tách các bàn và vật cản không đè lên nhau.")
                         },
                         shape = RoundedCornerShape(8.dp),
@@ -409,10 +552,7 @@ fun FreeformFloorPlanCanvas(
                     }
 
                     Surface(
-                        onClick = {
-                            onPlanChange(ZoneFloorPlan2D.mergeWithTables(plan.zoneKey, tables, plan, forceAutoArrange = true))
-                            onShowFlash("ĐÃ XẾP GỌN", "Đã xếp lại bàn gọn gàng quanh cây xanh, hàng rào và lối đi.")
-                        },
+                        onClick = { showConfirmAutoArrangeDialog = true },
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -425,10 +565,7 @@ fun FreeformFloorPlanCanvas(
 
                     if (plan.decors.isNotEmpty()) {
                         Surface(
-                            onClick = {
-                                onPlanChange(plan.copy(decors = emptyList()))
-                                selectedDecorId = null
-                            },
+                            onClick = { showConfirmClearDecorsDialog = true },
                             shape = RoundedCornerShape(8.dp),
                             color = PosColors.RoseBg,
                             border = BorderStroke(1.dp, PosColors.Rose.copy(alpha = 0.4f)),
@@ -478,7 +615,7 @@ fun FreeformFloorPlanCanvas(
             }
         }
 
-        // 2. Thanh chỉnh nhanh phần tử đang chọn (bổ sung nút kéo dài 1 chạm cho lối đi, hàng rào, vách, dải cây)
+        // 2. Thanh chỉnh nhanh phần tử đang chọn
         if (isDesignMode && selectedTablePos != null) {
             val selSan = tableMap[selectedTablePos.idBan]
             Surface(
@@ -550,6 +687,10 @@ fun FreeformFloorPlanCanvas(
             }
         } else if (isDesignMode && selectedDecor != null) {
             val dType = selectedDecor.resolvedType
+            val isTreeOrRow = dType == FloorDecorType.TREE || dType == FloorDecorType.PLANTER_ROW
+            val approxTreeCount = if (dType == FloorDecorType.PLANTER_ROW) {
+                computePlanterTreeCount(selectedDecor.w, selectedDecor.h)
+            } else 1
             Surface(
                 shape = RoundedCornerShape(9.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -561,21 +702,59 @@ fun FreeformFloorPlanCanvas(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    DecorToolbarMiniature(
+                        type = dType,
+                        treeStyle = selectedDecor.resolvedTreeStyle,
+                        isDark = isDark
+                    )
                     Text(
-                        text = "${dType.icon} ${selectedDecor.label.ifBlank { dType.shortLabel }}",
+                        text = buildString {
+                            append(selectedDecor.label.ifBlank { dType.shortLabel })
+                            if (dType == FloorDecorType.PLANTER_ROW) append(" ($approxTreeCount cây)")
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = PosColors.EmeraldDark,
                         maxLines = 1,
                         softWrap = false
                     )
-                    Text(
-                        text = "Kéo chấm xanh để co giãn",
-                        fontSize = 10.5.sp,
-                        color = PosColors.TextMuted,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+
+                    // Dải chọn nhanh mẫu icon cây ngay trên thanh thuộc tính khi đang chọn Cây hoặc Dải cây
+                    if (isTreeOrRow) {
+                        VerticalDivider(modifier = Modifier.height(16.dp))
+                        FloorTreeStyle.entries.forEach { st ->
+                            val isSelectedStyle = selectedDecor.resolvedTreeStyle == st
+                            Surface(
+                                onClick = { selectTreeStyle(st) },
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (isSelectedStyle) PosColors.Emerald.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    width = if (isSelectedStyle) 1.5.dp else 1.dp,
+                                    color = if (isSelectedStyle) PosColors.Emerald else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    FloorTreePreviewBox(style = st, size = 17.dp)
+                                    if (isSelectedStyle) {
+                                        Text(
+                                            text = st.label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = PosColors.EmeraldDark,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (dType.isStretchableLinear) {
                         VerticalDivider(modifier = Modifier.height(16.dp))
                         MiniActionChip("↔ Dài ngang", PosColors.Blue) { stretchLinearDecor(selectedDecor, horizontal = true) }
@@ -596,25 +775,28 @@ fun FreeformFloorPlanCanvas(
                     }
                     MiniActionChip("Nhân bản", PosColors.Emerald) {
                         val current = latestPlan
+                        val (boundW, boundH) = effectivePlanBounds(current)
+                        val expandedPlan = current.copy(canvasW = boundW, canvasH = boundH)
                         val copy = FloorPlanDecorItem.create(
                             dType,
                             selectedDecor.label,
                             x = selectedDecor.x + 24f,
-                            y = selectedDecor.y + 24f
+                            y = selectedDecor.y + 24f,
+                            style = selectedDecor.style
                         ).copy(w = selectedDecor.w, h = selectedDecor.h, rotationDeg = selectedDecor.rotationDeg)
-                        val obs = FloorPlanCollision.obstaclesForDecor(current, dType, excludeDecorId = copy.id)
+                        val obs = FloorPlanCollision.obstaclesForDecor(expandedPlan, dType, excludeDecorId = copy.id)
                         val free = if (dType.isOverlayNonBlocking) {
-                            copy.x.coerceIn(0f, (current.canvasW - copy.w).coerceAtLeast(0f)) to
-                                copy.y.coerceIn(0f, (current.canvasH - copy.h).coerceAtLeast(0f))
+                            copy.x.coerceIn(0f, (boundW - copy.w).coerceAtLeast(0f)) to
+                                copy.y.coerceIn(0f, (boundH - copy.h).coerceAtLeast(0f))
                         } else {
                             FloorPlanCollision.findNearestFreePosition(
-                                copy.x, copy.y, copy.w, copy.h, current.canvasW, current.canvasH,
+                                copy.x, copy.y, copy.w, copy.h, boundW, boundH,
                                 obstacles = obs, gap = FloorPlanCollision.DECOR_GAP, snapEnabled = snapToGrid
                             )
                         }
                         if (free != null) {
                             val placed = copy.copy(x = free.first, y = free.second)
-                            onPlanChange(current.copy(decors = current.decors + placed))
+                            onPlanChange(expandedPlan.copy(decors = expandedPlan.decors + placed))
                             selectedDecorId = placed.id
                         } else {
                             onShowFlash("CHẬT CHỖ", "Không tìm thấy chỗ trống để nhân bản!")
@@ -628,7 +810,7 @@ fun FreeformFloorPlanCanvas(
             }
         }
 
-        // 3. Khung Canvas mặt bằng 2D có cuộn ngang/dọc & tay kéo cạnh co giãn trực tiếp
+        // 3. Khung Canvas mặt bằng 2D phủ kín 100% khung nhìn (không để lề trống dư thừa 2 bên)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -638,25 +820,89 @@ fun FreeformFloorPlanCanvas(
                 .background(canvasBg)
         ) {
             val density = LocalDensity.current
-            val baseScale = if (maxWidth > 0.dp && maxHeight > 0.dp) {
-                val fitW = (maxWidth.value / plan.canvasW)
-                val fitH = (maxHeight.value / plan.canvasH)
+            val viewportWDp = maxWidth.value
+            val viewportHDp = maxHeight.value
+
+            val itemsMaxRight = remember(plan.tables, plan.decors) {
+                maxOf(
+                    plan.tables.maxOfOrNull { it.x + it.w + 16f } ?: 0f,
+                    plan.decors.maxOfOrNull { it.x + it.w + 16f } ?: 0f
+                )
+            }
+            val itemsMaxBottom = remember(plan.tables, plan.decors) {
+                maxOf(
+                    plan.tables.maxOfOrNull { it.y + it.h + 16f } ?: 0f,
+                    plan.decors.maxOfOrNull { it.y + it.h + 16f } ?: 0f
+                )
+            }
+
+            val minLogicalW = maxOf(ZoneFloorPlan2D.DEFAULT_CANVAS_W, plan.canvasW, itemsMaxRight)
+            val minLogicalH = maxOf(ZoneFloorPlan2D.DEFAULT_CANVAS_H, plan.canvasH, itemsMaxBottom)
+
+            val baseScale = if (viewportWDp > 0f && viewportHDp > 0f) {
+                val fitW = viewportWDp / minLogicalW
+                val fitH = viewportHDp / minLogicalH
                 maxOf(minOf(fitW, fitH), 0.72f)
             } else 1f
+
+            // Mở rộng không gian tọa độ lưới để phủ khít 100% chiều ngang & chiều dọc khung nhìn (giữ tỉ lệ 1:1 không méo hình)
+            val activeCanvasW = if (viewportWDp > 0f) maxOf(minLogicalW, viewportWDp / baseScale) else minLogicalW
+            val activeCanvasH = if (viewportHDp > 0f) maxOf(minLogicalH, viewportHDp / baseScale) else minLogicalH
+
+            SideEffect {
+                liveCanvasW = activeCanvasW
+                liveCanvasH = activeCanvasH
+            }
+
+            // Tự động nâng cấp sơ đồ cũ (1000x680) lên full diện tích khung nhìn hiện tại, giữ bố cục cũ cân giữa tự nhiên
+            val targetGridWKey = (activeCanvasW / ZoneFloorPlan2D.SNAP_GRID).roundToInt()
+            val targetGridHKey = (activeCanvasH / ZoneFloorPlan2D.SNAP_GRID).roundToInt()
+            LaunchedEffect(plan.zoneKey, targetGridWKey, targetGridHKey) {
+                val cur = latestPlan
+                val needExpandW = activeCanvasW > cur.canvasW + 24f
+                val needExpandH = activeCanvasH > cur.canvasH + 24f
+                if (needExpandW || needExpandH) {
+                    val newW = maxOf(cur.canvasW, activeCanvasW)
+                    val newH = maxOf(cur.canvasH, activeCanvasH)
+                    val allInsideLegacyBounds = cur.tables.all { it.x + it.w <= cur.canvasW + 12f } &&
+                        cur.decors.all { it.x + it.w <= cur.canvasW + 12f }
+                    val shiftX = if (needExpandW && cur.canvasW <= ZoneFloorPlan2D.DEFAULT_CANVAS_W + 24f && allInsideLegacyBounds) {
+                        ZoneFloorPlan2D.snap((newW - cur.canvasW) / 2f, true)
+                    } else 0f
+
+                    val shiftedTables = if (shiftX > 0f) {
+                        cur.tables.map { t -> t.copy(x = (t.x + shiftX).coerceIn(0f, (newW - t.w).coerceAtLeast(0f))) }
+                    } else cur.tables
+                    val shiftedDecors = if (shiftX > 0f) {
+                        cur.decors.map { d -> d.copy(x = (d.x + shiftX).coerceIn(0f, (newW - d.w).coerceAtLeast(0f))) }
+                    } else cur.decors
+
+                    onPlanChange(
+                        cur.copy(
+                            canvasW = newW,
+                            canvasH = newH,
+                            tables = shiftedTables,
+                            decors = shiftedDecors
+                        )
+                    )
+                }
+            }
+
             val effectiveScale = (baseScale * zoomFactor).coerceIn(0.65f, 2.2f)
-            val boardWidthDp = (plan.canvasW * effectiveScale).dp
-            val boardHeightDp = (plan.canvasH * effectiveScale).dp
+            val boardWidthDp = maxOf(maxWidth, (activeCanvasW * effectiveScale).dp)
+            val boardHeightDp = maxOf(maxHeight, (activeCanvasH * effectiveScale).dp)
             val scalePxPerUnit = with(density) { effectiveScale.dp.toPx() }
 
             val hScroll = rememberScrollState()
             val vScroll = rememberScrollState()
+            val allowScroll = (!isDesignMode && (boardWidthDp > maxWidth + 2.dp || boardHeightDp > maxHeight + 2.dp)) || zoomFactor > 1.02f
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .horizontalScroll(hScroll, enabled = !isDesignMode || zoomFactor > 1.05f)
-                    .verticalScroll(vScroll, enabled = !isDesignMode || zoomFactor > 1.05f),
-                contentAlignment = Alignment.TopCenter
+                    .horizontalScroll(hScroll, enabled = allowScroll)
+                    .verticalScroll(vScroll, enabled = allowScroll),
+                contentAlignment = Alignment.TopStart
             ) {
                 Box(
                     modifier = Modifier
@@ -670,24 +916,26 @@ fun FreeformFloorPlanCanvas(
                             }
                         }
                 ) {
-                    // Nền lưới mặt bằng nhẹ nhàng khi Sửa sơ đồ
+                    // Nền lưới mặt bằng phủ kín 100% khung từ mép trái tới mép phải
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         if (isDesignMode) {
                             val step = ZoneFloorPlan2D.SNAP_GRID * scalePxPerUnit
-                            var gx = step
-                            while (gx < size.width) {
-                                drawLine(gridLineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
-                                gx += step
-                            }
-                            var gy = step
-                            while (gy < size.height) {
-                                drawLine(gridLineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-                                gy += step
+                            if (step >= 4f) {
+                                var gx = step
+                                while (gx < size.width) {
+                                    drawLine(gridLineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                                    gx += step
+                                }
+                                var gy = step
+                                while (gy < size.height) {
+                                    drawLine(gridLineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+                                    gy += step
+                                }
                             }
                         }
                     }
 
-                    // Lớp 1: Vật trang trí / lối đi / cây xanh / hàng rào
+                    // Lớp 1: Vật trang trí / lối đi / cây xanh / dải cây / hàng rào
                     plan.decors.forEach { decor ->
                         key(decor.id) {
                             val dType = decor.resolvedType
@@ -737,8 +985,9 @@ fun FreeformFloorPlanCanvas(
                                                             onDrag = { change, amount ->
                                                                 change.consume()
                                                                 accDelta += amount
-                                                                val nx = (startRect.x + accDelta.x / scalePxPerUnit).coerceIn(0f, (latestPlan.canvasW - startRect.w).coerceAtLeast(0f))
-                                                                val ny = (startRect.y + accDelta.y / scalePxPerUnit).coerceIn(0f, (latestPlan.canvasH - startRect.h).coerceAtLeast(0f))
+                                                                val (bw, bh) = effectivePlanBounds()
+                                                                val nx = (startRect.x + accDelta.x / scalePxPerUnit).coerceIn(0f, (bw - startRect.w).coerceAtLeast(0f))
+                                                                val ny = (startRect.y + accDelta.y / scalePxPerUnit).coerceIn(0f, (bh - startRect.h).coerceAtLeast(0f))
                                                                 val trial = FloorRect(nx, ny, startRect.w, startRect.h)
                                                                 previewRect = trial
                                                                 isCollidingNow = !dType.isOverlayNonBlocking && FloorPlanCollision.hasCollision(trial, obstacles, FloorPlanCollision.DECOR_GAP)
@@ -770,10 +1019,11 @@ fun FreeformFloorPlanCanvas(
                                 if (isSelected) {
                                     val minW = FloorPlanCollision.minWidthFor(dType)
                                     val minH = FloorPlanCollision.minHeightFor(dType)
-                                    val maxW = FloorPlanCollision.maxWidthFor(dType, plan.canvasW)
-                                    val maxH = FloorPlanCollision.maxHeightFor(dType, plan.canvasH)
 
                                     fun commitResizeEdge(edge: ResizeEdge, dxUnits: Float, dyUnits: Float, startR: FloorRect): FloorRect {
+                                        val (bw, bh) = effectivePlanBounds()
+                                        val maxW = FloorPlanCollision.maxWidthFor(dType, bw)
+                                        val maxH = FloorPlanCollision.maxHeightFor(dType, bh)
                                         val raw = when (edge) {
                                             ResizeEdge.RIGHT -> FloorRect(startR.x, startR.y, ZoneFloorPlan2D.snap(startR.w + dxUnits, snapToGrid), startR.h)
                                             ResizeEdge.LEFT -> {
@@ -792,8 +1042,8 @@ fun FreeformFloorPlanCanvas(
                                             val cw = raw.w.coerceIn(minW, maxW)
                                             val ch = raw.h.coerceIn(minH, maxH)
                                             FloorRect(
-                                                raw.x.coerceIn(0f, (latestPlan.canvasW - cw).coerceAtLeast(0f)),
-                                                raw.y.coerceIn(0f, (latestPlan.canvasH - ch).coerceAtLeast(0f)),
+                                                raw.x.coerceIn(0f, (bw - cw).coerceAtLeast(0f)),
+                                                raw.y.coerceIn(0f, (bh - ch).coerceAtLeast(0f)),
                                                 cw, ch
                                             )
                                         } else {
@@ -804,8 +1054,8 @@ fun FreeformFloorPlanCanvas(
                                                 minH = minH,
                                                 maxW = maxW,
                                                 maxH = maxH,
-                                                canvasW = latestPlan.canvasW,
-                                                canvasH = latestPlan.canvasH,
+                                                canvasW = bw,
+                                                canvasH = bh,
                                                 obstacles = obstacles,
                                                 gap = FloorPlanCollision.DECOR_GAP
                                             )
@@ -821,10 +1071,7 @@ fun FreeformFloorPlanCanvas(
                                             val d = latestPlan.decors.firstOrNull { it.id == decor.id } ?: decor
                                             FloorRect(d.x, d.y, d.w, d.h)
                                         },
-                                        onUpdate = { s, dx, dy ->
-                                            val next = commitResizeEdge(ResizeEdge.RIGHT, dx, dy, s)
-                                            previewRect = next
-                                        },
+                                        onUpdate = { s, dx, dy -> previewRect = commitResizeEdge(ResizeEdge.RIGHT, dx, dy, s) },
                                         onFinish = {
                                             val f = previewRect
                                             previewRect = null
@@ -947,8 +1194,9 @@ fun FreeformFloorPlanCanvas(
                                                         onDrag = { change, amount ->
                                                             change.consume()
                                                             accDelta += amount
-                                                            val nx = (startRect.x + accDelta.x / scalePxPerUnit).coerceIn(0f, (latestPlan.canvasW - startRect.w).coerceAtLeast(0f))
-                                                            val ny = (startRect.y + accDelta.y / scalePxPerUnit).coerceIn(0f, (latestPlan.canvasH - startRect.h).coerceAtLeast(0f))
+                                                            val (bw, bh) = effectivePlanBounds()
+                                                            val nx = (startRect.x + accDelta.x / scalePxPerUnit).coerceIn(0f, (bw - startRect.w).coerceAtLeast(0f))
+                                                            val ny = (startRect.y + accDelta.y / scalePxPerUnit).coerceIn(0f, (bh - startRect.h).coerceAtLeast(0f))
                                                             val trial = FloorRect(nx, ny, startRect.w, startRect.h)
                                                             previewRect = trial
                                                             isCollidingNow = FloorPlanCollision.hasCollision(trial, obstacles, FloorPlanCollision.TABLE_GAP)
@@ -992,6 +1240,7 @@ fun FreeformFloorPlanCanvas(
                                             FloorRect(cur.x, cur.y, cur.w, cur.h)
                                         },
                                         onUpdate = { s, dx, dy ->
+                                            val (bw, bh) = effectivePlanBounds()
                                             val raw = FloorRect(
                                                 s.x, s.y,
                                                 ZoneFloorPlan2D.snap(s.w + dx, snapToGrid),
@@ -1002,10 +1251,10 @@ fun FreeformFloorPlanCanvas(
                                                 candidate = raw,
                                                 minW = 58f,
                                                 minH = 52f,
-                                                maxW = 320f,
-                                                maxH = 240f,
-                                                canvasW = latestPlan.canvasW,
-                                                canvasH = latestPlan.canvasH,
+                                                maxW = 340f,
+                                                maxH = 260f,
+                                                canvasW = bw,
+                                                canvasH = bh,
                                                 obstacles = obstacles,
                                                 gap = FloorPlanCollision.TABLE_GAP
                                             )
@@ -1023,6 +1272,71 @@ fun FreeformFloorPlanCanvas(
                 }
             }
         }
+    }
+
+    if (showConfirmAutoArrangeDialog) {
+        val unitLower = ThemePreferences.tenDonViThuong
+        val tableCount = tables.size
+        val decorCount = plan.decors.size
+        PosConfirmDialog(
+            title = "Xác nhận xếp gọn sơ đồ?",
+            subtitle = "Thay đổi bố cục toàn bộ $tableCount $unitLower hiện có",
+            message = "Hệ thống sẽ tự động sắp xếp lại vị trí tất cả $unitLower theo hàng lưới đều nhau trải kín mặt bằng hiện tại.",
+            icon = Icons.Default.GridView,
+            confirmIcon = Icons.Default.Check,
+            accentColor = PosColors.Orange,
+            highlights = buildList {
+                add("Vị trí thủ công của $tableCount $unitLower bạn đã sắp trước đó sẽ được đặt lại từ đầu.")
+                if (decorCount > 0) {
+                    add("Giữ nguyên $decorCount vật cảnh (cây xanh, dải cây, hàng rào, lối đi...) và tự động tránh chồng đè.")
+                }
+                add("Bố cục mới chỉ được lưu cố định sau khi bạn bấm nút \"Lưu sơ đồ\".")
+            },
+            dismissText = "Giữ bố cục cũ",
+            confirmText = "Xếp gọn ngay",
+            onDismiss = { showConfirmAutoArrangeDialog = false },
+            onConfirm = {
+                showConfirmAutoArrangeDialog = false
+                selectedTableId = null
+                val (bw, bh) = effectivePlanBounds()
+                onPlanChange(
+                    ZoneFloorPlan2D.mergeWithTables(
+                        zoneKey = plan.zoneKey,
+                        currentTables = tables,
+                        saved = plan,
+                        forceAutoArrange = true,
+                        targetCanvasW = bw,
+                        targetCanvasH = bh
+                    )
+                )
+                onShowFlash("ĐÃ XẾP GỌN", "Đã xếp lại $tableCount $unitLower trải đều toàn bộ diện tích mặt bằng.")
+            }
+        )
+    }
+
+    if (showConfirmClearDecorsDialog) {
+        val decorCount = plan.decors.size
+        PosConfirmDialog(
+            title = "Xóa toàn bộ cảnh trang trí?",
+            subtitle = "Gỡ bỏ $decorCount vật cảnh trên mặt bằng",
+            message = "Tất cả cây xanh, dải cây, hàng rào, vách tường, lối đi, dù che và nhãn khu vực trên sơ đồ hiện tại sẽ bị xóa khỏi mặt bằng.",
+            icon = Icons.Default.DeleteOutline,
+            confirmIcon = Icons.Default.DeleteOutline,
+            accentColor = PosColors.Rose,
+            highlights = listOf(
+                "Vị trí toàn bộ ${tables.size} ${ThemePreferences.tenDonViThuong} vẫn được giữ nguyên.",
+                "Chỉ ghi nhận cố định sau khi bạn bấm \"Lưu sơ đồ\"."
+            ),
+            dismissText = "Quay lại",
+            confirmText = "Xóa $decorCount cảnh",
+            onDismiss = { showConfirmClearDecorsDialog = false },
+            onConfirm = {
+                showConfirmClearDecorsDialog = false
+                onPlanChange(plan.copy(decors = emptyList()))
+                selectedDecorId = null
+                onShowFlash("ĐÃ XÓA CẢNH", "Đã gỡ toàn bộ $decorCount vật cảnh khỏi mặt bằng.")
+            }
+        )
     }
 
     if (showAddLabelDialog || editingDecorLabelItem != null) {
@@ -1067,6 +1381,353 @@ fun FreeformFloorPlanCanvas(
                 }) { Text("Hủy", maxLines = 1, softWrap = false) }
             }
         )
+    }
+}
+
+// =============================================================================
+// BỘ VẼ ĐỒNG BỘ 100% ICON CÂY & MINIATURE TRÊN THANH CÔNG CỤ VÀ MẶT BẰNG 2D
+// =============================================================================
+
+@Composable
+private fun FloorTreePreviewBox(
+    style: FloorTreeStyle,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val unit = minOf(this.size.width, this.size.height) * 0.94f
+        drawFloorTreeIcon(style, Offset(this.size.width / 2f, this.size.height / 2f), unit, drawGroundShadow = false)
+    }
+}
+
+@Composable
+private fun DecorToolbarMiniature(
+    type: FloorDecorType,
+    treeStyle: FloorTreeStyle,
+    isDark: Boolean
+) {
+    when (type) {
+        FloorDecorType.TREE -> {
+            FloorTreePreviewBox(style = treeStyle, size = 18.dp)
+        }
+        FloorDecorType.PLANTER_ROW -> {
+            // Hiển thị dải 3 cây thu nhỏ từ chính mẫu cây đang chọn
+            Canvas(modifier = Modifier.size(width = 28.dp, height = 18.dp)) {
+                drawDecorGraphic(
+                    type = FloorDecorType.PLANTER_ROW,
+                    treeStyle = treeStyle,
+                    isSelected = false,
+                    isColliding = false,
+                    isDark = isDark
+                )
+            }
+        }
+        FloorDecorType.FENCE, FloorDecorType.WALL, FloorDecorType.WALKWAY -> {
+            Canvas(modifier = Modifier.size(width = 24.dp, height = 14.dp)) {
+                drawDecorGraphic(
+                    type = type,
+                    treeStyle = treeStyle,
+                    isSelected = false,
+                    isColliding = false,
+                    isDark = isDark
+                )
+            }
+        }
+        FloorDecorType.UMBRELLA, FloorDecorType.POND -> {
+            Canvas(modifier = Modifier.size(18.dp)) {
+                drawDecorGraphic(
+                    type = type,
+                    treeStyle = treeStyle,
+                    isSelected = false,
+                    isColliding = false,
+                    isDark = isDark
+                )
+            }
+        }
+        else -> {
+            Text(type.icon, fontSize = 12.sp)
+        }
+    }
+}
+
+private fun computePlanterTreeCount(w: Float, h: Float): Int {
+    val major = maxOf(w, h)
+    val minor = minOf(w, h).coerceAtLeast(18f)
+    val rowCount = if (minor >= 92f) (minor / 44f).roundToInt().coerceIn(1, 3) else 1
+    val laneThickness = minor / rowCount
+    val treeSize = (laneThickness * 0.92f).coerceIn(16f, 68f)
+    val idealStep = (treeSize * 0.74f).coerceAtLeast(13f)
+    val countAlong = maxOf(1, (major / idealStep).roundToInt())
+    return countAlong * rowCount
+}
+
+/**
+ * Vẽ 1 gốc cây cảnh chân thật dùng chung cho cả:
+ *  1) Nút chọn trên thanh công cụ (`+ Cây`, `+ Dải cây`, `Mẫu cây`)
+ *  2) Cây đơn (`FloorDecorType.TREE`) trên mặt bằng
+ *  3) Từng cây trong chuỗi `n` cây của Dải cây (`FloorDecorType.PLANTER_ROW`)
+ */
+private fun DrawScope.drawFloorTreeIcon(
+    style: FloorTreeStyle,
+    center: Offset,
+    unitSize: Float,
+    drawGroundShadow: Boolean = true
+) {
+    val s = unitSize.coerceAtLeast(10f)
+    val cx = center.x
+    val cy = center.y
+    val half = s * 0.5f
+
+    if (drawGroundShadow) {
+        drawOval(
+            color = Color(0xFF0F172A).copy(alpha = 0.16f),
+            topLeft = Offset(cx - s * 0.34f, cy + half * 0.60f),
+            size = Size(s * 0.72f, s * 0.24f)
+        )
+    }
+
+    when (style) {
+        FloorTreeStyle.CANOPY -> {
+            // 🌳 Cây tán tròn xanh mướt + thân gỗ nâu loe gốc chân thật
+            val baseY = cy + half * 0.80f
+            val trunkTopY = cy + half * 0.05f
+            drawOval(
+                color = Color(0xFF15803D).copy(alpha = 0.55f),
+                topLeft = Offset(cx - s * 0.22f, baseY - s * 0.08f),
+                size = Size(s * 0.44f, s * 0.14f)
+            )
+            val trunk = Path().apply {
+                moveTo(cx - s * 0.11f, baseY)
+                quadraticTo(cx - s * 0.06f, (baseY + trunkTopY) * 0.5f, cx - s * 0.07f, trunkTopY)
+                lineTo(cx + s * 0.07f, trunkTopY)
+                quadraticTo(cx + s * 0.06f, (baseY + trunkTopY) * 0.5f, cx + s * 0.11f, baseY)
+                close()
+            }
+            drawPath(trunk, Color(0xFF78350F))
+            drawLine(
+                color = Color(0xFF92400E),
+                start = Offset(cx - s * 0.02f, baseY - s * 0.03f),
+                end = Offset(cx - s * 0.02f, trunkTopY + s * 0.04f),
+                strokeWidth = (s * 0.04f).coerceAtLeast(1f),
+                cap = StrokeCap.Round
+            )
+
+            // Lớp bóng tối dưới tán lá
+            drawCircle(Color(0xFF14532D), s * 0.24f, Offset(cx - s * 0.17f, cy + s * 0.02f))
+            drawCircle(Color(0xFF14532D), s * 0.24f, Offset(cx + s * 0.18f, cy + s * 0.02f))
+            drawCircle(Color(0xFF15803D), s * 0.28f, Offset(cx, cy + s * 0.01f))
+            // Lớp tán xanh chính căng tròn như icon 🌳
+            drawCircle(Color(0xFF16A34A), s * 0.23f, Offset(cx - s * 0.18f, cy - s * 0.08f))
+            drawCircle(Color(0xFF16A34A), s * 0.23f, Offset(cx + s * 0.17f, cy - s * 0.08f))
+            drawCircle(Color(0xFF22C55E), s * 0.27f, Offset(cx, cy - s * 0.17f))
+            drawCircle(Color(0xFF22C55E), s * 0.21f, Offset(cx - s * 0.09f, cy - s * 0.05f))
+            // Điểm sáng nắng trên đỉnh tán lá
+            drawCircle(Color(0xFF4ADE80), s * 0.15f, Offset(cx - s * 0.08f, cy - s * 0.22f))
+            drawCircle(Color(0xFF86EFAC).copy(alpha = 0.85f), s * 0.09f, Offset(cx - s * 0.13f, cy - s * 0.24f))
+        }
+
+        FloorTreeStyle.PINE -> {
+            // 🌲 Cây tùng / cây thông 3 tầng tán lá nhọn xếp lớp
+            val baseY = cy + half * 0.82f
+            drawRoundRect(
+                color = Color(0xFF78350F),
+                topLeft = Offset(cx - s * 0.08f, cy + half * 0.36f),
+                size = Size(s * 0.16f, s * 0.24f),
+                cornerRadius = CornerRadius(2f, 2f)
+            )
+            val tiers = listOf(
+                Triple(cy - half * 0.14f, cy + half * 0.46f, s * 0.40f) to Color(0xFF065F46),
+                Triple(cy - half * 0.48f, cy + half * 0.16f, s * 0.33f) to Color(0xFF059669),
+                Triple(cy - half * 0.84f, cy - half * 0.16f, s * 0.25f) to Color(0xFF10B981)
+            )
+            tiers.forEach { (geom, col) ->
+                val (topY, botY, halfW) = geom
+                val tierPath = Path().apply {
+                    moveTo(cx, topY)
+                    quadraticTo(cx + halfW * 0.55f, (topY + botY) * 0.52f, cx + halfW, botY)
+                    quadraticTo(cx, botY + s * 0.05f, cx - halfW, botY)
+                    quadraticTo(cx - halfW * 0.55f, (topY + botY) * 0.52f, cx, topY)
+                    close()
+                }
+                drawPath(tierPath, col)
+                val highlight = Path().apply {
+                    moveTo(cx, topY + s * 0.02f)
+                    lineTo(cx - halfW * 0.12f, botY - s * 0.02f)
+                    lineTo(cx - halfW * 0.82f, botY - s * 0.01f)
+                    close()
+                }
+                drawPath(highlight, Color(0xFF6EE7B7).copy(alpha = 0.30f))
+            }
+            drawOval(
+                color = Color(0xFF15803D).copy(alpha = 0.5f),
+                topLeft = Offset(cx - s * 0.18f, baseY - s * 0.06f),
+                size = Size(s * 0.36f, s * 0.10f)
+            )
+        }
+
+        FloorTreeStyle.PALM -> {
+            // 🌴 Cây dừa / cọ cảnh thân cong + tàu lá xòe nhiệt đới
+            val baseY = cy + half * 0.82f
+            val crownX = cx + s * 0.05f
+            val crownY = cy - half * 0.34f
+            val trunk = Path().apply {
+                moveTo(cx - s * 0.10f, baseY)
+                quadraticTo(cx - s * 0.12f, cy + s * 0.06f, crownX - s * 0.045f, crownY)
+                lineTo(crownX + s * 0.045f, crownY)
+                quadraticTo(cx - s * 0.01f, cy + s * 0.08f, cx + s * 0.09f, baseY)
+                close()
+            }
+            drawPath(trunk, Color(0xFF92400E))
+            // Các tàu lá cọ xòe sang 2 bên
+            val fronds = listOf(
+                Triple(-0.42f, -0.06f, Color(0xFF15803D)),
+                Triple(0.40f, -0.04f, Color(0xFF15803D)),
+                Triple(-0.38f, -0.28f, Color(0xFF16A34A)),
+                Triple(0.37f, -0.26f, Color(0xFF16A34A)),
+                Triple(-0.18f, -0.44f, Color(0xFF22C55E)),
+                Triple(0.20f, -0.42f, Color(0xFF4ADE80))
+            )
+            fronds.forEach { (dxFactor, dyFactor, col) ->
+                val endX = crownX + s * dxFactor
+                val endY = crownY + s * (dyFactor + 0.24f)
+                val ctrlX = crownX + s * dxFactor * 0.58f
+                val ctrlY = crownY + s * (dyFactor - 0.14f)
+                val leaf = Path().apply {
+                    moveTo(crownX, crownY)
+                    quadraticTo(ctrlX, ctrlY, endX, endY)
+                    quadraticTo(ctrlX, ctrlY + s * 0.11f, crownX, crownY + s * 0.04f)
+                    close()
+                }
+                drawPath(leaf, col)
+            }
+            drawCircle(Color(0xFF78350F), s * 0.055f, Offset(crownX - s * 0.04f, crownY + s * 0.05f))
+            drawCircle(Color(0xFF713F12), s * 0.050f, Offset(crownX + s * 0.04f, crownY + s * 0.06f))
+        }
+
+        FloorTreeStyle.POTTED -> {
+            // 🪴 Chậu cây cảnh đất nung + tán lá xanh tỏa đều
+            val potBotY = cy + half * 0.84f
+            val potTopY = cy + half * 0.24f
+            // Các phiến lá cảnh tỏa lên từ miệng chậu
+            val leaves = listOf(
+                Triple(-0.34f, -0.10f, Color(0xFF15803D)),
+                Triple(0.34f, -0.10f, Color(0xFF15803D)),
+                Triple(-0.26f, -0.42f, Color(0xFF16A34A)),
+                Triple(0.26f, -0.42f, Color(0xFF16A34A)),
+                Triple(0f, -0.56f, Color(0xFF22C55E)),
+                Triple(-0.12f, -0.32f, Color(0xFF4ADE80)),
+                Triple(0.13f, -0.30f, Color(0xFF4ADE80))
+            )
+            leaves.forEach { (dxF, dyF, col) ->
+                val tipX = cx + s * dxF
+                val tipY = potTopY + s * dyF
+                val leaf = Path().apply {
+                    moveTo(cx, potTopY + s * 0.02f)
+                    quadraticTo(cx + s * dxF * 0.95f, potTopY + s * dyF * 0.35f, tipX, tipY)
+                    quadraticTo(cx + s * dxF * 0.22f, potTopY + s * dyF * 0.85f, cx, potTopY + s * 0.02f)
+                    close()
+                }
+                drawPath(leaf, col)
+            }
+            // Thân chậu đất nung hình thang
+            val pot = Path().apply {
+                moveTo(cx - s * 0.22f, potTopY)
+                lineTo(cx + s * 0.22f, potTopY)
+                lineTo(cx + s * 0.15f, potBotY)
+                lineTo(cx - s * 0.15f, potBotY)
+                close()
+            }
+            drawPath(pot, Color(0xFFC2410C))
+            drawRoundRect(
+                color = Color(0xFFEA580C),
+                topLeft = Offset(cx - s * 0.25f, potTopY - s * 0.05f),
+                size = Size(s * 0.50f, s * 0.08f),
+                cornerRadius = CornerRadius(s * 0.03f, s * 0.03f)
+            )
+        }
+
+        FloorTreeStyle.BAMBOO -> {
+            // 🎋 Khóm trúc xanh thanh thoát có đốt trúc & cụm lá mảnh
+            val baseY = cy + half * 0.80f
+            val topY = cy - half * 0.76f
+            drawRoundRect(
+                color = Color(0xFF57534E),
+                topLeft = Offset(cx - s * 0.26f, baseY - s * 0.10f),
+                size = Size(s * 0.52f, s * 0.12f),
+                cornerRadius = CornerRadius(s * 0.04f, s * 0.04f)
+            )
+            val stalks = listOf(-0.15f to -0.18f, -0.04f to -0.05f, 0.07f to 0.08f, 0.17f to 0.21f)
+            stalks.forEachIndexed { idx, (bx, tx) ->
+                val x0 = cx + s * bx
+                val x1 = cx + s * tx
+                val y1 = topY + (idx % 2) * s * 0.09f
+                val stalkCol = if (idx % 2 == 0) Color(0xFF15803D) else Color(0xFF22C55E)
+                drawLine(
+                    color = stalkCol,
+                    start = Offset(x0, baseY - s * 0.08f),
+                    end = Offset(x1, y1),
+                    strokeWidth = (s * 0.065f).coerceAtLeast(1.4f),
+                    cap = StrokeCap.Round
+                )
+                // Đốt trúc sáng màu
+                for (n in 1..2) {
+                    val f = n / 3f
+                    val nx = x0 + (x1 - x0) * f
+                    val ny = (baseY - s * 0.08f) + (y1 - (baseY - s * 0.08f)) * f
+                    drawLine(
+                        color = Color(0xFFDCFCE7),
+                        start = Offset(nx - s * 0.035f, ny),
+                        end = Offset(nx + s * 0.035f, ny),
+                        strokeWidth = 1.3f
+                    )
+                }
+                // Tán lá trúc trên ngọn
+                drawOval(
+                    color = Color(0xFF4ADE80),
+                    topLeft = Offset(x1 - s * 0.11f, y1 - s * 0.05f),
+                    size = Size(s * 0.22f, s * 0.09f)
+                )
+            }
+        }
+
+        FloorTreeStyle.BUSH -> {
+            // 🌿 Bụi cây lá xanh cắt tỉa sân vườn
+            val baseY = cy + half * 0.52f
+            drawRoundRect(
+                color = Color(0xFF14532D),
+                topLeft = Offset(cx - s * 0.38f, cy - s * 0.02f),
+                size = Size(s * 0.76f, baseY - (cy - s * 0.02f)),
+                cornerRadius = CornerRadius(s * 0.18f, s * 0.18f)
+            )
+            drawCircle(Color(0xFF15803D), s * 0.22f, Offset(cx - s * 0.20f, cy - s * 0.02f))
+            drawCircle(Color(0xFF15803D), s * 0.22f, Offset(cx + s * 0.20f, cy - s * 0.02f))
+            drawCircle(Color(0xFF16A34A), s * 0.26f, Offset(cx, cy - s * 0.10f))
+            drawCircle(Color(0xFF22C55E), s * 0.19f, Offset(cx - s * 0.10f, cy - s * 0.12f))
+            drawCircle(Color(0xFF4ADE80), s * 0.13f, Offset(cx + s * 0.08f, cy - s * 0.16f))
+            drawCircle(Color(0xFFFEF08A), s * 0.045f, Offset(cx - s * 0.16f, cy - s * 0.06f))
+            drawCircle(Color(0xFFFEF08A), s * 0.045f, Offset(cx + s * 0.15f, cy - s * 0.04f))
+        }
+
+        FloorTreeStyle.BLOSSOM -> {
+            // 🌸 Cây hoa anh đào tán hồng phấn nổi bật
+            val baseY = cy + half * 0.80f
+            val trunkTopY = cy + half * 0.04f
+            val trunk = Path().apply {
+                moveTo(cx - s * 0.10f, baseY)
+                quadraticTo(cx - s * 0.05f, (baseY + trunkTopY) * 0.5f, cx - s * 0.06f, trunkTopY)
+                lineTo(cx + s * 0.06f, trunkTopY)
+                quadraticTo(cx + s * 0.05f, (baseY + trunkTopY) * 0.5f, cx + s * 0.10f, baseY)
+                close()
+            }
+            drawPath(trunk, Color(0xFF5C2D16))
+            drawCircle(Color(0xFFBE185D), s * 0.23f, Offset(cx - s * 0.17f, cy + s * 0.01f))
+            drawCircle(Color(0xFFBE185D), s * 0.23f, Offset(cx + s * 0.17f, cy + s * 0.01f))
+            drawCircle(Color(0xFFEC4899), s * 0.25f, Offset(cx - s * 0.16f, cy - s * 0.09f))
+            drawCircle(Color(0xFFEC4899), s * 0.25f, Offset(cx + s * 0.16f, cy - s * 0.09f))
+            drawCircle(Color(0xFFF472B6), s * 0.27f, Offset(cx, cy - s * 0.17f))
+            drawCircle(Color(0xFFFBCFE8), s * 0.16f, Offset(cx - s * 0.08f, cy - s * 0.22f))
+            drawCircle(Color(0xFFFFF1F2), s * 0.08f, Offset(cx + s * 0.09f, cy - s * 0.12f))
+        }
     }
 }
 
@@ -1207,20 +1868,31 @@ private fun TableShapeNode(
     }
     val innerW = (boxWidthDp - padHDp * 2f).coerceAtLeast(24f)
     val innerH = (boxHeightDp - padVDp * 2f).coerceAtLeast(22f)
-    val nameText = san.tenBan.trim()
+    val nameText = remember(san.tenBan, shape) {
+        val raw = san.tenBan.trim()
+        if (shape == FloorTableShape.ROUND && raw.length > 10) {
+            when {
+                raw.equals("Khách mang về", ignoreCase = true) -> "Mang về"
+                raw.equals("Khách vãng lai", ignoreCase = true) -> "Vãng lai"
+                raw.equals("Quầy nước mang về", ignoreCase = true) -> "Quầy nước"
+                raw.startsWith("Khách ", ignoreCase = true) -> raw.removePrefix("Khách ").removePrefix("khách ").trim()
+                raw.endsWith(" mang về", ignoreCase = true) -> raw.substringBeforeLast(" ").substringBeforeLast(" ").trim()
+                else -> raw
+            }
+        } else raw
+    }
     val hasSecondaryLines = (cornerTimeText.isNotBlank() && innerH >= 38f) || (isDangThue && san.tongTienTamTinh > 0L && innerH >= 34f)
     val maxLinesAllowed = when {
-        isVertical && innerH >= 58f -> 3
-        innerH >= 40f -> 2
+        isVertical && innerH >= 50f -> 3
+        innerH >= 30f -> 2
         else -> 1
     }
     val longestWordLen = nameText.split(Regex("""\s+""")).maxOfOrNull { it.length } ?: nameText.length
-    // Tự động tính cỡ chữ để tên bàn dài vẫn hiển thị trọn vẹn kể cả khi xoay dọc hoặc thu nhỏ
-    val computedNameSp = remember(nameText, innerW, innerH, maxLinesAllowed, hasSecondaryLines) {
-        val avgCharWidthRatio = 0.57f
+    val computedNameSp = remember(nameText, innerW, innerH, maxLinesAllowed, hasSecondaryLines, shape) {
+        val avgCharWidthRatio = if (shape == FloorTableShape.ROUND) 0.63f else 0.56f
         val reservedH = if (hasSecondaryLines) (innerH * 0.34f).coerceAtMost(24f) else 0f
         val availH = (innerH - reservedH).coerceAtLeast(12f)
-        val candidates = listOf(12f, 11f, 10f, 9.2f, 8.4f, 7.6f, 6.8f)
+        val candidates = listOf(12f, 11f, 10f, 9.2f, 8.4f, 7.6f, 6.8f, 6.2f)
         candidates.firstOrNull { sp ->
             val charW = sp * avgCharWidthRatio
             val charsPerLine = (innerW / charW).coerceAtLeast(1f)
@@ -1228,7 +1900,7 @@ private fun TableShapeNode(
             val estLines = if (nameText.length <= charsPerLine) 1 else ((nameText.length / charsPerLine) + 0.7f).toInt()
             val fitsHeight = (estLines.coerceAtMost(maxLinesAllowed) * sp * 1.15f) <= availH + 2f
             fitsLongestWord && estLines <= maxLinesAllowed && fitsHeight
-        } ?: 6.8f
+        } ?: 6.2f
     }
     val metaFontSp = (computedNameSp - 1.5f).coerceIn(6.5f, 9f)
     val showTimeLine = cornerTimeText.isNotBlank() && innerH >= 36f
@@ -1264,7 +1936,6 @@ private fun TableShapeNode(
                     val bh = h - padY * 2f
                     val cr = CornerRadius(10f, 10f)
                     if (shape == FloorTableShape.RECT && vert) {
-                        // Bàn chữ nhật xoay dọc: 3 ghế ở hai cạnh dài Trái & Phải
                         val chH = bh * 0.18f
                         val chW = padX * 0.62f
                         for (i in 0 until 3) {
@@ -1295,8 +1966,6 @@ private fun TableShapeNode(
                     drawRoundRect(strokeCol, Offset(padX, padY), Size(bw, bh), cr, style = Stroke(width = if (isSelected || isColliding) 3.5f else 2.2f))
                 }
                 FloorTableShape.BIDA -> {
-                    // Đồng bộ 100% màu nền theo trạng thái thực tế của bàn (Trống: Trắng/Xám như Sân Cầu Lông; Đang mở: Xanh Emerald; Chờ thu: Cam; Đặt trước: Vàng cam)
-                    // Tuyệt đối không tô màu nỉ xanh lá khi bàn đang TRỐNG để tránh nhìn nhầm là bàn đã mở!
                     val railCol = when {
                         isColliding -> PosColors.Rose
                         isDangThue && san.daChotTinhTien == 0 -> Color(0xFF713F12)
@@ -1393,9 +2062,10 @@ private fun DecorShapeNode(
     isDark: Boolean
 ) {
     val type = decor.resolvedType
+    val treeStyle = decor.resolvedTreeStyle
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawDecorGraphic(type, isSelected, isColliding, isDark)
+            drawDecorGraphic(type, treeStyle, isSelected, isColliding, isDark)
         }
         when (type) {
             FloorDecorType.COUNTER -> {
@@ -1445,7 +2115,6 @@ private fun DecorShapeNode(
                 )
             }
             FloorDecorType.WALKWAY -> {
-                // Chỉ hiện nhãn nhỏ gọn khi người dùng đặt nhãn riêng khác mặc định "Lối đi"
                 val customLbl = decor.label.trim()
                 if (customLbl.isNotEmpty() && !customLbl.equals(type.shortLabel, ignoreCase = true)) {
                     Surface(
@@ -1469,52 +2138,84 @@ private fun DecorShapeNode(
     }
 }
 
-private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean, isColliding: Boolean, isDark: Boolean) {
+private fun DrawScope.drawDecorGraphic(
+    type: FloorDecorType,
+    treeStyle: FloorTreeStyle,
+    isSelected: Boolean,
+    isColliding: Boolean,
+    isDark: Boolean
+) {
     val w = size.width
     val h = size.height
     val selStroke = Stroke(width = 2.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f))
 
     when (type) {
         FloorDecorType.TREE -> {
-            val r = minOf(w, h) * 0.40f
-            val cx = w / 2f
-            val cy = h / 2f
-            // Đổ bóng nhẹ + vòng chậu đất nung mảnh bên ngoài
-            drawCircle(Color(0xFF0F172A).copy(alpha = 0.14f), r * 1.12f, Offset(cx + 2.5f, cy + 3.5f))
-            drawCircle(Color(0xFFB45309).copy(alpha = 0.55f), r * 1.06f, Offset(cx, cy), style = Stroke(2.2f))
-            // Các tán lá hình cánh hoa scalloped như icon cây xanh
-            val lobeR = r * 0.48f
-            val lobeDist = r * 0.44f
-            for (i in 0 until 6) {
-                val ang = i * PI / 3.0
-                val lx = cx + (cos(ang) * lobeDist).toFloat()
-                val ly = cy + (sin(ang) * lobeDist).toFloat()
-                drawCircle(if (i % 2 == 0) Color(0xFF15803D) else Color(0xFF16A34A), lobeR, Offset(lx, ly))
-            }
-            drawCircle(Color(0xFF22C55E), r * 0.56f, Offset(cx - r * 0.08f, cy - r * 0.08f))
-            drawCircle(Color(0xFF86EFAC).copy(alpha = 0.85f), r * 0.28f, Offset(cx - r * 0.16f, cy - r * 0.16f))
-            drawCircle(Color(0xFF78350F), r * 0.14f, Offset(cx, cy))
+            // Vẽ đúng mẫu icon cây đang chọn (y chang icon trên nút)
+            val unit = minOf(w, h) * 0.92f
+            drawFloorTreeIcon(
+                style = treeStyle,
+                center = Offset(w / 2f, h / 2f),
+                unitSize = unit,
+                drawGroundShadow = unit >= 20f
+            )
         }
         FloorDecorType.PLANTER_ROW -> {
-            val isVert = h >= w
-            // Chậu gỗ/gạch dài viền nâu đất + nền rêu xanh + các bụi cây xanh xen kẽ hoa nhỏ
-            drawRoundRect(Color(0xFF0F172A).copy(alpha = 0.10f), Offset(2f, 2f), Size(w, h), CornerRadius(10f, 10f))
-            drawRoundRect(Color(0xFFB45309), Offset.Zero, size, CornerRadius(10f, 10f))
-            drawRoundRect(Color(0xFFDCFCE7), Offset(3.5f, 3.5f), Size((w - 7f).coerceAtLeast(4f), (h - 7f).coerceAtLeast(4f)), CornerRadius(7f, 7f))
-            val minor = minOf(w, h).coerceAtLeast(18f)
-            val major = maxOf(w, h)
-            val steps = ((major / (minor * 0.85f)).roundToInt()).coerceAtLeast(2)
-            for (i in 0 until steps) {
-                val frac = (i + 0.5f) / steps
-                val cx = if (isVert) w / 2f else w * frac
-                val cy = if (isVert) h * frac else h / 2f
-                val br = (minor * 0.36f).coerceAtLeast(6f)
-                drawCircle(if (i % 2 == 0) Color(0xFF15803D) else Color(0xFF16A34A), br, Offset(cx, cy))
-                drawCircle(Color(0xFF4ADE80).copy(alpha = 0.78f), br * 0.55f, Offset(cx - br * 0.16f, cy - br * 0.16f))
-                if (i % 2 == 1) {
-                    drawCircle(Color(0xFFFEF08A), br * 0.20f, Offset(cx + br * 0.25f, cy - br * 0.20f))
-                } else if (i % 3 == 0) {
-                    drawCircle(Color(0xFFFDA4AF), br * 0.18f, Offset(cx - br * 0.22f, cy + br * 0.24f))
+            // Dải cây: tự động tính toán số lượng n cây theo chiều dài dải và nhân bản đúng mẫu icon cây đang chọn
+            val isHoriz = w >= h
+            val major = if (isHoriz) w else h
+            val minor = (if (isHoriz) h else w).coerceAtLeast(12f)
+            val rowCount = if (minor >= 92f) (minor / 44f).roundToInt().coerceIn(1, 3) else 1
+            val laneThickness = minor / rowCount
+            val treeSize = (laneThickness * 0.92f).coerceIn(12f, 68f)
+            val idealStep = (treeSize * 0.74f).coerceAtLeast(10f)
+            val countAlong = maxOf(1, (major / idealStep).roundToInt())
+            val step = major / countAlong
+
+            // Bồn cỏ / viền gạch sân vườn mỏng nhẹ nâng chân dải cây trông tự nhiên, chân thật
+            val turfFill = if (isDark) Color(0xFF14532D).copy(alpha = 0.45f) else Color(0xFFBBF7D0).copy(alpha = 0.62f)
+            val curbStroke = if (isDark) Color(0xFF22C55E).copy(alpha = 0.36f) else Color(0xFF15803D).copy(alpha = 0.32f)
+            if (isHoriz) {
+                val bedTop = (h * 0.36f).coerceAtLeast(2f)
+                val bedH = (h - bedTop - 1.5f).coerceAtLeast(6f)
+                drawRoundRect(turfFill, Offset(1.5f, bedTop), Size((w - 3f).coerceAtLeast(4f), bedH), CornerRadius(bedH * 0.45f, bedH * 0.45f))
+                drawRoundRect(curbStroke, Offset(1.5f, bedTop), Size((w - 3f).coerceAtLeast(4f), bedH), CornerRadius(bedH * 0.45f, bedH * 0.45f), style = Stroke(1.2f))
+
+                for (r in 0 until rowCount) {
+                    val rowCy = (r + 0.5f) * laneThickness
+                    val stagger = if (rowCount > 1 && r % 2 == 1) step * 0.32f else 0f
+                    for (i in 0 until countAlong) {
+                        val minX = (treeSize * 0.38f).coerceAtMost(w / 2f)
+                        val maxX = (w - treeSize * 0.38f).coerceAtLeast(minX)
+                        val cx = ((i + 0.5f) * step + stagger).coerceIn(minX, maxX)
+                        drawFloorTreeIcon(
+                            style = treeStyle,
+                            center = Offset(cx, rowCy),
+                            unitSize = treeSize,
+                            drawGroundShadow = treeSize >= 20f
+                        )
+                    }
+                }
+            } else {
+                val bedLeft = (w * 0.16f).coerceAtLeast(1.5f)
+                val bedW = (w - bedLeft * 2f).coerceAtLeast(6f)
+                drawRoundRect(turfFill, Offset(bedLeft, 1.5f), Size(bedW, (h - 3f).coerceAtLeast(4f)), CornerRadius(bedW * 0.45f, bedW * 0.45f))
+                drawRoundRect(curbStroke, Offset(bedLeft, 1.5f), Size(bedW, (h - 3f).coerceAtLeast(4f)), CornerRadius(bedW * 0.45f, bedW * 0.45f), style = Stroke(1.2f))
+
+                // Vẽ từ trên xuống dưới để tán cây phía trước gối tự nhiên lên gốc cây phía sau (phối cảnh 2.5D)
+                for (i in 0 until countAlong) {
+                    val minY = (treeSize * 0.38f).coerceAtMost(h / 2f)
+                    val maxY = (h - treeSize * 0.38f).coerceAtLeast(minY)
+                    val cy = ((i + 0.5f) * step).coerceIn(minY, maxY)
+                    for (r in 0 until rowCount) {
+                        val cx = (r + 0.5f) * laneThickness
+                        drawFloorTreeIcon(
+                            style = treeStyle,
+                            center = Offset(cx, cy),
+                            unitSize = treeSize,
+                            drawGroundShadow = treeSize >= 20f
+                        )
+                    }
                 }
             }
         }
@@ -1529,7 +2230,7 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
                 drawLine(railCol, Offset(w * 0.72f, 0f), Offset(w * 0.72f, h), strokeWidth = 3f)
                 var y = 3f
                 while (y < h - 3f) {
-                    drawRoundRect(picketCol, Offset(2f, y), Size(w - 4f, 7f), CornerRadius(2f, 2f))
+                    drawRoundRect(picketCol, Offset(2f, y), Size((w - 4f).coerceAtLeast(2f), 7f), CornerRadius(2f, 2f))
                     drawRect(capCol, Offset(4f, y + 1.5f), Size((w - 8f).coerceAtLeast(2f), 2f))
                     y += 16f
                 }
@@ -1539,14 +2240,13 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
                 drawLine(railCol, Offset(0f, h * 0.72f), Offset(w, h * 0.72f), strokeWidth = 3f)
                 var x = 3f
                 while (x < w - 3f) {
-                    drawRoundRect(picketCol, Offset(x, 2f), Size(7f, h - 4f), CornerRadius(2f, 2f))
+                    drawRoundRect(picketCol, Offset(x, 2f), Size(7f, (h - 4f).coerceAtLeast(2f)), CornerRadius(2f, 2f))
                     drawRect(capCol, Offset(x + 1.5f, 4f), Size(2f, (h - 8f).coerceAtLeast(2f)))
                     x += 16f
                 }
             }
         }
         FloorDecorType.WALL -> {
-            // Họa tiết tường gạch (giống icon 🧱) với mạch vữa xen kẽ rõ nét
             val mortarCol = if (isDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
             val brickA = if (isDark) Color(0xFF9A3412) else Color(0xFFB45309)
             val brickB = if (isDark) Color(0xFF7C2D12) else Color(0xFF9A3412)
@@ -1560,17 +2260,17 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
                 while (y < h - 2f) {
                     val bh = minOf(brickH - 2f, h - y - 1.5f)
                     if (row % 2 == 0) {
-                        drawRect(brickA, Offset(1.5f, y), Size(colW - 1f, bh))
-                        drawRect(brickB, Offset(colW + 2.5f, y), Size(colW - 1f, bh))
+                        drawRect(brickA, Offset(1.5f, y), Size((colW - 1f).coerceAtLeast(1f), bh))
+                        drawRect(brickB, Offset(colW + 2.5f, y), Size((colW - 1f).coerceAtLeast(1f), bh))
                     } else {
-                        drawRect(brickB, Offset(1.5f, y), Size((w - 3f) * 0.65f, bh))
+                        drawRect(brickB, Offset(1.5f, y), Size(((w - 3f) * 0.65f).coerceAtLeast(1f), bh))
                         drawRect(brickA, Offset((w - 3f) * 0.65f + 3f, y), Size(((w - 3f) * 0.35f - 1.5f).coerceAtLeast(2f), bh))
                     }
                     y += brickH
                     row++
                 }
             } else {
-                val rowH = ((h - 3f) / 2f).coerceAtLeast(5f)
+                val rowH = ((h - 3f) / 2f).coerceAtLeast(4f)
                 val brickW = 22f
                 var row = 0
                 while (row < 2) {
@@ -1581,7 +2281,7 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
                         val drawX = x.coerceAtLeast(1.5f)
                         val drawW = (x + brickW - 2f).coerceAtMost(w - 1.5f) - drawX
                         if (drawW > 2f) {
-                            drawRect(if ((row + colIdx) % 2 == 0) brickA else brickB, Offset(drawX, y), Size(drawW, (rowH - 1f).coerceAtLeast(3f)))
+                            drawRect(if ((row + colIdx) % 2 == 0) brickA else brickB, Offset(drawX, y), Size(drawW, (rowH - 1f).coerceAtLeast(2f)))
                         }
                         x += brickW
                         colIdx++
@@ -1592,7 +2292,6 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
             drawRoundRect(Color(0xFF451A03).copy(alpha = 0.65f), Offset.Zero, size, CornerRadius(3f, 3f), style = Stroke(1.4f))
         }
         FloorDecorType.WALKWAY -> {
-            // Lối đi lát đá phiến xen kẽ + mũi tên chỉ hướng dọc lối đi
             val baseCol = if (isDark) Color(0xFF334155) else Color(0xFFE5E0D5)
             val stoneCol = if (isDark) Color(0xFF475569) else Color(0xFFD6D0C2)
             val borderLine = Color(0xFF78716C).copy(alpha = 0.5f)
@@ -1600,31 +2299,36 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
             drawRoundRect(baseCol, Offset.Zero, size, CornerRadius(8f, 8f))
             val isHoriz = w >= h
             if (isHoriz) {
-                var sx = 8f
+                var sx = 6f
                 var idx = 0
-                while (sx < w - 14f) {
-                    val tw = minOf(24f, w - sx - 6f)
-                    val ty = if (idx % 2 == 0) 5f else h * 0.5f + 1.5f
-                    val th = (h * 0.5f - 6.5f).coerceAtLeast(6f)
-                    drawRoundRect(stoneCol, Offset(sx, ty), Size(tw, th), CornerRadius(4f, 4f))
-                    sx += 28f
+                val stoneStep = if (w < 60f) 11f else 28f
+                val stoneWidth = if (w < 60f) 8f else 24f
+                while (sx < w - 6f) {
+                    val tw = minOf(stoneWidth, w - sx - 4f)
+                    val ty = if (idx % 2 == 0) 3f else h * 0.5f + 1f
+                    val th = (h * 0.5f - 4f).coerceAtLeast(3f)
+                    if (tw > 2f) {
+                        drawRoundRect(stoneCol, Offset(sx, ty), Size(tw, th), CornerRadius(3f, 3f))
+                    }
+                    sx += stoneStep
                     idx++
                 }
-                // Mũi tên dẫn hướng nhỏ dọc giữa lối đi
-                var ax = 22f
-                while (ax < w - 20f) {
-                    val p = Path().apply {
-                        moveTo(ax - 4f, h / 2f - 5f)
-                        lineTo(ax + 2f, h / 2f)
-                        lineTo(ax - 4f, h / 2f + 5f)
+                if (w >= 48f) {
+                    var ax = 22f
+                    while (ax < w - 20f) {
+                        val p = Path().apply {
+                            moveTo(ax - 4f, h / 2f - 5f)
+                            lineTo(ax + 2f, h / 2f)
+                            lineTo(ax - 4f, h / 2f + 5f)
+                        }
+                        drawPath(p, arrowCol, style = Stroke(width = 1.6f))
+                        ax += 44f
                     }
-                    drawPath(p, arrowCol, style = Stroke(width = 1.6f))
-                    ax += 44f
                 }
             } else {
-                var sy = 8f
+                var sy = 6f
                 var idx = 0
-                while (sy < h - 14f) {
+                while (sy < h - 10f) {
                     val th = minOf(24f, h - sy - 6f)
                     val tx = if (idx % 2 == 0) 5f else w * 0.5f + 1.5f
                     val tw = (w * 0.5f - 6.5f).coerceAtLeast(6f)
@@ -1646,7 +2350,6 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
             drawRoundRect(borderLine, Offset.Zero, size, CornerRadius(8f, 8f), style = Stroke(1.3f))
         }
         FloorDecorType.DOOR -> {
-            // Cửa mở kèm cung quét cánh cửa chuẩn bản vẽ kiến trúc
             drawRoundRect(Color(0xFF10B981).copy(alpha = 0.16f), Offset.Zero, size, CornerRadius(6f, 6f))
             drawRoundRect(Color(0xFF059669), Offset.Zero, size, CornerRadius(6f, 6f), style = Stroke(2f))
             val swingR = minOf(w, h) * 0.72f
@@ -1662,7 +2365,6 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
             drawLine(Color(0xFF065F46), Offset(3f, 2f), Offset(3f + swingR * 0.5f, 2f), strokeWidth = 2.6f)
         }
         FloorDecorType.COUNTER -> {
-            // Quầy thu ngân + dải viền gỗ & màn hình POS nhỏ
             drawRoundRect(Color(0xFF0284C7).copy(alpha = 0.16f), Offset.Zero, size, CornerRadius(9f, 9f))
             drawRoundRect(Color(0xFF0284C7), Offset.Zero, size, CornerRadius(9f, 9f), style = Stroke(2.2f))
             drawRoundRect(Color(0xFF0369A1).copy(alpha = 0.28f), Offset(4f, h - 8f), Size((w - 8f).coerceAtLeast(8f), 4f), CornerRadius(2f, 2f))
@@ -1671,7 +2373,6 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
             val r = minOf(w, h) * 0.44f
             val cx = w / 2f
             val cy = h / 2f
-            // Tán dù bát giác xen kẽ màu kem và cam đất như icon dù che ngoài trời
             for (i in 0 until 8) {
                 val a0 = i * PI / 4.0
                 val a1 = (i + 1) * PI / 4.0
@@ -1681,17 +2382,16 @@ private fun DrawScope.drawDecorGraphic(type: FloorDecorType, isSelected: Boolean
                     lineTo(cx + (cos(a1) * r).toFloat(), cy + (sin(a1) * r).toFloat())
                     close()
                 }
-                drawPath(wedge, if (i % 2 == 0) Color(0xFFF59E0B).copy(alpha = 0.45f) else Color(0xFFFEF3C7).copy(alpha = 0.65f))
-                drawPath(wedge, Color(0xFFD97706).copy(alpha = 0.6f), style = Stroke(1.1f))
+                drawPath(wedge, if (i % 2 == 0) Color(0xFFF59E0B).copy(alpha = 0.55f) else Color(0xFFFEF3C7).copy(alpha = 0.78f))
+                drawPath(wedge, Color(0xFFD97706).copy(alpha = 0.65f), style = Stroke(1.1f))
             }
-            drawCircle(Color(0xFF92400E), 4f, Offset(cx, cy))
+            drawCircle(Color(0xFF92400E), (r * 0.11f).coerceAtLeast(2f), Offset(cx, cy))
         }
         FloorDecorType.POND -> {
-            // Tiểu cảnh hồ nước có viền đá, sóng nước, lá sen & nụ hoa hồng
-            drawOval(Color(0xFF94A3B8).copy(alpha = 0.55f), Offset.Zero, size, style = Stroke(4f))
-            drawOval(Color(0xFF38BDF8).copy(alpha = 0.38f), Offset(2f, 2f), Size((w - 4f).coerceAtLeast(6f), (h - 4f).coerceAtLeast(6f)))
-            drawOval(Color(0xFFE0F2FE).copy(alpha = 0.75f), Offset(w * 0.2f, h * 0.22f), Size(w * 0.6f, h * 0.56f), style = Stroke(1.3f))
-            val padR = (minOf(w, h) * 0.14f).coerceIn(5f, 12f)
+            drawOval(Color(0xFF94A3B8).copy(alpha = 0.55f), Offset.Zero, size, style = Stroke(3f))
+            drawOval(Color(0xFF38BDF8).copy(alpha = 0.42f), Offset(2f, 2f), Size((w - 4f).coerceAtLeast(4f), (h - 4f).coerceAtLeast(4f)))
+            drawOval(Color(0xFFE0F2FE).copy(alpha = 0.75f), Offset(w * 0.2f, h * 0.22f), Size(w * 0.6f, h * 0.56f), style = Stroke(1.2f))
+            val padR = (minOf(w, h) * 0.14f).coerceIn(2.5f, 12f)
             drawCircle(Color(0xFF16A34A), padR, Offset(w * 0.34f, h * 0.46f))
             drawCircle(Color(0xFF22C55E), padR * 0.8f, Offset(w * 0.66f, h * 0.58f))
             drawCircle(Color(0xFFF472B6), padR * 0.38f, Offset(w * 0.34f, h * 0.46f))

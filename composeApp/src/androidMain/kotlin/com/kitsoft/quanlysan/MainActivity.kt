@@ -9,13 +9,36 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.kitsoft.quanlysan.config.AppConfig
 import com.kitsoft.quanlysan.config.ShopPreferences
 import com.kitsoft.quanlysan.data.local.LocalSqliteService
+import com.kitsoft.quanlysan.theme.AppTheme
+import com.kitsoft.quanlysan.theme.PosColors
 import com.kitsoft.quanlysan.theme.ThemePreferences
 import com.kitsoft.quanlysan.utils.AppDiagnosticLogger
 import com.kitsoft.quanlysan.utils.AppLifecycle
@@ -188,7 +211,66 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            var showExitConfirmDialog by remember { mutableStateOf(false) }
+
+            BackHandler(enabled = true) {
+                showExitConfirmDialog = true
+            }
+
             App()
+
+            if (showExitConfirmDialog) {
+                AppTheme {
+                    AlertDialog(
+                        onDismissRequest = { showExitConfirmDialog = false },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = null,
+                                tint = PosColors.Rose,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        },
+                        title = {
+                            Text(
+                                text = "Thoát phần mềm?",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Bạn có chắc chắn muốn thoát phần mềm không?",
+                                fontSize = 13.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showExitConfirmDialog = false
+                                    finish()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PosColors.Rose,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Text("Thoát phần mềm", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        },
+                        dismissButton = {
+                            OutlinedButton(
+                                onClick = { showExitConfirmDialog = false },
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Text("Ở lại", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 

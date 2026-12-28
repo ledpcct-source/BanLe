@@ -4,7 +4,14 @@
       ".read": "auth != null",
       "$slotId": {
         ".read": "$slotId.length === 64 || auth != null",
-        ".write": "auth != null || ($slotId.length === 64 && (!data.exists() || newData.child('verifierHex').val() === data.child('verifierHex').val()))"
+        ".write": "auth != null || ($slotId.length === 64 && data.exists() && (newData.child('verifierHex').val() === data.child('verifierHex').val() || (root.child('pos_account_tokens').child($slotId).child('tokenHex').exists() && newData.child('prevChangeTokenHex').val() === root.child('pos_account_tokens').child($slotId).child('tokenHex').val())))"
+      }
+    },
+    "pos_account_tokens": {
+      ".read": "auth != null",
+      "$slotId": {
+        ".read": "auth != null",
+        ".write": "auth != null || ($slotId.length === 64 && (!data.exists() || newData.child('prevTokenHex').val() === data.child('tokenHex').val()))"
       }
     },
     "pos_account_leases": {
@@ -28,6 +35,14 @@
         ".read": "$slotId.length === 64 || auth != null",
         ".write": "auth != null"
       }
+    },
+    "pos_admin_vault": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    },
+    "pos_business_catalog": {
+      ".read": true,
+      ".write": "auth != null"
     }
   }
 }

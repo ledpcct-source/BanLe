@@ -118,10 +118,10 @@ object VoiceDictionaryManager {
     private val _configFlow = MutableStateFlow(VoiceDictionaryConfig())
     val configFlow: StateFlow<VoiceDictionaryConfig> = _configFlow.asStateFlow()
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var initialized: Boolean = false
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var lastExternalMtime: Long = -1L
 
     val current: VoiceDictionaryConfig

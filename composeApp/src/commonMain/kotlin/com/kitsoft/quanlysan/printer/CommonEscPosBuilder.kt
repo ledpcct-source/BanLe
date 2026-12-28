@@ -507,18 +507,29 @@ object CommonEscPosBuilder {
         } else if (receipt.daTamThu > 0L) {
             writeLine(
                 twoColumn(
-                    if (withAccents) "Đã tạm thu" else "Da tam thu",
+                    if (withAccents) "Đã cọc / tạm thu" else "Da coc / tam thu",
                     "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}",
                     colCount
                 )
             )
-            writeLine(
-                twoColumn(
-                    if (withAccents) "Còn phải thu" else "Con phai thu",
-                    ReceiptFormatHelper.formatComma(receipt.conPhaiThu),
-                    colCount
+            val overpaidDeposit = (receipt.daTamThu - receipt.tongCong).coerceAtLeast(0L)
+            if (overpaidDeposit > 0L) {
+                writeLine(
+                    twoColumn(
+                        if (withAccents) "Trả lại (dư cọc)" else "Tra lai (du coc)",
+                        ReceiptFormatHelper.formatComma(overpaidDeposit),
+                        colCount
+                    )
                 )
-            )
+            } else {
+                writeLine(
+                    twoColumn(
+                        if (withAccents) "Còn phải thu" else "Con phai thu",
+                        ReceiptFormatHelper.formatComma(receipt.conPhaiThu),
+                        colCount
+                    )
+                )
+            }
         }
         out.write(0x1B, 0x45, 0x00)
 
@@ -715,8 +726,13 @@ object CommonEscPosBuilder {
                         append("<div style='font-size:10.5px;color:#374151;margin-top:2px;'>Hình thức: <b>${escapeHtml(receipt.hinhThucThanhToan)}</b></div>")
                     }
                 } else if (receipt.daTamThu > 0L) {
-                    append(sumRow("Đã tạm thu", "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}"))
-                    append(sumRow("Còn phải thu", ReceiptFormatHelper.formatComma(receipt.conPhaiThu), big = true))
+                    append(sumRow("Đã đặt cọc / tạm thu", "-${ReceiptFormatHelper.formatComma(receipt.daTamThu)}"))
+                    val overpaidDeposit = (receipt.daTamThu - receipt.tongCong).coerceAtLeast(0L)
+                    if (overpaidDeposit > 0L) {
+                        append(sumRow("Trả lại khách (dư cọc)", ReceiptFormatHelper.formatComma(overpaidDeposit), big = true))
+                    } else {
+                        append(sumRow("Còn phải thu", ReceiptFormatHelper.formatComma(receipt.conPhaiThu), big = true))
+                    }
                 }
                 append("</div>")
 
@@ -854,8 +870,13 @@ object CommonEscPosBuilder {
                     append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'><span>Tiền thừa:</span><span>${ReceiptFormatHelper.formatComma(tabChange)} đ</span></div>")
                 }
             } else if (receipt.daTamThu > 0L) {
-                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'><span>Đã tạm thu:</span><span>-${ReceiptFormatHelper.formatComma(receipt.daTamThu)} đ</span></div>")
-                append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11.5px" else "12.5px"};font-weight:800;'><span>Còn phải thu:</span><span>${ReceiptFormatHelper.formatComma(receipt.conPhaiThu)} đ</span></div>")
+                append("<div style='margin-top:4px;display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11px" else "11.5px"};color:#334155;'><span>Đã đặt cọc / tạm thu:</span><span>-${ReceiptFormatHelper.formatComma(receipt.daTamThu)} đ</span></div>")
+                val overpaidDeposit = (receipt.daTamThu - receipt.tongCong).coerceAtLeast(0L)
+                if (overpaidDeposit > 0L) {
+                    append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11.5px" else "12.5px"};font-weight:800;'><span>Trả lại khách (dư cọc):</span><span>${ReceiptFormatHelper.formatComma(overpaidDeposit)} đ</span></div>")
+                } else {
+                    append("<div style='display:flex;justify-content:space-between;font-size:${if (isCompactRoll) "11.5px" else "12.5px"};font-weight:800;'><span>Còn phải thu:</span><span>${ReceiptFormatHelper.formatComma(receipt.conPhaiThu)} đ</span></div>")
+                }
             }
             if (receipt.soTienBangChu.isNotBlank()) {
                 append("<div style='margin-top:4px;font-size:11px;font-style:italic;'>Số tiền bằng chữ: ${escapeHtml(receipt.soTienBangChu)}</div>")
