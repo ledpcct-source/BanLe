@@ -157,6 +157,12 @@ kotlin {
             baseName = "ComposeApp"
             isStatic = true
             binaryOption("bundleId", "com.pic2ai.shop.banle")
+            if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {
+                freeCompilerArgs += listOf(
+                    "-Xadd-light-debug=disable",
+                    "-Xbackend-threads=0"
+                )
+            }
         }
     }
     

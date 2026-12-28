@@ -54,7 +54,7 @@ jobs:
   build-ios:
     name: Build BanLe iOS (${{ github.event_name == 'push' && 'verify_build' || inputs.mode || 'verify_build' }})
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 60
+    timeout-minutes: 150
 
     steps:
       - name: Checkout mã nguồn
@@ -215,7 +215,9 @@ jobs:
       - name: Biên dịch ComposeApp.framework cho iOS (iosArm64 - iPhone/iPad)
         if: ${{ env.SKIP_GRADLE_XCODE != 'YES' }}
         run: |
-          ./gradlew :composeApp:linkReleaseFrameworkIosArm64 -PiosDeviceOnly=true --console=plain
+          ./gradlew :composeApp:compileKotlinIosArm64 -PiosDeviceOnly=true --console=plain
+          ./gradlew --stop || true
+          ./gradlew :composeApp:linkReleaseFrameworkIosArm64 -PiosDeviceOnly=true --no-daemon --console=plain
           FW_DEST="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}"
           rm -rf "$FW_DEST"
           mkdir -p "$FW_DEST"
