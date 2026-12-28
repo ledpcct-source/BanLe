@@ -53,6 +53,7 @@ import com.kitsoft.quanlysan.ui.components.MayQuayConnectFields
 import com.kitsoft.quanlysan.ui.design.LocalWindowSizeInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.painterResource
 
 /**
@@ -262,15 +263,40 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Image(
-                painter = painterResource(Res.drawable.icon_app),
-                contentDescription = "BanLe Logo",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .size(logoSize)
-                    .shadow(elevation = 4.dp, shape = RoundedCornerShape(22.dp), clip = false)
-                    .clip(RoundedCornerShape(22.dp))
-            )
+            @OptIn(ExperimentalResourceApi::class)
+            val hasBundledIcon by produceState(initialValue = false) {
+                value = runCatching { Res.readBytes("drawable/icon_app.png").isNotEmpty() }.getOrDefault(false)
+            }
+            if (hasBundledIcon) {
+                Image(
+                    painter = painterResource(Res.drawable.icon_app),
+                    contentDescription = "BanLe Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(logoSize)
+                        .shadow(elevation = 4.dp, shape = RoundedCornerShape(22.dp), clip = false)
+                        .clip(RoundedCornerShape(22.dp))
+                )
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .size(logoSize)
+                        .shadow(elevation = 4.dp, shape = RoundedCornerShape(22.dp), clip = false),
+                    shape = RoundedCornerShape(22.dp),
+                    color = PosColors.Accent
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "BL",
+                            color = Color.White,
+                            fontSize = if (windowInfo.isFoldableCover) 24.sp else 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
 

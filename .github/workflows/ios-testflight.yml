@@ -108,7 +108,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: composeApp/build/xcode-frameworks/Release
-          key: banle-xcode-fw-v3-${{ runner.os }}-${{ steps.xcode.outputs.sdk_name }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
+          key: banle-xcode-fw-v4-${{ runner.os }}-${{ steps.xcode.outputs.sdk_name }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
 
       # Lớp Cache 4: Cache biên dịch Swift & Asset Catalog của Xcode
       - name: Cache Xcode DerivedData ModuleCache
@@ -203,26 +203,34 @@ jobs:
           echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
 
           FW_BIN="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/ComposeApp.framework/ComposeApp"
-          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "$FW_BIN" ]; then
+          FW_RES_ICON="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/compose-resources/composeResources/banle.composeapp.generated.resources/drawable/icon_app.png"
+          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "$FW_BIN" ] && [ -f "$FW_RES_ICON" ]; then
             echo "SKIP_GRADLE_XCODE=YES" >> "$GITHUB_ENV"
-            echo "⚡ Exact Kotlin Framework cache HIT ($FW_BIN) -> Bỏ qua biên dịch Kotlin/Native!"
+            echo "⚡ Exact Kotlin Framework + compose-resources cache HIT ($FW_BIN) -> Bỏ qua biên dịch Kotlin/Native!"
           else
             echo "SKIP_GRADLE_XCODE=NO" >> "$GITHUB_ENV"
-            echo "🔨 Biên dịch ComposeApp.framework chỉ cho iOS thiết bị thật (iosArm64 - iPhone/iPad)"
+            echo "🔨 Biên dịch ComposeApp.framework & gom compose-resources cho iOS thiết bị thật (iosArm64 - iPhone/iPad)"
           fi
           echo "Mode: $RUN_MODE | Version: $VER | Build: $BUILD"
 
       - name: Biên dịch ComposeApp.framework cho iOS (iosArm64 - iPhone/iPad)
         if: ${{ env.SKIP_GRADLE_XCODE != 'YES' }}
         run: |
-          ./gradlew :composeApp:compileKotlinIosArm64 -PiosDeviceOnly=true --console=plain
+          ./gradlew :composeApp:compileKotlinIosArm64 :composeApp:iosArm64AggregateResources -PiosDeviceOnly=true --console=plain
           ./gradlew --stop || true
           ./gradlew :composeApp:linkReleaseFrameworkIosArm64 -PiosDeviceOnly=true --no-daemon --console=plain
           FW_DEST="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}"
           rm -rf "$FW_DEST"
-          mkdir -p "$FW_DEST"
+          mkdir -p "$FW_DEST/compose-resources"
           cp -RL composeApp/build/bin/iosArm64/releaseFramework/ComposeApp.framework "$FW_DEST/"
+          if [ -d "composeApp/build/kotlin-multiplatform-resources/aggregated-resources/iosArm64/composeResources" ]; then
+            cp -RL composeApp/build/kotlin-multiplatform-resources/aggregated-resources/iosArm64/. "$FW_DEST/compose-resources/"
+          else
+            mkdir -p "$FW_DEST/compose-resources/composeResources/banle.composeapp.generated.resources"
+            cp -RL composeApp/src/commonMain/composeResources/. "$FW_DEST/compose-resources/composeResources/banle.composeapp.generated.resources/"
+          fi
           ls -lh "$FW_DEST/ComposeApp.framework/ComposeApp"
+          ls -lh "$FW_DEST/compose-resources/composeResources/banle.composeapp.generated.resources/drawable/icon_app.png"
           ./gradlew --stop || true
 
       - name: Kiểm tra biên dịch iOS (không ký - verify_build)
@@ -353,9 +361,10 @@ jobs:
         id: check_fw
         run: |
           FW_BIN="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/ComposeApp.framework/ComposeApp"
-          if [ -f "$FW_BIN" ]; then
+          FW_RES_ICON="composeApp/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/compose-resources/composeResources/banle.composeapp.generated.resources/drawable/icon_app.png"
+          if [ -f "$FW_BIN" ] && [ -f "$FW_RES_ICON" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            ls -lh "$FW_BIN"
+            ls -lh "$FW_BIN" "$FW_RES_ICON"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Không tìm thấy $FW_BIN để lưu cache"
@@ -430,6 +439,16 @@ jobs:
           unzip -q "$IPA_FILE" -d "$RUNNER_TEMP/verify_ipa"
           APP_BUNDLE=$(find "$RUNNER_TEMP/verify_ipa/Payload" -maxdepth 1 -name "*.app" | head -n 1)
           codesign -vvv --deep --strict "$APP_BUNDLE"
+          for REQ_RES in \
+            "compose-resources/composeResources/banle.composeapp.generated.resources/drawable/icon_app.png" \
+            "compose-resources/composeResources/banle.composeapp.generated.resources/files/voice_dictionary.json" \
+            "compose-resources/composeResources/banle.composeapp.generated.resources/files/presets/ca_phe.json"; do
+            if [ ! -f "$APP_BUNDLE/$REQ_RES" ]; then
+              echo "::error::Thiếu tài nguyên Compose Multiplatform bắt buộc trong gói .ipa: $REQ_RES"
+              exit 1
+            fi
+          done
+          echo "✅ Verified codesign & Compose Multiplatform resources inside $APP_BUNDLE"
           rm -rf "$RUNNER_TEMP/verify_ipa"
 
       - name: Upload trực tiếp lên Apple TestFlight

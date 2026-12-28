@@ -5,6 +5,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSDate
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSThread
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIDevice
@@ -13,8 +14,27 @@ import kotlin.time.TimeSource
 
 actual object LicensePlatform {
     actual val platformCode: String = "IOS"
+
+    @kotlin.concurrent.Volatile
+    private var cachedDeviceModelLabel: String = "Thiết bị iOS"
+
     actual val deviceDisplayLabel: String
-        get() = "Thiết bị ${UIDevice.currentDevice.model}"
+        get() {
+            if (NSThread.isMainThread) {
+                ensureInitializedOnMain()
+            }
+            return cachedDeviceModelLabel
+        }
+
+    fun ensureInitializedOnMain() {
+        if (!NSThread.isMainThread) return
+        runCatching {
+            val model = UIDevice.currentDevice.model.trim()
+            if (model.isNotBlank()) {
+                cachedDeviceModelLabel = "Thiết bị $model"
+            }
+        }
+    }
     private val monoMark = TimeSource.Monotonic.markNow()
 
     actual fun collectRawHardwareParts(): Triple<String, String, String> {

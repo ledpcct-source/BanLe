@@ -120,7 +120,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.KMP_MODULE }}/build/xcode-frameworks/Release
-          key: ${{ env.APP_SLUG }}-xcode-fw-v3-${{ runner.os }}-${{ steps.xcode.outputs.sdk_name }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
+          key: ${{ env.APP_SLUG }}-xcode-fw-v4-${{ runner.os }}-${{ steps.xcode.outputs.sdk_name }}-${{ hashFiles('composeApp/src/commonMain/**', 'composeApp/src/iosMain/**', 'composeApp/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle/**', 'version.properties') }}
 
       # Lớp Cache 4: Cache Module Swift & Asset Catalog của Xcode
       - name: Cache Xcode DerivedData ModuleCache
@@ -216,26 +216,30 @@ jobs:
           echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
 
           FW_BIN="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/${FRAMEWORK_NAME}.framework/${FRAMEWORK_NAME}"
-          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "$FW_BIN" ]; then
+          FW_RES_DIR="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}/compose-resources/composeResources"
+          if [ "${{ steps.fw_cache.outputs.cache-hit }}" = "true" ] && [ -f "$FW_BIN" ] && [ -d "$FW_RES_DIR" ]; then
             echo "SKIP_GRADLE_XCODE=YES" >> "$GITHUB_ENV"
-            echo "⚡ Exact Kotlin Framework cache HIT ($FW_BIN) -> Bỏ qua biên dịch Kotlin/Native!"
+            echo "⚡ Exact Kotlin Framework + compose-resources cache HIT ($FW_BIN) -> Bỏ qua biên dịch Kotlin/Native!"
           else
             echo "SKIP_GRADLE_XCODE=NO" >> "$GITHUB_ENV"
-            echo "🔨 Biên dịch ${FRAMEWORK_NAME}.framework chỉ cho thiết bị iOS thật (iosArm64 - iPhone/iPad)"
+            echo "🔨 Biên dịch ${FRAMEWORK_NAME}.framework & gom compose-resources cho thiết bị iOS thật (iosArm64 - iPhone/iPad)"
           fi
           echo "Mode: $RUN_MODE | Version: $VER | Build: $BUILD"
 
       - name: Biên dịch Kotlin Framework cho iOS (iosArm64 - iPhone/iPad)
         if: ${{ env.SKIP_GRADLE_XCODE != 'YES' }}
         run: |
-          ./gradlew :${KMP_MODULE}:compileKotlinIosArm64 -PiosDeviceOnly=true --console=plain
+          ./gradlew :${KMP_MODULE}:compileKotlinIosArm64 :${KMP_MODULE}:iosArm64AggregateResources -PiosDeviceOnly=true --console=plain
           ./gradlew --stop || true
           ./gradlew :${KMP_MODULE}:linkReleaseFrameworkIosArm64 -PiosDeviceOnly=true --no-daemon --console=plain
           FW_DEST="${KMP_MODULE}/build/xcode-frameworks/Release/${{ steps.xcode.outputs.sdk_name }}"
           rm -rf "$FW_DEST"
-          mkdir -p "$FW_DEST"
+          mkdir -p "$FW_DEST/compose-resources"
           # Dùng cp -RL để copy thư mục thật (không dùng symlink của embedAndSignAppleFrameworkForXcode để actions/cache lưu được)
           cp -RL "${KMP_MODULE}/build/bin/iosArm64/releaseFramework/${FRAMEWORK_NAME}.framework" "$FW_DEST/"
+          if [ -d "${KMP_MODULE}/build/kotlin-multiplatform-resources/aggregated-resources/iosArm64/composeResources" ]; then
+            cp -RL "${KMP_MODULE}/build/kotlin-multiplatform-resources/aggregated-resources/iosArm64/." "$FW_DEST/compose-resources/"
+          fi
           ls -lh "$FW_DEST/${FRAMEWORK_NAME}.framework/${FRAMEWORK_NAME}"
           # Dừng ngay Gradle Daemon để giải phóng 8GB RAM cho xcodebuild
           ./gradlew --stop || true

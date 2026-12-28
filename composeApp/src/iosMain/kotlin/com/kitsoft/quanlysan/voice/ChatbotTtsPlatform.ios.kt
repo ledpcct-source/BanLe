@@ -22,7 +22,7 @@ actual object ChatbotTtsPlatform {
     private val _state = MutableStateFlow(ChatbotTtsState(voiceLabel = "iOS Tiếng Việt"))
     actual val stateFlow: StateFlow<ChatbotTtsState> = _state.asStateFlow()
 
-    private val synthesizer = AVSpeechSynthesizer()
+    private val synthesizer by lazy { AVSpeechSynthesizer() }
 
     actual fun speak(text: String, messageId: Long?) {
         val speechText = ChatbotTtsTextCleaner.toSpeechText(text)
